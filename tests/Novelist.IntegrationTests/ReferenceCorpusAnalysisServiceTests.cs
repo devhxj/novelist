@@ -154,6 +154,129 @@ public sealed class ReferenceCorpusAnalysisServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task StartTechniqueSpecimenAnalysisBudgetExhaustsAndResumesFromPersistedCursor()
+    {
+        var options = CreateOptions();
+        await InitializeAsync(options);
+        await SeedAnalysisFixtureAsync(options);
+        await SeedAdditionalTechniqueNodeAsync(options);
+        var analyzer = new RecordingTechniqueSpecimenAnalyzer(tokensPerCall: 19);
+        var service = new SqliteReferenceCorpusAnalysisService(
+            options,
+            new FixedAppSettingsService("fake/fake-model", "medium"),
+            new EmptyObservationFeatureFamilyAnalyzer(tokensPerCall: 1),
+            techniqueSpecimenAnalyzer: analyzer);
+
+        var first = await service.StartTechniqueSpecimenAnalysisAsync(
+            new StartReferenceCorpusTechniqueSpecimenAnalysisPayload(
+                NovelId: 42,
+                AnchorId: 101,
+                SourceNodeType: ReferenceCorpusNodeTypes.Sentence,
+                MinObservationConfidence: 0.70,
+                TokenBudget: 19,
+                Resume: false,
+                RunId: "technique-service-budget-run-1"),
+            CancellationToken.None);
+
+        Assert.Equal(ReferenceCorpusAnalysisRunStatuses.BudgetExhausted, first.Status);
+        Assert.Equal(19, first.TokenBudget);
+        Assert.Equal(19, first.TokensSpent);
+        Assert.Equal("node-b", first.ResumeCursor);
+        Assert.Equal(1, first.SpecimenCount);
+        Assert.Equal(1, first.ProcessedNodes);
+        Assert.Null(first.CompletedAt);
+        Assert.Single(analyzer.Calls);
+        Assert.Equal("node-b", analyzer.Calls[0].NodeId);
+        Assert.Equal(1, await ReadTechniqueSpecimenCountAsync(options, "technique-service-budget-run-1"));
+        Assert.Equal(2, await ReadTechniqueSpecimenEvidenceCountAsync(options, "technique-service-budget-run-1"));
+
+        var nodeBSpecimenId = await ReadTechniqueSpecimenIdByNodeAsync(options, "technique-service-budget-run-1", "node-b");
+        await UpdateTechniqueSpecimenReviewStateAsync(options, nodeBSpecimenId, "confirmed");
+
+        var second = await service.StartTechniqueSpecimenAnalysisAsync(
+            new StartReferenceCorpusTechniqueSpecimenAnalysisPayload(
+                NovelId: 42,
+                AnchorId: 101,
+                SourceNodeType: ReferenceCorpusNodeTypes.Sentence,
+                MinObservationConfidence: 0.70,
+                TokenBudget: 38,
+                Resume: true,
+                RunId: "technique-service-budget-run-1"),
+            CancellationToken.None);
+
+        Assert.Equal(ReferenceCorpusAnalysisRunStatuses.Completed, second.Status);
+        Assert.Equal(38, second.TokenBudget);
+        Assert.Equal(38, second.TokensSpent);
+        Assert.Equal("node-c", second.ResumeCursor);
+        Assert.Equal(2, second.SpecimenCount);
+        Assert.Equal(1, second.ProcessedNodes);
+        Assert.NotNull(second.CompletedAt);
+        Assert.Equal(["node-b", "node-c"], analyzer.Calls.Select(call => call.NodeId).ToArray());
+        Assert.Equal(2, await ReadTechniqueSpecimenCountAsync(options, "technique-service-budget-run-1"));
+        Assert.Equal(4, await ReadTechniqueSpecimenEvidenceCountAsync(options, "technique-service-budget-run-1"));
+        Assert.Equal("confirmed", await ReadTechniqueSpecimenReviewStateAsync(options, nodeBSpecimenId));
+
+        var status = await service.GetTechniqueSpecimenAnalysisRunAsync(
+            new GetReferenceCorpusTechniqueSpecimenAnalysisRunPayload(
+                NovelId: 42,
+                RunId: "technique-service-budget-run-1"),
+            CancellationToken.None);
+
+        Assert.NotNull(status);
+        Assert.Equal(ReferenceCorpusAnalysisRunStatuses.Completed, status.Status);
+        Assert.Equal(38, status.TokenBudget);
+        Assert.Equal(38, status.TokensSpent);
+        Assert.Equal("node-c", status.ResumeCursor);
+        Assert.Equal(2, status.SpecimenCount);
+        Assert.Equal(0, status.ProcessedNodes);
+    }
+
+    [Fact]
+    public async Task StartTechniqueSpecimenAnalysisInvalidResumeDoesNotOverwriteCompletedRun()
+    {
+        var options = CreateOptions();
+        await InitializeAsync(options);
+        await SeedAnalysisFixtureAsync(options);
+        var analyzer = new RecordingTechniqueSpecimenAnalyzer(tokensPerCall: 19);
+        var service = new SqliteReferenceCorpusAnalysisService(
+        options,
+        new FixedAppSettingsService("fake/fake-model", "medium"),
+        new EmptyObservationFeatureFamilyAnalyzer(tokensPerCall: 1),
+        techniqueSpecimenAnalyzer: analyzer);
+
+        var completed = await service.StartTechniqueSpecimenAnalysisAsync(
+        new StartReferenceCorpusTechniqueSpecimenAnalysisPayload(
+        NovelId: 42,
+        AnchorId: 101,
+        SourceNodeType: ReferenceCorpusNodeTypes.Sentence,
+        MinObservationConfidence: 0.70,
+        RunId: "technique-service-completed-run-1"),
+        CancellationToken.None);
+
+ await Assert.ThrowsAsync<ReferenceCorpusTechniqueSpecimenRunner.ReferenceCorpusAnalysisRunPreconditionException>(async () =>
+await service.StartTechniqueSpecimenAnalysisAsync(
+        new StartReferenceCorpusTechniqueSpecimenAnalysisPayload(
+        NovelId: 42,
+        AnchorId: 101,
+        SourceNodeType: ReferenceCorpusNodeTypes.Sentence,
+        MinObservationConfidence: 0.70,
+        RunId: completed.RunId,
+        TokenBudget: 64,
+        Resume: true),
+        CancellationToken.None));
+
+        var status = await service.GetTechniqueSpecimenAnalysisRunAsync(
+        new GetReferenceCorpusTechniqueSpecimenAnalysisRunPayload(42, completed.RunId),
+        CancellationToken.None);
+
+        Assert.NotNull(status);
+        Assert.Equal(ReferenceCorpusAnalysisRunStatuses.Completed, status.Status);
+        Assert.Equal(completed.TokensSpent, status.TokensSpent);
+        Assert.Equal(completed.ResumeCursor, status.ResumeCursor);
+        Assert.Single(analyzer.Calls);
+    }
+
+    [Fact]
     public async Task StartTechniqueSpecimenAnalysisMarksRunFailedWhenAnalyzerThrows()
     {
         var options = CreateOptions();
@@ -541,6 +664,166 @@ public sealed class ReferenceCorpusAnalysisServiceTests : IDisposable
                 SupersededByRunId: null,
                 CreatedAt: createdAt),
             CancellationToken.None);
+    }
+
+    private static async ValueTask SeedAdditionalTechniqueNodeAsync(AppInitializationOptions options)
+    {
+        await using var connection = new SqliteConnection(
+            new SqliteConnectionStringBuilder { DataSource = ReferenceDatabasePath(options), Pooling = false }.ToString());
+        await connection.OpenAsync();
+        await using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                INSERT OR IGNORE INTO reference_text_nodes
+                  (node_id, anchor_id, parent_node_id, node_type, sequence_index, depth,
+                   chapter_index, start_offset, end_offset, char_len, text_hash, text, created_at)
+                VALUES
+                  ('node-c', 101, NULL, 'sentence', 3, 1,
+                   1, 26, 42, 16, 'hash-node-c', '她垂下眼，把钥匙藏回袖中。', '2026-07-09T00:00:00Z');
+                """;
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var createdAt = DateTimeOffset.Parse("2026-07-09T00:00:03Z");
+        await ReferenceCorpusObservationWriter.UpsertAsync(
+            connection,
+            new ReferenceCorpusFeatureObservation(
+                NodeId: "node-c",
+                NodeType: ReferenceCorpusNodeTypes.Sentence,
+                RunId: "feature-run-technique-service",
+                AnchorId: 101,
+                FeatureFamily: ReferenceCorpusFeatureFamilies.Emotion,
+                FeatureKey: "emotion_state",
+                ValueKind: "enum",
+                ValueText: "withheld",
+                ValueNum: 6,
+                ValueBool: null,
+                ValueJson: """{"surface":"quiet","subtext":"withheld"}""",
+                Intensity: 6,
+                Confidence: 0.85,
+                EvidenceStart: 0,
+                EvidenceEnd: 14,
+                Explanation: "低头和藏钥匙共同显示情绪收束。",
+                ReviewState: "unverified",
+                ValidityState: "active",
+                SupersededByRunId: null,
+                CreatedAt: createdAt),
+            CancellationToken.None);
+        await ReferenceCorpusObservationWriter.UpsertAsync(
+            connection,
+            new ReferenceCorpusFeatureObservation(
+                NodeId: "node-c",
+                NodeType: ReferenceCorpusNodeTypes.Sentence,
+                RunId: "feature-run-technique-service",
+                AnchorId: 101,
+                FeatureFamily: ReferenceCorpusFeatureFamilies.Rhetoric,
+                FeatureKey: "devices",
+                ValueKind: "array",
+                ValueText: "substitution",
+                ValueNum: null,
+                ValueBool: null,
+                ValueJson: """[{"type":"substitution","narrative_function":"replace_direct_emotion"}]""",
+                Intensity: null,
+                Confidence: 0.83,
+                EvidenceStart: 0,
+                EvidenceEnd: 14,
+                Explanation: "用动作替代直接情绪陈述。",
+                ReviewState: "unverified",
+                ValidityState: "active",
+                SupersededByRunId: null,
+                CreatedAt: createdAt),
+            CancellationToken.None);
+    }
+
+    private static async ValueTask<int> ReadTechniqueSpecimenCountAsync(
+        AppInitializationOptions options,
+        string runId)
+    {
+        await using var connection = new SqliteConnection(
+            new SqliteConnectionStringBuilder { DataSource = ReferenceDatabasePath(options), Pooling = false }.ToString());
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT COUNT(*)
+            FROM reference_technique_specimens
+            WHERE analysis_run_id = $run_id;
+            """;
+        command.Parameters.AddWithValue("$run_id", runId);
+        return Convert.ToInt32(await command.ExecuteScalarAsync());
+    }
+
+    private static async ValueTask<int> ReadTechniqueSpecimenEvidenceCountAsync(
+        AppInitializationOptions options,
+        string runId)
+    {
+        await using var connection = new SqliteConnection(
+            new SqliteConnectionStringBuilder { DataSource = ReferenceDatabasePath(options), Pooling = false }.ToString());
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT COUNT(*)
+            FROM reference_specimen_evidence e
+            INNER JOIN reference_technique_specimens s ON s.specimen_id = e.specimen_id
+            WHERE s.analysis_run_id = $run_id;
+            """;
+        command.Parameters.AddWithValue("$run_id", runId);
+        return Convert.ToInt32(await command.ExecuteScalarAsync());
+    }
+
+    private static async ValueTask<string> ReadTechniqueSpecimenIdByNodeAsync(
+        AppInitializationOptions options,
+        string runId,
+        string sourceNodeId)
+    {
+        await using var connection = new SqliteConnection(
+            new SqliteConnectionStringBuilder { DataSource = ReferenceDatabasePath(options), Pooling = false }.ToString());
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT specimen_id
+            FROM reference_technique_specimens
+            WHERE analysis_run_id = $run_id
+              AND source_node_id = $source_node_id;
+            """;
+        command.Parameters.AddWithValue("$run_id", runId);
+        command.Parameters.AddWithValue("$source_node_id", sourceNodeId);
+        return Convert.ToString(await command.ExecuteScalarAsync()) ?? string.Empty;
+    }
+
+    private static async ValueTask UpdateTechniqueSpecimenReviewStateAsync(
+        AppInitializationOptions options,
+        string specimenId,
+        string reviewState)
+    {
+        await using var connection = new SqliteConnection(
+            new SqliteConnectionStringBuilder { DataSource = ReferenceDatabasePath(options), Pooling = false }.ToString());
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE reference_technique_specimens
+            SET review_state = $review_state
+            WHERE specimen_id = $specimen_id;
+            """;
+        command.Parameters.AddWithValue("$review_state", reviewState);
+        command.Parameters.AddWithValue("$specimen_id", specimenId);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private static async ValueTask<string> ReadTechniqueSpecimenReviewStateAsync(
+        AppInitializationOptions options,
+        string specimenId)
+    {
+        await using var connection = new SqliteConnection(
+            new SqliteConnectionStringBuilder { DataSource = ReferenceDatabasePath(options), Pooling = false }.ToString());
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT review_state
+            FROM reference_technique_specimens
+            WHERE specimen_id = $specimen_id;
+            """;
+        command.Parameters.AddWithValue("$specimen_id", specimenId);
+        return Convert.ToString(await command.ExecuteScalarAsync()) ?? string.Empty;
     }
 
     private static string ReferenceDatabasePath(AppInitializationOptions options)

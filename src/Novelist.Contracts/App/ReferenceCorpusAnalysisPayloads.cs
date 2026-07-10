@@ -25,7 +25,11 @@ public sealed record StartReferenceCorpusTechniqueSpecimenAnalysisPayload(
     [property: JsonPropertyName("min_observation_confidence")] double MinObservationConfidence = 0.70,
     [property: JsonPropertyName("run_id")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string? RunId = null);
+    string? RunId = null,
+    [property: JsonPropertyName("token_budget")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? TokenBudget = null,
+    [property: JsonPropertyName("resume")] bool Resume = false);
 
 public sealed record GetReferenceCorpusTechniqueSpecimenAnalysisRunPayload(
     [property: JsonPropertyName("novel_id")] long NovelId,
@@ -185,7 +189,13 @@ public sealed record ReferenceCorpusTechniqueSpecimenAnalysisRunPayload(
     [property: JsonPropertyName("anchor_id")] long AnchorId,
     [property: JsonPropertyName("scope")] string Scope,
     [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("token_budget")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? TokenBudget,
     [property: JsonPropertyName("tokens_spent")] int TokensSpent,
+    [property: JsonPropertyName("resume_cursor")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? ResumeCursor,
     [property: JsonPropertyName("specimen_count")] int SpecimenCount,
     [property: JsonPropertyName("processed_nodes")] int ProcessedNodes,
     [property: JsonPropertyName("analyzer_version")] string AnalyzerVersion,

@@ -107,10 +107,11 @@ public static class DesktopBridgeComposition
             options,
             referenceCorpusService,
             chapterContentService);
-        var referenceCorpusAnalysisService = new SqliteReferenceCorpusAnalysisService(
-            options,
-            settingsService,
-            chatCompletion: chatCompletionClient);
+var referenceCorpusAnalysisService = new SqliteReferenceCorpusAnalysisService(
+options,
+settingsService,
+chatCompletion: chatCompletionClient);
+ var referenceCorpusGovernanceService = new SqliteReferenceCorpusGovernanceService(options);
         var referenceStyleProfileService = new SqliteReferenceStyleProfileService(
             options,
             novelService,
@@ -190,8 +191,9 @@ public static class DesktopBridgeComposition
             .RegisterGitHistoryHandlers(versionControl)
             .RegisterReferenceAnchorHandlers(referenceAnchorService)
             .RegisterReferenceCorpusHandlers(referenceCorpusService)
-            .RegisterReferenceCorpusAnalysisHandlers(referenceCorpusAnalysisService)
-            .RegisterReferenceCorpusWritingHandlers(referenceCorpusWritingService)
+.RegisterReferenceCorpusAnalysisHandlers(referenceCorpusAnalysisService)
+.RegisterReferenceCorpusWritingHandlers(referenceCorpusWritingService)
+ .RegisterReferenceCorpusGovernanceHandlers(referenceCorpusGovernanceService)
             .RegisterReferenceStyleProfileHandlers(referenceStyleProfileService)
             .RegisterReferenceAnchoredDraftHandlers(referenceAnchoredDraftService)
             .RegisterApprovalHandlers(approvalCoordinator)

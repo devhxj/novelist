@@ -7,6 +7,58 @@ namespace Novelist.Tests;
 public sealed class ReferenceCorpusContractTests
 {
     [Fact]
+    public void TechniqueSpecimenAnalysisStartPayloadUsesBudgetAndResumeSnakeCaseFields()
+    {
+        var payload = new StartReferenceCorpusTechniqueSpecimenAnalysisPayload(
+        NovelId: 42,
+        AnchorId: 101,
+        SourceNodeType: ReferenceCorpusNodeTypes.Sentence,
+        MinObservationConfidence: 0.70,
+        RunId: "technique-run-1",
+        TokenBudget: 64,
+        Resume: true);
+
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(payload, BridgeJson.SerializerOptions));
+        var root = json.RootElement;
+
+        Assert.Equal(64, root.GetProperty("token_budget").GetInt32());
+        Assert.True(root.GetProperty("resume").GetBoolean());
+        Assert.False(root.TryGetProperty("TokenBudget", out _));
+        Assert.False(root.TryGetProperty("Resume", out _));
+    }
+
+    [Fact]
+    public void TechniqueSpecimenAnalysisRunPayloadUsesBudgetAndResumeCursorSnakeCaseFields()
+    {
+        var payload = new ReferenceCorpusTechniqueSpecimenAnalysisRunPayload(
+        RunId: "technique-run-1",
+        NovelId: 42,
+        AnchorId: 101,
+        Scope: "technique_specimen",
+ Status: "budget_exhausted",
+        TokenBudget: 64,
+        TokensSpent: 64,
+        ResumeCursor: "node-b",
+        SpecimenCount: 2,
+        ProcessedNodes: 2,
+        AnalyzerVersion: "reference-corpus-technique-specimen-llm-v1",
+ SchemaVersion: "reference-corpus-technique-specimen-v1",
+        ModelProvider: "fake",
+        ModelId: "fake-model",
+        StartedAt: DateTimeOffset.Parse("2026-07-10T00:00:00Z"),
+        CompletedAt: null,
+        Diagnostics: ["budget_exhausted"]);
+
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(payload, BridgeJson.SerializerOptions));
+        var root = json.RootElement;
+
+        Assert.Equal(64, root.GetProperty("token_budget").GetInt32());
+        Assert.Equal("node-b", root.GetProperty("resume_cursor").GetString());
+        Assert.False(root.TryGetProperty("TokenBudget", out _));
+        Assert.False(root.TryGetProperty("ResumeCursor", out _));
+    }
+
+    [Fact]
     public void PageRequestAndPageResultUseStableCursorCapableSnakeCaseShape()
     {
         var request = new PageRequestPayload(

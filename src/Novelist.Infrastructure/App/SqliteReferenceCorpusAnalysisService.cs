@@ -184,6 +184,8 @@ public sealed class SqliteReferenceCorpusAnalysisService : IReferenceCorpusAnaly
                         ModelProvider: selectedModel.ProviderName,
                         ModelId: selectedModel.ModelId,
                         MinObservationConfidence: input.MinObservationConfidence,
+                        TokenBudget: input.TokenBudget,
+                        Resume: input.Resume,
                         StartedAt: DateTimeOffset.UtcNow),
                     cancellationToken);
                 await UpdateRunDiagnosticsAsync(connection, runId, result.Diagnostics, completedAt: null, cancellationToken);
@@ -195,7 +197,9 @@ public sealed class SqliteReferenceCorpusAnalysisService : IReferenceCorpusAnaly
                     diagnostics: result.Diagnostics,
                     cancellationToken) ?? throw new InvalidOperationException("Technique specimen analysis run disappeared after completion.");
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            catch (Exception exception) when (
+            exception is not OperationCanceledException and
+            not ReferenceCorpusTechniqueSpecimenRunner.ReferenceCorpusAnalysisRunPreconditionException)
             {
                 await MarkTechniqueSpecimenRunFailedAsync(connection, runId, exception, cancellationToken);
                 throw;
@@ -319,6 +323,16 @@ public sealed class SqliteReferenceCorpusAnalysisService : IReferenceCorpusAnaly
         if (input.MinObservationConfidence is < 0 or > 0.95)
         {
             throw new ArgumentOutOfRangeException(nameof(input), input.MinObservationConfidence, "Minimum observation confidence must be between 0 and 0.95.");
+        }
+
+        if (input.TokenBudget < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(input), input.TokenBudget, "Token budget cannot be negative.");
+        }
+
+        if (input.Resume && string.IsNullOrWhiteSpace(input.RunId))
+        {
+            throw new ArgumentException("Resume requires a run_id.", nameof(input));
         }
 
         _ = NormalizeRunId(input.RunId);
@@ -1625,7 +1639,9 @@ public sealed class SqliteReferenceCorpusAnalysisService : IReferenceCorpusAnaly
                    r.anchor_id,
                    r.scope,
                    r.status,
+                   r.token_budget,
                    r.tokens_spent,
+                   r.resume_cursor,
                    r.analyzer_version,
                    r.schema_version,
                    r.model_provider,
@@ -1652,30 +1668,32 @@ public sealed class SqliteReferenceCorpusAnalysisService : IReferenceCorpusAnaly
             return null;
         }
 
-        var anchorNovelId = reader.IsDBNull(12) ? 0 : reader.GetInt64(12);
+        var anchorNovelId = reader.IsDBNull(14) ? 0 : reader.GetInt64(14);
         if (anchorNovelId != 0 && novelId != 0 && anchorNovelId != novelId)
         {
             return null;
         }
 
-        var persistedDiagnostics = SanitizeDiagnostics(diagnostics ?? ReadDiagnostics(reader.GetString(11)));
+        var persistedDiagnostics = SanitizeDiagnostics(diagnostics ?? ReadDiagnostics(reader.GetString(13)));
         return new ReferenceCorpusTechniqueSpecimenAnalysisRunPayload(
             RunId: reader.GetString(0),
             NovelId: novelId == 0 ? anchorNovelId : novelId,
             AnchorId: reader.GetInt64(1),
             Scope: reader.GetString(2),
             Status: reader.GetString(3),
-            TokensSpent: reader.GetInt32(4),
-            SpecimenCount: reader.GetInt32(13),
+            TokenBudget: reader.IsDBNull(4) ? null : reader.GetInt32(4),
+            TokensSpent: reader.GetInt32(5),
+            ResumeCursor: reader.IsDBNull(6) ? null : reader.GetString(6),
+            SpecimenCount: reader.GetInt32(15),
             ProcessedNodes: processedNodes,
-            AnalyzerVersion: reader.GetString(5),
-            SchemaVersion: reader.GetString(6),
-            ModelProvider: reader.GetString(7),
-            ModelId: reader.GetString(8),
-            StartedAt: DateTimeOffset.Parse(reader.GetString(9), CultureInfo.InvariantCulture),
-            CompletedAt: reader.IsDBNull(10)
+            AnalyzerVersion: reader.GetString(7),
+            SchemaVersion: reader.GetString(8),
+            ModelProvider: reader.GetString(9),
+            ModelId: reader.GetString(10),
+            StartedAt: DateTimeOffset.Parse(reader.GetString(11), CultureInfo.InvariantCulture),
+            CompletedAt: reader.IsDBNull(12)
                 ? null
-                : DateTimeOffset.Parse(reader.GetString(10), CultureInfo.InvariantCulture),
+                : DateTimeOffset.Parse(reader.GetString(12), CultureInfo.InvariantCulture),
             Diagnostics: persistedDiagnostics);
     }
 

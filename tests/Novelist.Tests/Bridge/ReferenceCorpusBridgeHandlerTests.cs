@@ -55,10 +55,13 @@ public sealed class ReferenceCorpusBridgeHandlerTests
             "StartReferenceCorpusTechniqueSpecimenAnalysis",
             BuildStartTechniqueSpecimenAnalysisPayload());
 
-        Assert.Equal(["StartTechniqueSpecimenAnalysis:42:101:sentence:0.7"], service.Calls);
-        var raw = json.RootElement.GetProperty("result").GetRawText();
+        Assert.Equal(["StartTechniqueSpecimenAnalysis:42:101:sentence:0.7:64:True"], service.Calls);
+        var result = json.RootElement.GetProperty("result");
+        var raw = result.GetRawText();
         Assert.Contains("specimen_count", raw, StringComparison.Ordinal);
         Assert.Contains("processed_nodes", raw, StringComparison.Ordinal);
+        Assert.Equal(64, result.GetProperty("token_budget").GetInt32());
+        Assert.Equal("node-b", result.GetProperty("resume_cursor").GetString());
         AssertReferenceCorpusAnalysisRunDoesNotLeakSourceFields(raw);
     }
 
@@ -480,7 +483,9 @@ public sealed class ReferenceCorpusBridgeHandlerTests
             AnchorId: 101,
             SourceNodeType: ReferenceCorpusNodeTypes.Sentence,
             MinObservationConfidence: 0.70,
-            RunId: "technique-run-1");
+ RunId: "technique-run-1",
+ TokenBudget: 64,
+ Resume: true);
     }
 
     private static GetReferenceCorpusTechniqueSpecimenAnalysisRunPayload BuildGetTechniqueSpecimenAnalysisPayload()
@@ -956,7 +961,7 @@ public sealed class ReferenceCorpusBridgeHandlerTests
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            Calls.Add($"StartTechniqueSpecimenAnalysis:{input.NovelId}:{input.AnchorId}:{input.SourceNodeType}:{input.MinObservationConfidence}");
+            Calls.Add($"StartTechniqueSpecimenAnalysis:{input.NovelId}:{input.AnchorId}:{input.SourceNodeType}:{input.MinObservationConfidence}:{input.TokenBudget}:{input.Resume}");
             return ValueTask.FromResult(BuildTechniqueRun(input.RunId ?? "technique-run-1", input.NovelId, input.AnchorId));
         }
 
@@ -1135,8 +1140,10 @@ public sealed class ReferenceCorpusBridgeHandlerTests
                 NovelId: novelId,
                 AnchorId: anchorId,
                 Scope: "technique_specimen",
-                Status: ReferenceCorpusAnalysisRunStatuses.Completed,
-                TokensSpent: 21,
+Status: ReferenceCorpusAnalysisRunStatuses.Completed,
+ TokenBudget: 64,
+TokensSpent: 21,
+ ResumeCursor: "node-b",
                 SpecimenCount: 1,
                 ProcessedNodes: 1,
                 AnalyzerVersion: "reference-corpus-technique-specimen-llm-v1",
