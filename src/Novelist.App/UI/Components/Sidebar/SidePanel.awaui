@@ -1,0 +1,575 @@
+@using ArcIcons = AwA.Arc.ArcIcons
+@using AwAUI.Shadcn
+@using Novelist.App.UI.Components.Common
+@using Novelist.App.UI.Localization
+@using Novelist.App.UI.State
+@using Novelist.Contracts.App
+
+<div class="shrink-0 border-r border-sidebar-border bg-sidebar flex flex-col overflow-hidden" style="@($"width: {Width}px;")">
+    @if (ActivePanel == "reference")
+    {
+        <div class="px-3 py-2.5 border-b border-sidebar-border flex items-center justify-between">
+            <span class="text-xs font-semibold text-sidebar-foreground">参考书库</span>
+            <div class="novelist-btn-ghost p-1" @onclick="@(_ => RefreshAnchors())">
+                <IconView Document="ArcIcons.RefreshCw" Size="13" />
+            </div>
+        </div>
+        <div class="flex-1 novelist-scroll p-2 flex flex-col gap-1">
+            @if (App.ReferenceAnchorsCell.Value.Count == 0)
+            {
+                <span class="text-xs text-muted-foreground px-2 py-4 text-center">暂无参考书，请在右侧语料区导入</span>
+            }
+            @foreach (var anchor in App.ReferenceAnchorsCell.Value)
+            {
+                <div
+                    @key="@($"anchor-{anchor.AnchorId}")"
+                    class="@RowClass(App.ActiveReferenceAnchorIdCell.Value == anchor.AnchorId)"
+                    @onclick="@(_ => SelectReferenceAnchor(anchor.AnchorId))">
+                    <IconView Document="ArcIcons.Layers" Size="13" Class="text-primary" />
+                    <div class="flex-1 min-w-0 flex flex-col text-left">
+                        <span class="text-xs truncate">@anchor.Title</span>
+                        <span class="text-muted-foreground truncate" style="font-size: 10px;">
+                            @NovelistDisplayLabels.AnchorBuildState(anchor.Status) · @NovelistDisplayLabels.SourceKind(anchor.SourceKind)
+                        </span>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+    else
+    {
+        <!-- 书籍上下文头：当前作品 + 返回书架 -->
+        <div class="px-3 py-2 border-b border-sidebar-border flex items-center justify-between gap-1.5 shrink-0">
+            <div class="min-w-0 flex-1 flex flex-col">
+                <span class="text-xs font-semibold text-sidebar-foreground truncate">@(App.ActiveNovel?.Title ?? "未选择作品")</span>
+                <span class="text-muted-foreground" style="font-size: 10px;">书籍工作区</span>
+            </div>
+            <div class="novelist-btn-ghost px-1.5 py-1 text-xs text-muted-foreground cursor-pointer shrink-0" @onclick="@(_ => SwitchBookPanel("novels"))">
+                书架
+            </div>
+        </div>
+
+        <!-- 书籍五组导航：章节 / 计划 / 设定（角色·地点·弧线·读者·偏好·技能） / 搜索 / 历史 -->
+        <div class="px-2 py-2 border-b border-sidebar-border flex flex-col gap-1 shrink-0">
+            <div class="grid grid-cols-2 gap-1">
+                <div @key="@("sec-chapters")" class="@SectionTabClass(ActivePanel == "chapters")" @onclick="@(_ => SwitchBookPanel("chapters"))">
+                    <IconView Document="ArcIcons.FileText" Size="12" />
+                    <span>章节</span>
+                </div>
+                <div @key="@("sec-timeline")" class="@SectionTabClass(ActivePanel == "timeline")" @onclick="@(_ => SwitchBookPanel("timeline"))">
+                    <IconView Document="ArcIcons.CalendarDays" Size="12" />
+                    <span>计划</span>
+                </div>
+                <div @key="@("sec-search")" class="@SectionTabClass(ActivePanel == "search")" @onclick="@(_ => SwitchBookPanel("search"))">
+                    <IconView Document="ArcIcons.Search" Size="12" />
+                    <span>搜索</span>
+                </div>
+                <div @key="@("sec-history")" class="@SectionTabClass(ActivePanel == "git-history")" @onclick="@(_ => SwitchBookPanel("git-history"))">
+                    <IconView Document="ArcIcons.GitBranch" Size="12" />
+                    <span>历史</span>
+                </div>
+            </div>
+
+            <div class="pt-1 mt-0.5 border-t border-sidebar-border flex flex-col gap-1">
+                <span class="px-1 text-muted-foreground font-medium" style="font-size: 10px;">世界观与设定</span>
+                <div class="grid grid-cols-3 gap-1">
+                    <div @key="@("set-characters")" class="@SubSettingChipClass(ActivePanel == "characters")" @onclick="@(_ => SwitchBookPanel("characters"))">角色</div>
+                    <div @key="@("set-locations")" class="@SubSettingChipClass(ActivePanel == "locations")" @onclick="@(_ => SwitchBookPanel("locations"))">地点</div>
+                    <div @key="@("set-storyarcs")" class="@SubSettingChipClass(ActivePanel == "storyarcs")" @onclick="@(_ => SwitchBookPanel("storyarcs"))">弧线</div>
+                    <div @key="@("set-reader")" class="@SubSettingChipClass(ActivePanel == "reader")" @onclick="@(_ => SwitchBookPanel("reader"))">读者</div>
+                    <div @key="@("set-preferences")" class="@SubSettingChipClass(ActivePanel == "preferences")" @onclick="@(_ => SwitchBookPanel("preferences"))">偏好</div>
+                    <div @key="@("set-skills")" class="@SubSettingChipClass(ActivePanel == "skills")" @onclick="@(_ => SwitchBookPanel("skills"))">技能</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 底部上下文列表：技能或章节目录 -->
+        @if (ActivePanel == "skills")
+        {
+            <div class="px-3 py-2 border-b border-sidebar-border flex items-center justify-between shrink-0">
+                <span class="text-xs font-semibold text-sidebar-foreground">写作技能</span>
+                <div class="novelist-btn-ghost p-1" @onclick="@(_ => ShowNewSkill = !ShowNewSkill)">
+                    <IconView Document="ArcIcons.Plus" Size="14" />
+                </div>
+            </div>
+
+            @if (ShowNewSkill)
+            {
+                <div class="p-2 border-b border-sidebar-border flex flex-col gap-1.5 bg-card shrink-0">
+                    <AwAUI.Shadcn.Input
+                        Placeholder="新技能名称（如：节奏控制）"
+                        Value="@NewSkillName"
+                        ValueChanged="@(v => NewSkillName = v)" />
+                    <div class="flex justify-end gap-1.5">
+                        <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" OnClick="@(_ => ShowNewSkill = false)">取消</Button>
+                        <Button Size="ButtonSize.Xs" OnClick="CreateNewSkill">创建并编辑</Button>
+                    </div>
+                </div>
+            }
+
+            <div class="flex-1 novelist-scroll p-2 flex flex-col gap-1">
+                @foreach (var sk in Skills)
+                {
+                    <div @key="@($"sk-{sk.Source}-{sk.Name}")" class="@RowClass(App.ActiveTab?.Path == SkillPath(sk))">
+                        <div class="flex-1 min-w-0 flex items-center gap-1.5 cursor-pointer" @onclick="@(_ => OpenSkill(sk))">
+                            <IconView Document="ArcIcons.Sparkles" Size="13" Class="text-tag-purple-foreground" />
+                            <div class="flex-1 min-w-0 flex flex-col text-left">
+                                <span class="text-xs truncate">@sk.Name</span>
+                                <span class="text-muted-foreground truncate" style="font-size: 10px;">@SkillSourceLabel(sk.Source)</span>
+                            </div>
+                        </div>
+                        @if (sk.Source != "builtin")
+                        {
+                            <div class="novelist-btn-ghost p-0.5 text-muted-foreground cursor-pointer" @onclick="@(_ => RequestDeleteSkill(sk))">
+                                <IconView Document="ArcIcons.Trash2" Size="12" />
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        }
+        else
+        {
+            <div class="px-3 py-2 border-b border-sidebar-border flex items-center justify-between shrink-0">
+                <span class="text-xs font-semibold text-sidebar-foreground">章节目录</span>
+                <div class="flex items-center gap-1">
+                    <div class="novelist-btn-ghost p-1 cursor-pointer" @onclick="ToggleNewChapter">
+                        <IconView Document="ArcIcons.Plus" Size="14" />
+                    </div>
+                    <div class="novelist-btn-ghost p-1 cursor-pointer" @onclick="@(_ => RefreshChapters())">
+                        <IconView Document="ArcIcons.RefreshCw" Size="13" />
+                    </div>
+                </div>
+            </div>
+
+            @if (ShowNewChapter)
+            {
+                <div class="p-2 border-b border-sidebar-border flex flex-col gap-1.5 bg-card shrink-0">
+                    <AwAUI.Shadcn.Input
+                        Placeholder="新章节标题（留空默认 第N章）"
+                        Value="@NewChapterTitle"
+                        ValueChanged="@(v => NewChapterTitle = v)" />
+                    <div class="flex justify-end gap-1.5">
+                        <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" OnClick="@(_ => ShowNewChapter = false)">取消</Button>
+                        <Button Size="ButtonSize.Xs" Disabled="CreatingChapter" OnClick="CreateChapter">创建</Button>
+                    </div>
+                </div>
+            }
+
+            <div class="flex-1 novelist-scroll p-2 flex flex-col gap-1">
+                <div
+                    @key="@("row-novelist-md")"
+                    class="@RowClass(App.ActiveTab?.Path == "novelist.md")"
+                    @onclick="OpenNovelistState">
+                    <IconView Document="ArcIcons.Bookmark" Size="14" Class="text-primary" />
+                    <span class="text-xs font-medium flex-1 text-left">故事状态 (novelist.md)</span>
+                </div>
+
+                <div class="my-1 border-t border-sidebar-border" />
+
+                @if (LoadingChapters)
+                {
+                    <span class="text-xs text-muted-foreground px-2 py-3 text-center">加载章节...</span>
+                }
+                else if (Chapters.Count == 0)
+                {
+                    <span class="text-xs text-muted-foreground px-2 py-4 text-center">暂无章节，点击 + 新建第一章</span>
+                }
+                else
+                {
+                    @foreach (var ch in Chapters)
+                    {
+                        <div @key="@($"ch-{ch.Id}")" class="flex flex-col gap-1">
+                            @if (RenamingChapterId == ch.Id)
+                            {
+                                <div class="p-1.5 rounded border border-border bg-card flex flex-col gap-1">
+                                    <AwAUI.Shadcn.Input
+                                        Placeholder="输入新标题"
+                                        Value="@RenameChapterTitle"
+                                        ValueChanged="@(v => RenameChapterTitle = v)" />
+                                    <div class="flex justify-end gap-1">
+                                        <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" OnClick="@(_ => RenamingChapterId = 0)">取消</Button>
+                                        <Button Size="ButtonSize.Xs" OnClick="@(_ => SaveChapterRename(ch))">保存</Button>
+                                    </div>
+                                </div>
+                            }
+                            else
+                            {
+                                <div class="@RowClass(App.ActiveTab?.Path == ch.FilePath)">
+                                    <div
+                                        class="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer"
+                                        @onclick="@(_ => OpenChapter(ch))">
+                                        <IconView Document="ArcIcons.FileText" Size="13" Class="text-muted-foreground" />
+                                        <span class="text-xs truncate">第@(ch.ChapterNumber)章 @ch.Title</span>
+                                    </div>
+                                    <div
+                                        class="novelist-btn-ghost p-0.5 text-muted-foreground cursor-pointer"
+                                        @onclick="@(_ => BeginRenameChapter(ch))">
+                                        <IconView Document="ArcIcons.Pencil" Size="11" />
+                                    </div>
+                                    <div
+                                        class="novelist-btn-ghost p-0.5 text-muted-foreground cursor-pointer"
+                                        @onclick="@(_ => RequestDeleteChapter(ch))">
+                                        <IconView Document="ArcIcons.Trash2" Size="12" />
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                }
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private AppState App => Use<AppState>();
+
+    public int Width { get; set; } = 248;
+    public string ActivePanel { get; set; } = "chapters";
+
+    [State] private IReadOnlyList<ChapterPayload> _chapters = Array.Empty<ChapterPayload>();
+    [State] private bool _loadingChapters;
+    [State] private bool _showNewChapter;
+    [State] private string _newChapterTitle = string.Empty;
+    [State] private bool _creatingChapter;
+    [State] private long _renamingChapterId;
+    [State] private string _renameChapterTitle = string.Empty;
+
+    [State] private IReadOnlyList<SkillMetaPayload> _skills = Array.Empty<SkillMetaPayload>();
+    [State] private bool _showNewSkill;
+    [State] private string _newSkillName = string.Empty;
+
+    private long _lastLoadedNovelId = -1;
+    private int _lastChapterRefresh = -1;
+    private int _lastReferenceRefresh = -1;
+    private readonly List<IDisposable> _signalSubs = [];
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        _signalSubs.Add(App.ActiveNovelIdCell.Subscribe(_ => SyncDataIfNeeded()));
+        _signalSubs.Add(App.ChapterListRefreshVersionCell.Subscribe(_ => SyncDataIfNeeded()));
+        _signalSubs.Add(App.ReferenceRefreshKeyCell.Subscribe(_ => SyncDataIfNeeded()));
+        SyncDataIfNeeded();
+    }
+
+    protected override void OnUnmount()
+    {
+        foreach (var sub in _signalSubs)
+        {
+            sub.Dispose();
+        }
+        _signalSubs.Clear();
+        base.OnUnmount();
+    }
+
+    protected override void AdoptProps(Component other)
+    {
+        base.AdoptProps(other);
+        if (other is SidePanel next)
+        {
+            Width = next.Width;
+            ActivePanel = next.ActivePanel;
+        }
+    }
+
+    private void SyncDataIfNeeded()
+    {
+        var novelId = App.ActiveNovelIdCell.Peek();
+        var chVer = App.ChapterListRefreshVersionCell.Peek();
+        var refVer = App.ReferenceRefreshKeyCell.Peek();
+
+        if (novelId != _lastLoadedNovelId || chVer != _lastChapterRefresh)
+        {
+            _lastLoadedNovelId = novelId;
+            _lastChapterRefresh = chVer;
+            _lastReferenceRefresh = refVer;
+            _ = LoadChaptersAsync(novelId);
+            _ = LoadSkillsAsync(novelId);
+            _ = LoadReferenceAnchorsAsync(novelId);
+        }
+        else if (refVer != _lastReferenceRefresh)
+        {
+            _lastReferenceRefresh = refVer;
+            _ = LoadReferenceAnchorsAsync(novelId);
+        }
+    }
+
+    private void SwitchBookPanel(string id)
+    {
+        App.SidebarPanelCell.Value = null;
+        App.ActivePanelCell.Value = id;
+    }
+
+    private static string SectionTabClass(bool active)
+        => active
+            ? "px-2 py-1.5 rounded-md flex items-center gap-1.5 text-xs font-medium bg-sidebar-accent text-sidebar-primary cursor-pointer"
+            : "px-2 py-1.5 rounded-md flex items-center gap-1.5 text-xs text-sidebar-foreground hover:bg-sidebar-accent cursor-pointer";
+
+    private static string SubSettingChipClass(bool active)
+        => active
+            ? "px-1.5 py-1 rounded text-center text-xs font-medium bg-sidebar-accent text-sidebar-primary cursor-pointer"
+            : "px-1.5 py-1 rounded text-center text-xs text-muted-foreground hover:text-foreground hover:bg-sidebar-accent cursor-pointer";
+
+    private static string RowClass(bool active)
+        => active
+            ? "w-full px-2.5 py-1.5 rounded-md flex items-center gap-2 bg-sidebar-accent text-sidebar-accent-foreground font-medium cursor-pointer"
+            : "w-full px-2.5 py-1.5 rounded-md flex items-center gap-2 text-sidebar-foreground hover:bg-sidebar-accent cursor-pointer";
+
+    private static string SkillSourceLabel(string source) => source switch
+    {
+        "builtin" => "内置技能（只读）",
+        "user" => "用户全局技能",
+        "novel" => "作品级技能",
+        _ => "自定义技能"
+    };
+
+    private void ToggleNewChapter(PointerEvent _) => ShowNewChapter = !ShowNewChapter;
+    private void RefreshChapters() => _ = LoadChaptersAsync(App.ActiveNovelIdCell.Value);
+    private void RefreshAnchors() => _ = LoadReferenceAnchorsAsync(App.ActiveNovelIdCell.Value);
+
+    private void OpenNovelistState(PointerEvent e)
+    {
+        App.ActivePanelCell.Value = "chapters";
+        _ = App.OpenFileTabAsync("novelist.md", "故事状态");
+    }
+
+    private void OpenChapter(ChapterPayload ch)
+    {
+        App.ActivePanelCell.Value = "chapters";
+        _ = App.OpenFileTabAsync(ch.FilePath, $"第{ch.ChapterNumber}章 {ch.Title}");
+    }
+
+    private static string SkillPath(SkillMetaPayload sk)
+        => SkillPathConventions.BuildPath(sk.Source, sk.Name);
+
+    private void OpenSkill(SkillMetaPayload sk)
+        => _ = App.OpenFileTabAsync(SkillPath(sk), $"技能: {sk.Name}", sk.Source == "builtin", "preview");
+
+    private void SelectReferenceAnchor(long anchorId)
+    {
+        App.ActiveReferenceAnchorIdCell.Value = anchorId;
+    }
+
+    private void BeginRenameChapter(ChapterPayload ch)
+    {
+        RenamingChapterId = ch.Id;
+        RenameChapterTitle = ch.Title;
+    }
+
+    private async void SaveChapterRename(ChapterPayload ch)
+    {
+        var novelId = App.ActiveNovelIdCell.Value;
+        var nextTitle = RenameChapterTitle.Trim();
+        if (novelId <= 0 || string.IsNullOrWhiteSpace(nextTitle))
+        {
+            return;
+        }
+
+        try
+        {
+            await App.Runtime.Chapters.UpdateChapterTitleAsync(novelId, ch.ChapterNumber, nextTitle, CancellationToken.None);
+            App.PostUi(() =>
+            {
+                RenamingChapterId = 0;
+                RenameChapterTitle = string.Empty;
+                var tab = App.EditorTabsCell.Value.FirstOrDefault(t => t.Kind == "file" && t.Path == ch.FilePath);
+                if (tab is not null)
+                {
+                    App.UpdateTab(tab.Id, t => t with { Title = $"第{ch.ChapterNumber}章 {nextTitle}" });
+                }
+                App.Toasts.Success($"已重命名为「第{ch.ChapterNumber}章 {nextTitle}」");
+            });
+            await LoadChaptersAsync(novelId);
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => App.Toasts.Error("重命名章节失败", ex.Message));
+        }
+    }
+
+    private void RequestDeleteChapter(ChapterPayload ch)
+    {
+        var novelId = App.ActiveNovelIdCell.Value;
+        if (novelId <= 0) return;
+
+        App.RequestConfirm(
+            "删除章节",
+            $"确定要删除「第{ch.ChapterNumber}章 {ch.Title}」及其细纲吗？删除后可通过底部提示条撤销恢复。",
+            async () =>
+            {
+                // W3-06：删除前预读正文与细纲，提供撤销恢复能力
+                string content = string.Empty;
+                string outlineContent = string.Empty;
+                try { content = await App.Runtime.Chapters.GetContentAsync(novelId, ch.FilePath, CancellationToken.None); } catch { }
+                try { outlineContent = await App.Runtime.Chapters.GetContentAsync(novelId, $"outlines/{ch.ChapterNumber:D3}.md", CancellationToken.None); } catch { }
+
+                await App.Runtime.Chapters.DeleteChapterAsync(
+                    new DeleteChapterPayload(novelId, ch.Id),
+                    CancellationToken.None);
+                App.PostUi(() =>
+                {
+                    App.CloseTabsByPaths([ch.FilePath, $"outlines/{ch.ChapterNumber:D3}.md"]);
+                    App.UndoDeletedChapterCell.Value = new DeletedChapterSnapshot(novelId, ch.ChapterNumber, ch.Title, content, outlineContent);
+                    App.Toasts.Info($"已删除第{ch.ChapterNumber}章，可点击底部「撤销删除」恢复");
+                });
+                await LoadChaptersAsync(novelId);
+            });
+    }
+
+    private void RequestDeleteSkill(SkillMetaPayload sk)
+    {
+        var novelId = App.ActiveNovelIdCell.Value;
+        if (novelId <= 0 || sk.Source == "builtin") return;
+
+        App.RequestConfirm(
+            "删除自定义技能",
+            $"确定要删除技能「{sk.Name}」吗？此操作无法撤销。",
+            async () =>
+            {
+                await App.Runtime.Skills.DeleteSkillAsync(new DeleteSkillPayload(novelId, sk.Name, sk.Source), CancellationToken.None);
+                App.PostUi(() =>
+                {
+                    App.CloseTabsByPaths([SkillPath(sk)]);
+                    App.Toasts.Success($"已删除技能「{sk.Name}」");
+                });
+                await LoadSkillsAsync(novelId);
+            });
+    }
+
+    private async Task LoadChaptersAsync(long novelId)
+    {
+        if (novelId <= 0)
+        {
+            App.PostUi(() => Chapters = Array.Empty<ChapterPayload>());
+            return;
+        }
+
+        App.PostUi(() => LoadingChapters = true);
+        try
+        {
+            var list = await App.Runtime.Chapters.GetChaptersAsync(novelId, CancellationToken.None);
+            App.PostUi(() => Chapters = list);
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => App.Toasts.Error("加载章节失败", ex.Message));
+        }
+        finally
+        {
+            App.PostUi(() => LoadingChapters = false);
+        }
+    }
+
+    private async Task LoadSkillsAsync(long novelId)
+    {
+        if (novelId <= 0)
+        {
+            App.PostUi(() => Skills = Array.Empty<SkillMetaPayload>());
+            return;
+        }
+
+        try
+        {
+            var list = await App.Runtime.Skills.ListSkillsAsync(new ListSkillsPayload(novelId), CancellationToken.None);
+            App.PostUi(() => Skills = list);
+        }
+        catch (Exception ex)
+        {
+            Novelist.Core.Diagnostics.AppLog.Warning($"Failed to load skills: {ex.Message}", ex);
+        }
+    }
+
+    private async Task LoadReferenceAnchorsAsync(long novelId)
+    {
+        var queryNovelId = Math.Max(0L, novelId);
+        try
+        {
+            var list = await App.Runtime.ReferenceAnchors.GetAnchorsAsync(queryNovelId, CancellationToken.None);
+            App.PostUi(() =>
+            {
+                App.ReferenceAnchorsCell.Value = list;
+                if (list.Count == 0)
+                {
+                    App.ActiveReferenceAnchorIdCell.Value = null;
+                }
+                else if (App.ActiveReferenceAnchorIdCell.Value is null ||
+                    list.All(a => a.AnchorId != App.ActiveReferenceAnchorIdCell.Value))
+                {
+                    App.ActiveReferenceAnchorIdCell.Value = list[0].AnchorId;
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            Novelist.Core.Diagnostics.AppLog.Warning($"Failed to load reference anchors: {ex.Message}", ex);
+        }
+    }
+
+    private async void CreateChapter(PointerEvent _)
+    {
+        var novelId = App.ActiveNovelIdCell.Value;
+        if (novelId <= 0 || CreatingChapter)
+        {
+            return;
+        }
+
+        CreatingChapter = true;
+        try
+        {
+            var nextNumber = (Chapters.Count > 0 ? Chapters.Max(c => c.ChapterNumber) : 0) + 1;
+            var resolvedTitle = string.IsNullOrWhiteSpace(NewChapterTitle)
+                ? $"第{nextNumber}章"
+                : NewChapterTitle.Trim();
+            var created = await App.Runtime.Chapters.CreateChapterAsync(
+                new CreateChapterPayload(novelId, resolvedTitle),
+                CancellationToken.None);
+            App.PostUi(() =>
+            {
+                NewChapterTitle = string.Empty;
+                ShowNewChapter = false;
+            });
+            await LoadChaptersAsync(novelId);
+            await App.OpenFileTabAsync(created.FilePath, $"第{created.ChapterNumber}章 {created.Title}");
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => App.Toasts.Error("新建章节失败", ex.Message));
+        }
+        finally
+        {
+            App.PostUi(() => CreatingChapter = false);
+        }
+    }
+
+    private async void CreateNewSkill(PointerEvent _)
+    {
+        var name = NewSkillName.Trim();
+        var novelId = App.ActiveNovelIdCell.Value;
+        if (string.IsNullOrWhiteSpace(name) || novelId <= 0)
+        {
+            return;
+        }
+
+        var path = $"skills/{name}.md";
+        var template = $"---\nname: {name}\ndescription: 自定义写作方法\ncategory: 写作方法\nmode: auto\n---\n\n# {name}\n\n在这里编写具体写作规则与约束。\n";
+        try
+        {
+            await App.Runtime.Chapters.SaveContentAsync(
+                new SaveContentPayload(novelId, path, template),
+                CancellationToken.None);
+            App.PostUi(() =>
+            {
+                NewSkillName = string.Empty;
+                ShowNewSkill = false;
+            });
+            await LoadSkillsAsync(novelId);
+            await App.OpenFileTabAsync(path, $"技能: {name}", false, "edit");
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => App.Toasts.Error("创建技能失败", ex.Message));
+        }
+    }
+}

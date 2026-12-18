@@ -28,6 +28,8 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
     private readonly IReferenceMaterializationModelPreflight _modelPreflight;
     private readonly SqliteReferenceMaterializationRunStore _runStore;
     private readonly IReferenceMaterializationSemanticSearch _semanticSearch;
+    private readonly Action? _onWorkEnqueued;
+    private readonly IBridgeEventSink? _events;
     private readonly SemaphoreSlim _mutex = new(1, 1);
 
     public SqliteReferenceMaterializationService(
@@ -35,7 +37,9 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
         IReferenceChapterSplitAnalyzer? analyzer = null,
         IReferenceCorpusDatabasePathResolver? databasePathResolver = null,
         IReferenceMaterializationModelPreflight? modelPreflight = null,
-        IReferenceMaterializationSemanticSearch? semanticSearch = null)
+        IReferenceMaterializationSemanticSearch? semanticSearch = null,
+        Action? onWorkEnqueued = null,
+        IBridgeEventSink? events = null)
     {
         _options = options ?? new AppInitializationOptions();
         _analyzer = analyzer ?? new ReferenceChapterSplitChatCompletionAnalyzer(
@@ -54,6 +58,67 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
             new FileSystemEmbeddingSettingsService(_options),
             new HybridEmbeddingClient(),
             new SqliteVecTableProvisioner());
+        _onWorkEnqueued = onWorkEnqueued;
+        _events = events;
+    }
+
+    public async ValueTask<ReferenceChapterSplitProfilePayload?> GetLatestChapterSplitProfileAsync(
+        GetLatestReferenceChapterSplitProfilePayload input,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ValidateReferenceInput(input.NovelId, input.AnchorId);
+        await _mutex.WaitAsync(cancellationToken);
+        try
+        {
+            var databasePath = await EnsureSchemaAsync(cancellationToken);
+            await using var connection = await OpenConnectionAsync(databasePath, cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT p.split_profile_id, p.anchor_id, p.source_hash, p.split_mode, p.pattern_kind,
+                       p.delimiter_template, p.sample_char_count, p.status, p.chapter_count,
+                       p.model_provider, p.model_id, p.confidence
+                FROM reference_chapter_split_profiles p
+                JOIN reference_anchors a ON a.anchor_id = p.anchor_id
+                WHERE p.anchor_id = $anchor_id
+                  AND p.status <> $stale
+                  AND (
+                    a.novel_id = $novel_id OR
+                    ((a.novel_id IS NULL OR a.novel_id = 0) AND a.corpus_visibility = $workspace_visibility)
+                  )
+                ORDER BY p.created_at DESC, p.split_profile_id DESC
+                LIMIT 1;
+                """;
+            command.Parameters.AddWithValue("$anchor_id", input.AnchorId);
+            command.Parameters.AddWithValue("$stale", ReferenceChapterSplitProfileStates.Stale);
+            command.Parameters.AddWithValue("$novel_id", input.NovelId);
+            command.Parameters.AddWithValue("$workspace_visibility", WorkspaceCorpusVisibility);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                return null;
+            }
+
+            var profile = new StoredProfile(
+                reader.GetString(0),
+                reader.GetInt64(1),
+                reader.GetString(2),
+                reader.GetString(3),
+                reader.GetString(4),
+                reader.GetString(5),
+                reader.GetInt32(6),
+                reader.GetString(7),
+                reader.GetInt32(8),
+                reader.IsDBNull(9) ? null : reader.GetString(9),
+                reader.IsDBNull(10) ? null : reader.GetString(10),
+                reader.IsDBNull(11) ? null : reader.GetDouble(11));
+            var boundaries = await ReadBoundariesAsync(connection, profile.ProfileId, cancellationToken);
+            return ToPayload(profile, boundaries);
+        }
+        finally
+        {
+            _mutex.Release();
+        }
     }
 
     public async ValueTask<ReferenceChapterSplitProfilePayload> AnalyzeChapterSplitAsync(
@@ -823,9 +888,9 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
 
     private static void ValidateReferenceInput(long novelId, long anchorId)
     {
-        if (novelId <= 0)
+        if (novelId < 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(novelId), "Novel id must be positive.");
+            throw new ArgumentOutOfRangeException(nameof(novelId), "Novel id cannot be negative.");
         }
 
         if (anchorId <= 0)

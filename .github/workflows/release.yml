@@ -43,12 +43,6 @@ jobs:
           # global.json 目前固定 .NET 11 RC SDK，需要允许解析预发布通道。
           include-prerelease: true
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: 'npm'
-          cache-dependency-path: frontend/package-lock.json
-
       - name: Restore .NET dependencies
         run: dotnet restore Novelist.slnx
 
@@ -113,9 +107,6 @@ jobs:
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
           echo "draft=$draft" >> "$GITHUB_OUTPUT"
           echo "Release/build version: $tag"
-
-      - name: Build frontend
-        run: npm --prefix frontend ci && npm --prefix frontend run build
 
       - name: Publish Novelist
         shell: bash

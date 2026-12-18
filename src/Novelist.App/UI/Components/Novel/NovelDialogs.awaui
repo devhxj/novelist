@@ -1,0 +1,380 @@
+@using ArcIcons = AwA.Arc.ArcIcons
+@using AwAUI.Shadcn
+@using Novelist.App.UI.Components.Common
+@using Novelist.App.UI.Localization
+@using Novelist.App.UI.State
+@using Novelist.Contracts.App
+
+@if (App.ShowCreateNovelCell.Value || App.EditingNovelCell.Value is not null)
+{
+    var editing = App.EditingNovelCell.Value;
+    <div class="fixed inset-0 flex items-center justify-center p-4" style="background: rgba(0, 0, 0, 0.45); z-index: 60;">
+        <div class="w-full max-w-md rounded-xl border border-border bg-card p-5 flex flex-col gap-3">
+            <div class="flex items-center justify-between">
+                <span class="text-sm font-semibold text-foreground">@(editing is null ? "新建作品" : $"编辑作品：{editing.Title}")</span>
+                <div class="novelist-btn-ghost p-1" @onclick="CloseEditDialog">
+                    <IconView Document="ArcIcons.X" Size="14" />
+                </div>
+            </div>
+
+            <div class="flex flex-col gap-1">
+                <span class="text-xs text-muted-foreground">书名</span>
+                <AwAUI.Shadcn.Input Placeholder="例如：雪夜归人" Value="@TitleInput" ValueChanged="@(v => TitleInput = v)" />
+            </div>
+
+            <div class="flex flex-col gap-1">
+                <span class="text-xs text-muted-foreground">题材分类</span>
+                <AwAUI.Shadcn.Input Placeholder="例如：悬疑、奇幻、现实" Value="@GenreInput" ValueChanged="@(v => GenreInput = v)" />
+            </div>
+
+            <div class="flex flex-col gap-1">
+                <span class="text-xs text-muted-foreground">简介</span>
+                <AwAUI.Shadcn.Textarea Placeholder="简要描述核心冲突与故事方向..." Value="@DescriptionInput" ValueChanged="@(v => DescriptionInput = v)" Class="min-h-20" />
+            </div>
+
+            <div class="flex items-center justify-end gap-2 mt-2">
+                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" OnClick="CloseEditDialog">取消</Button>
+                <Button Size="ButtonSize.Sm" Disabled="@(string.IsNullOrWhiteSpace(TitleInput) || Busy)" OnClick="SaveNovel">
+                    @(Busy ? "保存中..." : "保存")
+                </Button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (App.DeletingNovelCell.Value is { } deleting)
+{
+    <div class="fixed inset-0 flex items-center justify-center p-4" style="background: rgba(0, 0, 0, 0.45); z-index: 60;">
+        <div class="w-full max-w-md rounded-xl border border-danger-border bg-card p-5 flex flex-col gap-3">
+            <span class="text-sm font-semibold text-destructive">删除作品《@deleting.Title》</span>
+            <span class="text-xs text-muted-foreground">此操作会永久移除该作品的正文、设定与本地索引，不可撤销。请输入书名确认删除：</span>
+            <AwAUI.Shadcn.Input Placeholder="@deleting.Title" Value="@DeleteConfirmInput" ValueChanged="@(v => DeleteConfirmInput = v)" />
+            <div class="flex items-center justify-end gap-2 mt-2">
+                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" OnClick="CloseDeleteDialog">取消</Button>
+                <Button
+                    Variant="ButtonVariant.Destructive"
+                    Size="ButtonSize.Sm"
+                    Disabled="@(DeleteConfirmInput.Trim() != deleting.Title || Busy)"
+                    OnClick="ConfirmDeleteNovel">
+                    确认删除
+                </Button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (App.ExportNovelIdCell.Value is { } exportId)
+{
+    var target = App.NovelsCell.Value.FirstOrDefault(n => n.Id == exportId);
+    <div class="fixed inset-0 flex items-center justify-center p-4" style="background: rgba(0, 0, 0, 0.45); z-index: 60;">
+        <div class="w-full max-w-sm rounded-xl border border-border bg-card p-5 flex flex-col gap-3">
+            <div class="flex items-center justify-between">
+                <span class="text-sm font-semibold text-foreground">导出《@(target?.Title ?? "作品")》</span>
+                <div class="novelist-btn-ghost p-1" @onclick="@(_ => App.ExportNovelIdCell.Value = null)">
+                    <IconView Document="ArcIcons.X" Size="14" />
+                </div>
+            </div>
+            <span class="text-xs text-muted-foreground">选择导出格式后将弹出系统保存对话框：</span>
+            <div class="grid grid-cols-3 gap-2">
+                <Button Variant="ButtonVariant.Outline" Disabled="Busy" OnClick="@(_ => ExportFormat(exportId, "epub"))">EPUB</Button>
+                <Button Variant="ButtonVariant.Outline" Disabled="Busy" OnClick="@(_ => ExportFormat(exportId, "markdown"))">Markdown</Button>
+                <Button Variant="ButtonVariant.Outline" Disabled="Busy" OnClick="@(_ => ExportFormat(exportId, "txt"))">TXT</Button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (App.ShowImportDialogCell.Value && App.ActiveImportRunCell.Value is { } importRun)
+{
+    var progress = LiveImportProgress is not null && string.Equals(LiveImportProgress.TaskId, importRun.TaskId, StringComparison.Ordinal)
+        ? LiveImportProgress
+        : null;
+    var currentState = progress?.State ?? importRun.State;
+    var currentStage = progress?.Stage ?? importRun.Stage;
+    var isTerminal = NovelistDisplayLabels.IsNovelImportTerminal(currentState);
+    var completed = progress?.ProgressCompleted ?? (isTerminal ? 1 : 0);
+    var total = Math.Max(1, progress?.ProgressTotal ?? 1);
+    var pct = Math.Clamp((int)Math.Round(completed * 100.0 / total), 0, 100);
+    var createdNovelId = importRun.CreatedNovelId ?? progress?.CreatedNovelId;
+
+    <div class="fixed inset-0 flex items-center justify-center p-4" style="background: rgba(0, 0, 0, 0.45); z-index: 60;">
+        <div class="w-full max-w-md rounded-xl border border-border bg-card p-5 flex flex-col gap-3">
+            <div class="flex items-center justify-between">
+                <span class="text-sm font-semibold text-foreground">@(isTerminal ? "小说导入结果" : "正在导入小说...")</span>
+                @if (isTerminal)
+                {
+                    <div class="novelist-btn-ghost p-1" @onclick="@(_ => CloseImportDialog())">
+                        <IconView Document="ArcIcons.X" Size="14" />
+                    </div>
+                }
+            </div>
+
+            <span class="text-xs text-foreground">文件：@importRun.SourceDisplayName</span>
+            <span class="text-xs text-muted-foreground">
+                状态：@NovelistDisplayLabels.NovelImportState(currentState) · 阶段：@NovelistDisplayLabels.NovelImportStage(currentStage)
+            </span>
+
+            @if (!isTerminal)
+            {
+                <div class="flex flex-col gap-1.5">
+                    <div class="w-full h-2 rounded-full bg-muted overflow-hidden">
+                        <div class="h-full bg-primary" style="@($"width: {pct}%;")"></div>
+                    </div>
+                    <div class="flex items-center justify-between text-muted-foreground" style="font-size: 11px;">
+                        <span>@(string.IsNullOrWhiteSpace(progress?.CurrentChapterTitle) ? "正在处理..." : $"当前章节：{progress.CurrentChapterTitle}")</span>
+                        <span>@pct% (@completed / @total)</span>
+                    </div>
+                </div>
+            }
+
+            @if (importRun.SkippedChapters.Count > 0)
+            {
+                <span class="text-xs text-tag-amber-foreground">跳过空白或异常章节：@importRun.SkippedChapters.Count 章</span>
+            }
+
+            @if (importRun.Warnings.Count > 0)
+            {
+                <span class="text-xs text-tag-amber-foreground">提示：@importRun.Warnings[0].Message</span>
+            }
+
+            @if (importRun.Error is not null)
+            {
+                <ErrorCallout
+                    Title="@NovelistDisplayLabels.ImportErrorCode(importRun.Error.Code)"
+                    Message="@importRun.Error.Message" />
+            }
+
+            <div class="flex items-center justify-end gap-2 mt-2">
+                @if (!isTerminal)
+                {
+                    <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="CancellingImport" OnClick="@(_ => CancelActiveImport(importRun.TaskId))">
+                        @(CancellingImport ? "正在取消..." : "取消导入")
+                    </Button>
+                }
+                else
+                {
+                    @if (createdNovelId is { } readyNovelId)
+                    {
+                        <Button Size="ButtonSize.Sm" OnClick="@(_ => OpenImportedNovel(readyNovelId))">打开作品</Button>
+                    }
+                    <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" OnClick="@(_ => CloseImportDialog())">关闭</Button>
+                }
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private AppState App => Use<AppState>();
+
+    [State] private string _titleInput = string.Empty;
+    [State] private string _genreInput = string.Empty;
+    [State] private string _descriptionInput = string.Empty;
+    [State] private string _deleteConfirmInput = string.Empty;
+    [State] private bool _busy;
+    [State] private bool _cancellingImport;
+    [State] private NovelImportProgressPayload? _liveImportProgress;
+
+    private long _lastSyncedEditingId = -1;
+    private readonly List<IDisposable> _signalSubs = [];
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        _signalSubs.Add(App.EditingNovelCell.Subscribe(_ => SyncEditForm()));
+        _signalSubs.Add(App.ShowCreateNovelCell.Subscribe(_ => SyncEditForm()));
+        _signalSubs.Add(App.Runtime.Events.Subscribe("novel_import:progress", OnImportProgress));
+        SyncEditForm();
+    }
+
+    protected override void OnUnmount()
+    {
+        foreach (var sub in _signalSubs)
+        {
+            sub.Dispose();
+        }
+        _signalSubs.Clear();
+        base.OnUnmount();
+    }
+
+    private void OnImportProgress(object? payload)
+    {
+        if (payload is not NovelImportProgressPayload progress)
+        {
+            return;
+        }
+
+        App.PostUi(() => LiveImportProgress = progress);
+    }
+
+    private void CloseImportDialog()
+    {
+        App.ShowImportDialogCell.Value = false;
+        LiveImportProgress = null;
+        CancellingImport = false;
+    }
+
+    private async void CancelActiveImport(string taskId)
+    {
+        if (CancellingImport || string.IsNullOrWhiteSpace(taskId))
+        {
+            return;
+        }
+
+        CancellingImport = true;
+        try
+        {
+            var run = await App.Runtime.NovelImport.CancelRunAsync(
+                new CancelNovelImportPayload(taskId, "user_cancelled"),
+                CancellationToken.None);
+            App.PostUi(() => App.ActiveImportRunCell.Value = run);
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => App.Toasts.Error("取消导入失败", ex.Message));
+        }
+        finally
+        {
+            App.PostUi(() => CancellingImport = false);
+        }
+    }
+
+    private void OpenImportedNovel(long novelId)
+    {
+        CloseImportDialog();
+        _ = App.SelectNovelAsync(novelId);
+    }
+
+    private void SyncEditForm()
+    {
+        var editing = App.EditingNovelCell.Peek();
+        var currentId = editing?.Id ?? (App.ShowCreateNovelCell.Peek() ? 0L : -1L);
+        if (currentId != _lastSyncedEditingId)
+        {
+            _lastSyncedEditingId = currentId;
+            if (editing is not null)
+            {
+                TitleInput = editing.Title;
+                GenreInput = editing.Genre;
+                DescriptionInput = editing.Description;
+            }
+            else
+            {
+                TitleInput = string.Empty;
+                GenreInput = string.Empty;
+                DescriptionInput = string.Empty;
+            }
+        }
+    }
+
+    private void CloseEditDialog(PointerEvent e)
+    {
+        App.ShowCreateNovelCell.Value = false;
+        App.EditingNovelCell.Value = null;
+    }
+
+    private void CloseDeleteDialog(PointerEvent e)
+    {
+        DeleteConfirmInput = string.Empty;
+        App.DeletingNovelCell.Value = null;
+    }
+
+    private async void SaveNovel(PointerEvent e)
+    {
+        var title = TitleInput.Trim();
+        if (string.IsNullOrWhiteSpace(title) || Busy) return;
+        Busy = true;
+        try
+        {
+            if (App.EditingNovelCell.Value is { } editing)
+            {
+                await App.Runtime.Novels.UpdateNovelAsync(
+                    editing.Id,
+                    new UpdateNovelPayload(title, DescriptionInput.Trim(), GenreInput.Trim()),
+                    CancellationToken.None);
+                App.PostUi(() =>
+                {
+                    App.EditingNovelCell.Value = null;
+                    App.Toasts.Success("作品信息已更新");
+                    App.BumpBookshelfRefresh();
+                });
+                await App.ReloadNovelsAsync();
+            }
+            else
+            {
+                var created = await App.Runtime.Novels.CreateNovelAsync(
+                    new CreateNovelPayload(title, DescriptionInput.Trim(), GenreInput.Trim()),
+                    CancellationToken.None);
+                App.PostUi(() =>
+                {
+                    App.ShowCreateNovelCell.Value = false;
+                    App.Toasts.Success($"已创建作品《{created.Title}》");
+                    App.BumpBookshelfRefresh();
+                });
+                await App.ReloadNovelsAsync();
+                await App.SelectNovelAsync(created.Id);
+            }
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => App.Toasts.Error("保存作品失败", ex.Message));
+        }
+        finally
+        {
+            App.PostUi(() => Busy = false);
+        }
+    }
+
+    private async void ConfirmDeleteNovel(PointerEvent e)
+    {
+        var deleting = App.DeletingNovelCell.Value;
+        if (deleting is null || Busy) return;
+        Busy = true;
+        try
+        {
+            await App.Runtime.Novels.DeleteNovelAsync(deleting.Id, CancellationToken.None);
+            App.PostUi(() =>
+            {
+                DeleteConfirmInput = string.Empty;
+                App.DeletingNovelCell.Value = null;
+                App.Toasts.Info($"已删除作品《{deleting.Title}》");
+                App.BumpBookshelfRefresh();
+            });
+            await App.ReloadNovelsAsync();
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => App.Toasts.Error("删除作品失败", ex.Message));
+        }
+        finally
+        {
+            App.PostUi(() => Busy = false);
+        }
+    }
+
+    private async void ExportFormat(long novelId, string format)
+    {
+        Busy = true;
+        try
+        {
+            await App.Runtime.Export.ExportNovelAsync(novelId, format, CancellationToken.None);
+            App.PostUi(() =>
+            {
+                App.ExportNovelIdCell.Value = null;
+                App.Toasts.Success($"已导出 {format.ToUpperInvariant()} 文件");
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // 用户取消保存对话框。
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => App.Toasts.Error("导出失败", ex.Message));
+        }
+        finally
+        {
+            App.PostUi(() => Busy = false);
+        }
+    }
+}

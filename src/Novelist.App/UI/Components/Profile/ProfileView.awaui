@@ -1,0 +1,225 @@
+@using ArcIcons = AwA.Arc.ArcIcons
+@using AwAUI
+@using AwAUI.Graphics
+@using AwAUI.Shadcn
+@using Novelist.App.UI.Components.Common
+@using Novelist.App.UI.State
+@using Novelist.Contracts.App
+
+<div class="flex-1 min-w-0 novelist-scroll bg-background p-6">
+    <div class="max-w-3xl mx-auto flex flex-col gap-6">
+        <!-- 作者名片 -->
+        <div class="rounded-xl border border-border bg-card p-5 flex items-center justify-between gap-4">
+            <div class="flex items-center gap-4">
+                <div
+                    class="w-14 h-14 rounded-full bg-primary text-primary-foreground text-xl font-semibold flex items-center justify-center overflow-hidden border border-border cursor-pointer shrink-0"
+                    @onclick="UploadAvatar">
+                    @if (!string.IsNullOrWhiteSpace(AvatarPath))
+                    {
+                        <img src="@AvatarPath" style="width: 56px; height: 56px; object-fit: cover;" />
+                    }
+                    else
+                    {
+                        <span>@(string.IsNullOrWhiteSpace(UserName) ? "作" : UserName[..1])</span>
+                    }
+                </div>
+                <div class="flex flex-col gap-1">
+                    <span class="text-base font-semibold text-foreground">@(string.IsNullOrWhiteSpace(UserName) ? "未命名作者" : UserName)</span>
+                    <span class="text-xs text-muted-foreground">本地创作档案 · 所有统计基于本地作品与写作增量</span>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2">
+                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="UploadingAvatar" OnClick="UploadAvatar">
+                    <IconView Document="ArcIcons.Image" Size="13" Class="mr-1" />
+                    <span>@(UploadingAvatar ? "上传中..." : "更换头像")</span>
+                </Button>
+                <AwAUI.Shadcn.Input Class="w-36" Placeholder="修改作者昵称" Value="@EditName" ValueChanged="@(v => EditName = v)" />
+                <Button Size="ButtonSize.Sm" OnClick="SaveName">保存</Button>
+            </div>
+        </div>
+
+        <!-- 统计卡片 -->
+        @if (Stats is { } st)
+        {
+            <div class="grid grid-cols-4 gap-3">
+                <div class="rounded-xl border border-border bg-card p-4 flex flex-col gap-1">
+                    <span class="text-xs text-muted-foreground">累计创作字数</span>
+                    <span class="text-xl font-semibold text-foreground">@st.TotalWords.ToString("N0")</span>
+                </div>
+                <div class="rounded-xl border border-border bg-card p-4 flex flex-col gap-1">
+                    <span class="text-xs text-muted-foreground">作品 / 章节</span>
+                    <span class="text-xl font-semibold text-foreground">@st.TotalNovels / @st.TotalChapters</span>
+                </div>
+                <div class="rounded-xl border border-border bg-card p-4 flex flex-col gap-1">
+                    <span class="text-xs text-muted-foreground">活跃天数</span>
+                    <span class="text-xl font-semibold text-foreground">@st.TotalDaysActive 天</span>
+                </div>
+                <div class="rounded-xl border border-border bg-card p-4 flex flex-col gap-1">
+                    <span class="text-xs text-muted-foreground">当前 / 最长连续</span>
+                    <span class="text-xl font-semibold text-primary">@st.CurrentStreak / @st.LongestStreak 天</span>
+                </div>
+            </div>
+        }
+
+        <!-- 12 个月写作热力图（纯自绘 DrawingSurface） -->
+        <div class="rounded-xl border border-border bg-card p-5 flex flex-col gap-3">
+            <div class="flex items-center justify-between">
+                <span class="text-sm font-semibold text-foreground">近 12 个月写作热力图</span>
+                <span class="text-xs text-muted-foreground">共记录 @Activities.Count 天写作活动</span>
+            </div>
+            <DrawingSurface
+                Draw="DrawHeatmap"
+                PaintVersion="@PaintVersion"
+                Style="width: 100%; height: 112px;" />
+        </div>
+    </div>
+</div>
+
+@code {
+    private AppState App => Use<AppState>();
+
+    [State] private string _userName = string.Empty;
+    [State] private string _editName = string.Empty;
+    [State] private string _avatarPath = string.Empty;
+    [State] private bool _uploadingAvatar;
+    [State] private WritingStatsPayload? _stats;
+    [State] private IReadOnlyList<DailyActivityPayload> _activities = Array.Empty<DailyActivityPayload>();
+    [State] private int _paintVersion;
+    private IDisposable? _themeSub;
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        _themeSub = App.IsDarkCell.Subscribe(_ => App.PostUi(() => PaintVersion++));
+        _ = LoadAsync();
+    }
+
+    protected override void OnUnmount()
+    {
+        _themeSub?.Dispose();
+        _themeSub = null;
+        base.OnUnmount();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            var cfg = await App.Runtime.Initialization.GetAppConfigAsync(CancellationToken.None);
+            var settings = await App.Runtime.Settings.GetSettingsAsync(CancellationToken.None);
+            var stats = await App.Runtime.WritingStats.GetWritingStatsAsync(CancellationToken.None);
+            var activity = await App.Runtime.WritingStats.GetWritingActivityAsync(12, CancellationToken.None);
+            var candidateAvatar = string.IsNullOrWhiteSpace(cfg.DataDir)
+                ? string.Empty
+                : Path.Combine(cfg.DataDir, "user", "avatar.jpg");
+            var resolvedAvatar = !string.IsNullOrWhiteSpace(candidateAvatar) && File.Exists(candidateAvatar)
+                ? candidateAvatar
+                : string.Empty;
+
+            App.PostUi(() =>
+            {
+                UserName = settings.UserName;
+                EditName = settings.UserName;
+                AvatarPath = resolvedAvatar;
+                Stats = stats;
+                Activities = activity;
+                PaintVersion++;
+            });
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => App.Toasts.Error("加载个人中心失败", ex.Message));
+        }
+    }
+
+    private async void UploadAvatar(PointerEvent e)
+    {
+        if (UploadingAvatar)
+        {
+            return;
+        }
+
+        UploadingAvatar = true;
+        try
+        {
+            var path = await App.Runtime.FileDialogs.PickImageFileAsync("选择作者头像", CancellationToken.None);
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            {
+                return;
+            }
+
+            var bytes = await File.ReadAllBytesAsync(path);
+            await App.Runtime.Settings.SaveAvatarAsync(bytes, CancellationToken.None);
+            await LoadAsync();
+            App.PostUi(() => App.Toasts.Success("作者头像已更新"));
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => App.Toasts.Error("上传头像失败", ex.Message));
+        }
+        finally
+        {
+            App.PostUi(() => UploadingAvatar = false);
+        }
+    }
+
+    private async void SaveName(PointerEvent e)
+    {
+        try
+        {
+            await App.Runtime.Settings.SaveUserNameAsync(EditName.Trim(), CancellationToken.None);
+            App.PostUi(() =>
+            {
+                UserName = EditName.Trim();
+                App.Toasts.Success("昵称已更新");
+            });
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => App.Toasts.Error("保存昵称失败", ex.Message));
+        }
+    }
+
+    private void DrawHeatmap(DrawingSurfacePaintContext ctx)
+    {
+        var dc = ctx.DrawingContext;
+        var map = Activities.ToDictionary(a => a.Date, a => a.Words, StringComparer.Ordinal);
+
+        const int weeks = 52;
+        const int days = 7;
+        const float cell = 11f;
+        const float gap = 3f;
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var start = today.AddDays(-(weeks * days - 1));
+
+        Color c0 = App.IsDark ? Color.Parse("#252b38") : Color.Parse("#e9e1c7");
+        Color c1 = App.IsDark ? Color.Parse("#1f4d35") : Color.Parse("#cfe0b6");
+        Color c2 = App.IsDark ? Color.Parse("#2f7a52") : Color.Parse("#9bb972");
+        Color c3 = App.IsDark ? Color.Parse("#44a670") : Color.Parse("#6c8d3f");
+        Color c4 = App.IsDark ? Color.Parse("#5dd08e") : Color.Parse("#4a6625");
+
+        for (var w = 0; w < weeks; w++)
+        {
+            for (var d = 0; d < days; d++)
+            {
+                var date = start.AddDays(w * 7 + d);
+                var key = date.ToString("yyyy-MM-dd");
+                var words = map.GetValueOrDefault(key, 0);
+                var fill = words switch
+                {
+                    <= 0 => c0,
+                    < 500 => c1,
+                    < 1500 => c2,
+                    < 3000 => c3,
+                    _ => c4
+                };
+
+                var x = w * (cell + gap);
+                var y = d * (cell + gap);
+                var rr = new RoundRect(new Rect(x, y, cell, cell), 2.5f);
+                dc.FillRoundRect(in rr, fill);
+            }
+        }
+    }
+}

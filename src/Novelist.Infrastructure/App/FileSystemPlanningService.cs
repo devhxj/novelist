@@ -164,10 +164,10 @@ public sealed class FileSystemPlanningService : IPlanningService
             var far = store.ChapterPlans.SingleOrDefault(plan =>
                 plan.NovelId == input.NovelId && string.Equals(plan.Scope, "far", StringComparison.Ordinal));
 
-            var nearContent = string.IsNullOrWhiteSpace(near?.Content) ? next.Content : $"{near!.Content}{LineSeparator}{next.Content}";
+            var nearContent = AppendDistinctLines(near?.Content, next.Content);
             var farContent = near is null || string.IsNullOrWhiteSpace(near.Content)
                 ? far?.Content
-                : string.IsNullOrWhiteSpace(far?.Content) ? near.Content : $"{far!.Content}{LineSeparator}{near.Content}";
+                : AppendDistinctLines(far?.Content, near.Content);
 
             var plans = new List<ChapterPlanPayload>(3)
             {
@@ -205,6 +205,36 @@ public sealed class FileSystemPlanningService : IPlanningService
     }
 
     private const string LineSeparator = "\n";
+
+    /// <summary>
+    /// 按行去重追加，避免连续多章推进时将已归档的部纲段落重复拼入大纲（W1-02）。
+    /// </summary>
+    private static string AppendDistinctLines(string? existing, string incoming)
+    {
+        if (string.IsNullOrWhiteSpace(existing))
+        {
+            return incoming;
+        }
+
+        var result = existing
+            .Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Split('\n')
+            .ToList();
+        var seen = new HashSet<string>(
+            result.Select(line => line.Trim()).Where(line => line.Length > 0),
+            StringComparer.Ordinal);
+
+        foreach (var rawLine in incoming.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        {
+            var trimmed = rawLine.Trim();
+            if (trimmed.Length == 0 || seen.Add(trimmed))
+            {
+                result.Add(rawLine);
+            }
+        }
+
+        return string.Join(LineSeparator, result);
+    }
 
     // 把三层计划镜像到书目录 plans/ 大纲.md / 部纲.md / 细纲.md：
     // 作者可在编辑器直接查看（git/diff 自动覆盖）；镜像为单向导出，槽位保存仍是唯一权威入口。

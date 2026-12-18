@@ -18,6 +18,7 @@ public sealed class FileSystemWorkspaceSearchService : IWorkspaceSearchService
     private readonly IChapterContentService _chapters;
     private readonly IWorldEntityService _world;
     private readonly IPlanningService _planning;
+    private readonly IPreferenceService _preferences;
     private readonly IRagIndexService _ragIndex;
     private readonly IRagSemanticSearchService? _semanticSearch;
 
@@ -28,13 +29,15 @@ public sealed class FileSystemWorkspaceSearchService : IWorkspaceSearchService
         IWorldEntityService? world = null,
         IPlanningService? planning = null,
         IRagIndexService? ragIndex = null,
-        IRagSemanticSearchService? semanticSearch = null)
+        IRagSemanticSearchService? semanticSearch = null,
+        IPreferenceService? preferences = null)
     {
         _options = options ?? new AppInitializationOptions();
         _novels = novels ?? new FileSystemNovelService(_options);
         _chapters = chapters ?? new FileSystemChapterContentService(_options, _novels);
         _world = world ?? new FileSystemWorldEntityService(_options, _novels);
         _planning = planning ?? new FileSystemPlanningService(_options, _novels);
+        _preferences = preferences ?? new FileSystemPreferenceService(_options, _novels);
         _ragIndex = ragIndex ?? new SqliteRagIndexService(_options, _novels, _chapters);
         _semanticSearch = semanticSearch ?? _ragIndex as IRagSemanticSearchService;
     }
@@ -95,12 +98,29 @@ public sealed class FileSystemWorkspaceSearchService : IWorkspaceSearchService
             .Take(EntityLimit)
             .Select(item => Result("storyarc", item.Id, item.Name, item.ArcType, 0, string.Empty, "storyarcs")));
 
+        results.AddRange((await _planning.GetReaderPerspectivesAsync(novelId, cancellationToken))
+            .Where(item => Matches(query, item.Content, item.RelatedTruth ?? string.Empty, item.Type))
+            .Take(EntityLimit)
+            .Select(item => Result("reader", item.Id, TruncateText(item.Content, 40), item.Type, item.PlantedChapter, string.Empty, "reader")));
+
+        var prefs = await _preferences.GetPreferencesAsync(novelId, cancellationToken);
+        results.AddRange(prefs.Novel.Concat(prefs.Global)
+            .Where(item => Matches(query, item.Category, item.Content))
+            .Take(EntityLimit)
+            .Select(item => Result("preference", item.Id, string.IsNullOrWhiteSpace(item.Category) ? "创作偏好" : item.Category, TruncateText(item.Content, 60), 0, string.Empty, "preferences")));
+
         results.AddRange((await _chapters.GetChaptersAsync(novelId, cancellationToken))
             .Where(item => Matches(query, item.Title, item.Summary))
             .Take(EntityLimit)
             .Select(item => Result("chapter", item.Id, item.Title, "标题匹配", item.ChapterNumber, item.FilePath, "chapters")));
 
         return results;
+    }
+
+    private static string TruncateText(string? value, int maxLength)
+    {
+        var text = (value ?? string.Empty).Replace('\r', ' ').Replace('\n', ' ').Trim();
+        return text.Length <= maxLength ? text : text[..maxLength] + "...";
     }
 
     private async ValueTask<IReadOnlyList<SearchResultPayload>> SearchContentAsync(

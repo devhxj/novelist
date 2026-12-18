@@ -613,17 +613,22 @@ public sealed partial class SqliteReferenceAnchorService : IReferenceAnchorServi
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(input);
-        ValidateNovelId(input.NovelId);
-        await EnsureNovelExistsAsync(input.NovelId, cancellationToken);
+        ValidateNovelIdOrWorkspace(input.NovelId);
+        if (input.NovelId > 0)
+        {
+            await EnsureNovelExistsAsync(input.NovelId, cancellationToken);
+        }
 
         var title = NormalizeRequiredText(input.Title, nameof(input.Title), maxLength: 200);
         var author = NormalizeOptionalText(input.Author, nameof(input.Author), maxLength: 200);
         var sourcePath = ValidateSourcePath(input.SourcePath);
         var sourceKind = ValidateAllowedText(input.SourceKind, nameof(input.SourceKind), AllowedSourceKinds);
         var licenseStatus = ValidateAllowedText(input.LicenseStatus, nameof(input.LicenseStatus), AllowedLicenseStatuses);
-        var visibility = string.IsNullOrWhiteSpace(input.Visibility)
-            ? ReferenceCorpusVisibilities.Private
-            : ValidateAllowedText(input.Visibility, nameof(input.Visibility), AllowedCorpusVisibilities);
+        var visibility = input.NovelId == WorkspaceCorpusNovelId
+            ? ReferenceCorpusVisibilities.Workspace
+            : string.IsNullOrWhiteSpace(input.Visibility)
+                ? ReferenceCorpusVisibilities.Private
+                : ValidateAllowedText(input.Visibility, nameof(input.Visibility), AllowedCorpusVisibilities);
         var storedNovelId = visibility == ReferenceCorpusVisibilities.Workspace
             ? (long?)null
             : input.NovelId;
@@ -1090,7 +1095,7 @@ public sealed partial class SqliteReferenceAnchorService : IReferenceAnchorServi
         long novelId,
         CancellationToken cancellationToken)
     {
-        ValidateNovelId(novelId);
+        ValidateNovelIdOrWorkspace(novelId);
         await _mutex.WaitAsync(cancellationToken);
         try
         {
@@ -2267,7 +2272,7 @@ public sealed partial class SqliteReferenceAnchorService : IReferenceAnchorServi
         long anchorId,
         CancellationToken cancellationToken)
     {
-        ValidateNovelId(novelId);
+        ValidateNovelIdOrWorkspace(novelId);
         ValidateAnchorId(anchorId);
         await _mutex.WaitAsync(cancellationToken);
         try
@@ -8947,6 +8952,14 @@ return value is '。' or '！' or '？' or '!' or '?' or '.';
         if (novelId <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(novelId), novelId, "Novel id must be positive.");
+        }
+    }
+
+    private static void ValidateNovelIdOrWorkspace(long novelId)
+    {
+        if (novelId < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(novelId), novelId, "Novel id cannot be negative.");
         }
     }
 

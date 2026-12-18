@@ -16,14 +16,12 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/.NET-10.0-512BD4?style=for-the-badge&logo=dotnet&logoColor=white" alt=".NET 10" />
-  <img src="https://img.shields.io/badge/Photino.NET-Desktop-2E7D32?style=for-the-badge" alt="Photino.NET" />
-  <img src="https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=white" alt="React 19" />
+  <img src="https://img.shields.io/badge/.NET-11.0-512BD4?style=for-the-badge&logo=dotnet&logoColor=white" alt=".NET 11" />
+  <img src="https://img.shields.io/badge/AwAUI-Pure_C%23_UI-2E7D32?style=for-the-badge" alt="AwAUI" />
   <img src="https://img.shields.io/badge/SQLite-3-003B57?style=for-the-badge&logo=sqlite&logoColor=white" alt="SQLite" />
   <br />
-  <img src="https://img.shields.io/badge/TypeScript-6.0-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript 6" />
-  <img src="https://img.shields.io/badge/Tailwind-4.3-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white" alt="Tailwind 4" />
-  <img src="https://img.shields.io/badge/Agent_Framework-Microsoft-5E5CE6?style=for-the-badge" alt="Microsoft Agent Framework" />
+  <img src="https://img.shields.io/badge/Tailwind_CSS-v4_(AwAUI)-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white" alt="Tailwind 4" />
+  <img src="https://img.shields.io/badge/Agent_Framework-Microsoft-5E5CE6?style=for-the-badge&logo=microsoft&logoColor=white" alt="Microsoft Agent Framework" />
   <img src="https://img.shields.io/badge/license-MIT-716B94?style=for-the-badge&logo=opensourceinitiative&logoColor=white" alt="MIT" />
 </p>
 
@@ -105,9 +103,9 @@ Novelist 把角色状态、参考语料、Skill、RAG 和 Git 放在同一个本
   </tbody>
 </table>
 
-## Phase 15 功能
+## 核心能力补充（历史 Phase 15 并入）
 
-Phase 15 已把旧 `goink-master` 的产品能力移植到现有 `.NET 10 + Photino.NET + React/Vite` 架构并交付；`goink-master` 只作为只读行为参考，不再作为实现目录或构建路径使用。其中风格素材库与叙事模式抽取已按 2026-08-31 轻量化聚焦方案退役并入语料通道，见[语料驱动写作](#语料驱动写作)。
+原 `goink-master` 的用户级能力已全面整合进当前纯 C# `.NET 11 + AwAUI` 桌面主线（`goink-master` 仅作只读历史参考，不参与构建）。其中风格素材库与叙事模式抽取已按轻量化聚焦方案物理清退并入统一语料通道，见[语料驱动写作](#语料驱动写作)。
 
 - **小说导入**：书架支持通过桌面文件选择或拖放导入 `.epub`、`.txt`、`.md`、`.markdown`。TXT/Markdown 会做 UTF-8、UTF-16 LE/BE、GB18030 等编码识别；导入过程有进度、取消、跳过章节诊断、Git 提交、失败清理和启动恢复。默认大小限制为 TXT/Markdown 50 MB、压缩 EPUB 100 MB、EPUB 解压后累计 250 MB。
 - **风格素材库**（2026-08-31 起并入语料通道）：原可保存全局或单本小说的风格样本，按标签/范围/关键词检索并生成 Skill 草稿；轻量化聚焦后退役，风格样例作为语料的一种导入来源走同一管线。
@@ -199,23 +197,23 @@ mode: auto
   <tbody>
     <tr>
       <td><strong>桌面主线</strong></td>
-      <td>已迁移到 <code>.NET 10 + Photino.NET + React/Vite</code>。</td>
+      <td>已全面升级为纯 C# <code>.NET 11 + AwAUI</code> 自绘跨平台桌面架构（<code>.awaui</code> 组件 + Tailwind CSS v4 + 按 RID/OS 条件引用的 <code>AwAUI.Desktop.Windows/macOS/Linux</code> 后端 + 内置 F12 DevTools，零 WebView / 零 Node.js 运行时），并已完成 Wave 0–Wave 4 全链路收口（<code>1,047/1,047</code> 全量测试绿，0 产品代码告警）。</td>
     </tr>
     <tr>
       <td><strong>参考锚定</strong></td>
-      <td>拼装线已退役（2026-08-31 轻量化聚焦）：蓝图迭代、保真拼装、编排运行与插入审计已物理删除，数据留档；章节写作改由对话闭环承接，真实用户无指导走查仍未完成。</td>
+      <td>拼装线已退役：蓝图迭代、保真拼装、编排运行、插入审计与旧 <code>NarrativePattern</code> 服务已物理清退，历史数据留档；章节写作由统一对话写作闭环承接。</td>
     </tr>
     <tr>
       <td><strong>语料驱动写作</strong></td>
-      <td>M1 产品薄切片成立，M2 的 50K 全管线标准门已通过；M4/M5 拼装线与 M6 插入审计已退役；语料区四视图与对话写作闭环（访谈选择题、章节注入、覆盖度信号）已有浏览器工作流覆盖；真实目标用户无指导走查仍未完成。整体仍为 S，尚未达到生产闭环 P 或规模化 L。</td>
+      <td>L1 材料化与 L2 特征观察/技法标本/语料包已打通单一事件唤醒管线（支持零小说全局语料区与状态栏实时进度）；50K 全管线标准门持续通过；对话写作闭环（<code>choices</code> 访谈选项卡片、<code>outlines/NNN.md</code> 单一细纲真值、章节语料注入、覆盖度信号与 Diff 审批）均具备端到端集成与 <code>AwAUI.Headless</code> 回归测试覆盖。</td>
     </tr>
     <tr>
       <td><strong>Phase 15</strong></td>
       <td>已交付：小说导入、Git 历史 UI、更新检查与 Git 作者配置；风格素材库与叙事模式抽取已按轻量化聚焦退役并入语料通道。</td>
     </tr>
     <tr>
-      <td><strong>前端构建</strong></td>
-      <td>Vite 8/Rolldown 已拆分主入口、工作区、Monaco、Markdown、Mermaid 和图谱依赖。</td>
+      <td><strong>UI 与自绘组件</strong></td>
+      <td>基于 <code>AwAUI</code>、<code>AwAUI.Shadcn</code>、<code>AwAUI.Arc</code>（CodeEditor / DiffEditor / StreamMark Markdown + Mermaid）与 <code>Sugiyama</code> + <code>DrawingSurface</code> 自绘关系图谱、故事弧泳道图与写作热力图。</td>
     </tr>
     <tr>
       <td><strong>来源致谢</strong></td>
@@ -225,6 +223,15 @@ mode: auto
 </table>
 
 ## 最新更新
+
+### 2026-12-18
+
+- **架构升级为纯 C# `.NET 11 + AwAUI`**：彻底移除 Photino/WebView 与 Node.js/React 前端，全站重写为 `.awaui` 声明式组件 + Tailwind CSS v4 + `AwAUI.Shadcn` + `AwAUI.Arc`（CodeEditor / DiffEditor / StreamMark Markdown + Mermaid）+ `Sugiyama` 自绘关系图/泳道图/热力图，并建立 [权威架构文档体系](docs/architecture/README.md)。
+- **Wave 0–Wave 4 全链路收口（1,047/1,047 全量测试通过，0 代码告警）**：
+  - **核心写作闭环**：落地可点击 `choices` 访谈选项卡片、`outlines/NNN.md` 章节细纲单一真值编辑与 Diff 对比、真实 `ApprovalMode` 后端审批语义（删除永远人工审批）、Subagent 卡片隔离与完整历史回放；
+  - **统一语料单管线**：打通 L1 材料化 → L2 特征观察/技法标本/语料包自动联动，三大后台 Worker 全面改为事件信号唤醒，物理清理退役 `NarrativePattern` 僵尸代码并保留 50K 性能门禁；
+  - **三区收敛与完整设定管理**：导航栏收敛为「书籍 / 语料 / 设置」三主区 + 书内 5 组上下文侧栏与持久化拖拽分栏；补全 6 大世界观/规划实体与关系边 CRUD、全书搜索（含读者视角与偏好）精准行号高亮、应用内确认弹窗与章节删除撤销、全站 `NovelistDisplayLabels` 中文枚举单一真值；
+  - **系统打磨与发布验收**：补齐数据目录迁移后全局重载、大模型拉取与自定义服务商/模型管理、更新弹窗层级与忽略版本同步、Git 分页/搜索与头像上传、以及跨平台 `AwAUI.Desktop.Windows/macOS/Linux` 后端与 Release 启动冒烟。
 
 ### 2026-09-03
 
@@ -263,20 +270,15 @@ mode: auto
 
 ```text
 src/
-  Novelist.App             Photino 桌面宿主和本地前端资源解析
-  Novelist.Contracts       桥接 DTO 和跨层契约
-  Novelist.Core            应用接口、桥接分发和核心边界
+  Novelist.App             .NET 11 + AwAUI 桌面宿主、组合根、.awaui 组件与样式
+  Novelist.Contracts       跨层 DTO 和事件契约
+  Novelist.Core            应用接口、事件总线契约和核心边界
   Novelist.Infrastructure  文件系统、SQLite、RAG、语料处理与材料化实现
   Novelist.Agent           Microsoft Agent Framework 工具适配
 
-frontend/
-  src/lib/novelist         自有 Photino bridge adapter
-  src/components           React UI 组件
-  scripts                  Playwright mock-bridge 工作流
-
 tests/
-  Novelist.Tests
-  Novelist.IntegrationTests
+  Novelist.Tests           核心契约与领域单元测试
+  Novelist.IntegrationTests 集成测试与 AwAUI.Headless 无头 UI 渲染测试
 ```
 
 ## 安装
@@ -293,9 +295,8 @@ Windows SmartScreen 可能提示未签名程序，可通过“更多信息”继
 
 依赖：
 
-- Windows 10/11
-- .NET 10 SDK
-- Node.js/npm
+- Windows 10/11（亦支持 Linux / macOS 的 AwAUI 桌面平台）
+- .NET 11 SDK（见 `global.json`）
 - Git Bash / Git（用于克隆源码和运行发布脚本；本地版本历史不依赖系统 Git）
 - Inno Setup 6（仅打 Windows 安装包时需要）
 
@@ -303,75 +304,55 @@ Windows SmartScreen 可能提示未签名程序，可通过“更多信息”继
 git clone https://github.com/devhxj/novelist
 cd novelist
 dotnet restore Novelist.slnx
-npm --prefix frontend ci
-npm --prefix frontend run build
 bash scripts/novelist-publish.sh win-x64
 ```
 
 启动桌面开发模式：
 
 ```bash
-npm --prefix frontend run build
 dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop
 ```
 
-只调试前端：
+启用内置 AwAUI DevTools（按 `F12` 开关检视面板）或强制软件渲染：
 
 ```bash
-npm --prefix frontend run dev
+dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop --devtools
+dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop --software
 ```
-
-只启动 Vite 时，桌面桥接 API 不可用。如需桥接能力，让 Photino 宿主用 `--start-url=http://localhost:5173/` 加载 Vite 页面。
 
 ## 常用命令
 
 <table>
   <thead>
     <tr>
-      <th width="38%">命令</th>
-      <th width="62%">用途</th>
+      <th width="42%">命令</th>
+      <th width="58%">用途</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <td><code>dotnet&nbsp;run&nbsp;--project&nbsp;src/Novelist.App/Novelist.App.csproj&nbsp;--&nbsp;--desktop</code></td>
-      <td>启动 Photino/.NET 桌面应用。</td>
+      <td>启动 .NET 11 + AwAUI 桌面应用。</td>
+    </tr>
+    <tr>
+      <td><code>dotnet&nbsp;run&nbsp;--project&nbsp;src/Novelist.App/Novelist.App.csproj&nbsp;--&nbsp;--desktop&nbsp;--devtools</code></td>
+      <td>启动桌面应用并启用 AwAUI 内置 F12 DevTools 面板。</td>
     </tr>
     <tr>
       <td><code>bash&nbsp;scripts/novelist-publish.sh&nbsp;win-x64</code></td>
-      <td>发布指定 RID 的自包含产物。</td>
+      <td>发布指定 RID 的纯 .NET 自包含产物。</td>
     </tr>
     <tr>
       <td><code>VERSION=1.2.3&nbsp;bash&nbsp;scripts/novelist-package-windows.sh</code></td>
       <td>生成 Windows 安装包。</td>
     </tr>
     <tr>
-      <td><code>npm&nbsp;--prefix&nbsp;frontend&nbsp;run&nbsp;dev</code></td>
-      <td>启动 Vite 前端开发服务器。</td>
-    </tr>
-    <tr>
-      <td><code>npm&nbsp;--prefix&nbsp;frontend&nbsp;run&nbsp;build</code></td>
-      <td>TypeScript 构建和 Vite 生产构建。</td>
-    </tr>
-    <tr>
-      <td><code>npm&nbsp;--prefix&nbsp;frontend&nbsp;run&nbsp;lint</code></td>
-      <td>前端 ESLint。</td>
-    </tr>
-    <tr>
-      <td><code>npm&nbsp;--prefix&nbsp;frontend&nbsp;run&nbsp;verify</code></td>
-      <td>执行前端 build、lint、node 单测、语料区/章节浏览器工作流和基础 app-wide 烟测。</td>
-    </tr>
-    <tr>
-      <td><code>npm&nbsp;--prefix&nbsp;frontend&nbsp;run&nbsp;test:phase16</code></td>
-      <td>运行语料区四视图和章节对话写作（含拼装线退役断言）的浏览器工作流。</td>
-    </tr>
-    <tr>
-      <td><code>npm&nbsp;--prefix&nbsp;frontend&nbsp;run&nbsp;test:reference-workspace</code></td>
-      <td>运行语料区（总览/制作/浏览/语料包）四视图的聚焦浏览器工作流。</td>
+      <td><code>dotnet&nbsp;build&nbsp;Novelist.slnx&nbsp;--no-restore</code></td>
+      <td>编译全解决方案（含 AwAUI `.awaui` 与 Tailwind CSS 源生成器）。</td>
     </tr>
     <tr>
       <td><code>dotnet&nbsp;test&nbsp;Novelist.slnx&nbsp;--no-restore&nbsp;-v&nbsp;minimal</code></td>
-      <td>运行 .NET 测试套件。</td>
+      <td>运行全部 .NET 单元测试、集成测试与 AwAUI.Headless 无头 UI 测试。</td>
     </tr>
   </tbody>
 </table>
@@ -389,18 +370,24 @@ npm --prefix frontend run dev
 
 ## 文档入口
 
-- [Reference Anchor Technical Baseline](docs/reference-anchor-layer-plan.md)
-- [Reference Anchor Implementation Plan](docs/reference-anchor-implementation-plan.md)
-- [Corpus-Driven Writing 开发计划](docs/corpus-driven-writing/development-plan.md)
-- [Corpus-Driven Writing 任务与当前状态](docs/corpus-driven-writing/tasks.md)
-- [Corpus-Driven Writing 进展审计（2026-07-10）](docs/corpus-driven-writing/progress-audit-2026-07-10.md)
-- [轻量化聚焦方案（2026-08-31）](docs/corpus-driven-writing/lightweight-refocus-proposal-2026-08-31.md)
-- [用户视角评审与改进计划（2026-09-02，round 4）](docs/corpus-driven-writing/user-perspective-review-2026-09-02-round4.md)
-- [Photino Bridge Contract](docs/novelist-photino-bridge-contract.md)
+### 权威架构与开发指南（现行唯一口径）
+
+- [架构与开发推进文档总索引](docs/architecture/README.md)
+- [01. 产品设计思路与核心不变量](docs/architecture/01-product-design-and-philosophy.md)
+- [02. 系统分层、模块划分与服务处置账本](docs/architecture/02-module-architecture-and-boundaries.md)
+- [03. 信息架构与标准操作方式（SOP）](docs/architecture/03-ux-information-architecture-and-workflows.md)
+- [04. 数据模型、单一真值契约与工程规范](docs/architecture/04-data-contracts-and-engineering-standards.md)
+- [05. 严格开发推进路线图与验收门禁](docs/architecture/05-development-roadmap-and-acceptance-gates.md)
+
+### 发布与历史演进参考
+
 - [Release Notes](docs/releases/release-notes.md)
+- [Release Process](docs/releases/release-process.md)
+- [轻量化聚焦方案（2026-08-31，历史演进）](docs/corpus-driven-writing/lightweight-refocus-proposal-2026-08-31.md)
+- [Corpus-Driven Writing 开发计划（历史档案，保留 50K 门禁基线）](docs/corpus-driven-writing/development-plan.md)
 
 ## 许可与来源
 
-Novelist 以 MIT License 发布，详见 [LICENSE](LICENSE)。项目最初 fork 自 MIT 版本 [goink](https://github.com/sigpanic/goink)，当前主体已重做为 `.NET 10 + Photino.NET + React/Vite` 的 Novelist。来源与兼容边界见 [NOTICE](NOTICE)。
+Novelist 以 MIT License 发布，详见 [LICENSE](LICENSE)。项目最初 fork 自 MIT 版本 [goink](https://github.com/sigpanic/goink)，当前主体已重做为 `.NET 11 + AwAUI` 纯 C# 跨平台桌面应用。来源与兼容边界见 [NOTICE](NOTICE)。
 
 本仓库不合并上游改为 AGPL 后的新代码；若继续使用或分发本仓库，请保留 MIT 版权和许可声明。

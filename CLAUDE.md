@@ -4,105 +4,87 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Novelist is a local-first AI long-form writing workstation built as a .NET 10 + Photino.NET desktop app with a React/Vite frontend. It manages character state, reference materials, writing methodology (Skills), and version history with embedded AI assistance.
+Novelist is a local-first AI long-form writing workstation built as a pure C# **.NET 11 + AwAUI** cross-platform self-drawn desktop app (`.awaui` declarative components, build-time Tailwind CSS v4, Skia/GPU/software rendering, and built-in F12 DevTools; zero WebView and zero Node.js runtime). It manages character state, reference corpus, writing methodology (Skills), and version history with embedded AI assistance.
+
+Authoritative product design, module boundaries, UX SOPs, contracts, and phased execution gates live under `docs/architecture/` (start with `docs/architecture/README.md` and `docs/architecture/05-development-roadmap-and-acceptance-gates.md`).
 
 ## Commands
 
-All .NET commands run from the **repository root**. All `npm` commands run from `frontend/` or use `--prefix frontend`.
+All `.NET` commands run from the **repository root**.
 
-### Install dependencies
+### Restore & Build
 
 ```bash
 dotnet restore Novelist.slnx
-npm --prefix frontend ci
+dotnet build Novelist.slnx --no-restore
 ```
 
-### Build
+### Run Desktop App
 
 ```bash
-npm --prefix frontend run build           # TypeScript + Vite production build
-dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop  # Launch desktop app (requires frontend/dist to exist)
-```
-
-### Development
-
-```bash
-npm --prefix frontend run dev             # Vite dev server only (bridge APIs unavailable)
-# To use hot-reload with full desktop: launch Vite first, then launch app with --start-url=http://localhost:5173/
+dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop
+dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop --devtools
+dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop --software
 ```
 
 ### Test
 
 ```bash
-dotnet test Novelist.slnx --no-restore -v minimal    # .NET unit + integration tests
-npm --prefix frontend run lint                        # ESLint
-npm --prefix frontend run verify                      # build + lint + phase16 + reference-anchor + smoke tests
-npm --prefix frontend run test:app                    # frontend smoke suite (Playwright mock workflow)
-npm --prefix frontend run test:app:usability          # app usability workflow
-npm --prefix frontend run test:phase16                # corpus-library + chapter-reference suites
-npm --prefix frontend run test:corpus-library         # focused corpus-library workflow
-npm --prefix frontend run test:chapter-reference      # focused chapter-reference workflow
-npm --prefix frontend run test:reference-anchor       # reference anchor workflow
-npm --prefix frontend run test:reference-workspace    # reference-book manager + transient blueprint preview workflow
+dotnet test Novelist.slnx --no-restore -v minimal    # All unit, integration, and AwAUI.Headless UI tests
 ```
 
 ### Publish
 
 ```bash
-bash scripts/novelist-publish.sh win-x64              # self-contained output → build/bin/novelist/
-VERSION=1.2.3 bash scripts/novelist-package-windows.sh  # Windows installer → build/dist/
+bash scripts/novelist-publish.sh win-x64                # Self-contained pure .NET output -> build/bin/novelist/
+VERSION=1.2.3 bash scripts/novelist-package-windows.sh  # Windows installer -> build/dist/
 ```
 
 ## Architecture
 
-The app uses a **Photino bridge** as the IPC layer between .NET and the React frontend. All frontend-to-backend communication goes through named bridge methods dispatched by `Novelist.Core`.
+The UI calls strongly typed domain services directly via the in-process composition root (`DesktopAppRuntime`) and subscribes to `InProcessAppEventBus` — no WebView IPC or JSON-RPC bridge layer exists.
 
-### Backend layers (`src/`)
+### Solution Layers (`src/`)
 
 | Project | Role |
 |---|---|
-| `Novelist.App` | Photino desktop host; resolves and serves frontend assets |
-| `Novelist.Contracts` | Bridge DTOs shared across layers — add new contracts here |
-| `Novelist.Core` | App interfaces and bridge dispatch routing |
-| `Novelist.Infrastructure` | Filesystem I/O, SQLite/sqlite-vec storage, LibGit2Sharp version history, ONNX embeddings, RAG |
+| `Novelist.App` | `.NET 11 + AwAUI` desktop host, `DesktopAppRuntime`, `InProcessAppEventBus`, `Styles/app.css`, and all `.awaui` views/components under `UI/` (uses conditional `AwAUI.Desktop.Windows` / `macOS` / `Linux` platform backends) |
+| `Novelist.Contracts` | Cross-layer DTOs, event payloads, and single-source domain constants (`NovelistDomainConstants.cs`) |
+| `Novelist.Core` | Domain service interfaces, event bus contracts, and core safety boundaries |
+| `Novelist.Infrastructure` | Filesystem I/O, SQLite/sqlite-vec storage, LibGit2Sharp version history, ONNX embeddings, RAG, and unified L1/L2 corpus pipeline |
 | `Novelist.Agent` | Microsoft Agent Framework tool adapters for AI assistance |
 
-### Frontend (`frontend/src/`)
+### UI Architecture (`src/Novelist.App/UI/`)
 
-| Path | Role |
-|---|---|
-| `lib/novelist/` | Owned Photino bridge adapter — TypeScript client for all backend calls |
-| `components/` | Reusable React UI components (shadcn/ui patterns, Radix UI, Tailwind 4) |
-| `views/` | Page-level React components |
-| `hooks/` | Custom React hooks |
+- `AppState` uses `AppSignal<T>` (reactive rendering + explicit subscription lifecycle in `OnMount`/`OnUnmount`)
+- `AwAUI.Shadcn` for controls/toasts, `AwAUI.Arc` for `CodeEditor`, `DiffEditor`, and StreamMark `Markdown` + Mermaid, and `Sugiyama` + `DrawingSurface` for self-drawn relation graphs, story-arc swimlanes, and writing heatmaps
+- `UI/Localization/NovelistDisplayLabels.cs` is the single source of truth for Chinese display labels (never expose raw backend enum keys)
+- Three-zone shell: Books / Corpus / Settings in `ActivityBar`, 5-group book context in `SidePanel`, persisted resizable splitters in `WorkspaceView`, and unified `ConfirmDialog`
 
-### Key technical dependencies
+### Key Technical Dependencies
 
-- **SQLite + sqlite-vec**: vector search for semantic retrieval; `sqlite-vec` native lib is shipped via NuGet and does not require manual setup
-- **LibGit2Sharp**: embedded Git for version history; the app does **not** require a system Git installation
-- **ONNX Runtime**: local embeddings via `bge-small-zh-v1.5` int8 (512-dim, CLS pooling + L2 norm); requires model placed at `build/runtime/models/{model.onnx,vocab.txt}`. Online Embeddings API mode has no such requirement
-- **MinVer**: version derived from Git tags (`vX.Y.Z`); no manual version bumps needed
+- **SQLite + sqlite-vec**: vector search for semantic retrieval; `sqlite-vec` native lib ships via NuGet
+- **LibGit2Sharp**: embedded Git for version history; no system Git CLI required
+- **ONNX Runtime**: local embeddings via `bge-small-zh-v1.5` int8 (`build/runtime/models/{model.onnx,vocab.txt}`) or online Embeddings API
+- **MinVer**: version derived from Git tags (`vX.Y.Z`)
 
-### Reference anchoring and corpus-driven writing
+### Corpus-Driven Writing
 
-`SqliteReferenceAnchorService` owns the established material/provenance boundary; corpus-driven writing adds cross-library retrieval, multi-blueprint selection, source-locked candidates, and the analysis scheduler. Use `docs/reference-anchor-layer-plan.md` for the historical technical baseline and `docs/corpus-driven-writing/development-plan.md` plus `tasks.md` for the active plan/status. Preserve the evidence tiers: 1K job-store micro-benchmark, required 50K full pipeline (already passed), optional 2M long run. M9 chapter-default accessibility and recovery closure is complete; the Corpus Library reference-book workflow has focused browser acceptance, while real-user validation remains open. Expert-feature expansion is out of scope.
+L1 materialization and L2 feature observations / technique specimens / JSONL corpus packs run on one unified event-driven worker pipeline (`ReferenceMaterializationWorker` -> `ReferenceCorpusAnalysisWorker` -> `ReferenceCorpusTechniqueVectorMaintenanceLoop`), supporting global workspace corpus (`NovelId == 0`). The legacy assembly line (`NarrativePattern`, blueprint iteration, fidelity assembly, orchestration runs, insertion audits) is retired. Preserve the 1,000-item job-store micro-benchmark and the required 50K full-pipeline performance gate.
 
 ## Coding Conventions
 
 - Keep contracts in `Novelist.Contracts`, interfaces in `Novelist.Core`, and runtime implementations in `Novelist.Infrastructure`
-- Frontend bridge methods and owned DTOs go under `frontend/src/lib/novelist/` and `src/Novelist.Contracts/`
-- Use idiomatic C# with nullable annotations
-- Frontend: TypeScript, React 19, Tailwind CSS 4, shadcn/ui, ESLint flat config
-- Do **not** add code under `goink-master/`, `app/`, `internal/`, or `python-master/` — these are legacy read-only references
-- Do **not** recreate `frontend/src/lib/wailsjs/`; the Photino bridge adapter replaces it
+- Use idiomatic C# with nullable annotations and add `@key` to every `.awaui` loop (`@foreach` / `@for`)
+- Do **not** add code under retired legacy directories (`goink-master/`, `app/`, `internal/`, `python-master/`, `frontend/`, or Photino/WebView layers)
 
 ## Commit Style
 
-Concise English subjects with typed prefixes: `feat:`, `fix:`, `test:`, `docs:`, `assets:`. No emoji, no `Co-Authored-By` trailers. For UI changes, PRs should include screenshots or recordings.
+Concise English subjects with typed prefixes: `feat:`, `fix:`, `test:`, `docs:`, `assets:`. No emoji, no `Co-Authored-By` trailers. For UI changes, include headless snapshots or recordings.
 
 ## Security Notes
 
 - API keys, local model paths, and user data must not enter git
-- Preserve `SafePath`, approval-flow, SSRF checks, and sandbox checks when touching file editing, web tools, or agent tool code
-- Migration operations must copy-first and leave the source untouched; write a manifest
+- Preserve `SafePath`, approval-flow (manual approval always enforced for `delete` and prose writes), `BaselineHash` conflict checks, SSRF checks, and sandbox checks when touching file editing, web tools, or agent tool code
+- Migration operations must copy-first, leave the source untouched, and write a manifest
 - Runtime binaries, downloaded models, and machine-specific overrides under `build/runtime/` must stay untracked; preserve explicitly approved tracked assets such as `build/runtime/models/vocab.txt`

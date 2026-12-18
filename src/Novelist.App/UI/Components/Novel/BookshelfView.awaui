@@ -1,0 +1,302 @@
+@using ArcIcons = AwA.Arc.ArcIcons
+@using AwAUI.Shadcn
+@using Novelist.App.UI.Components.Common
+@using Novelist.App.UI.State
+@using Novelist.Contracts.App
+
+<div class="flex-1 min-w-0 flex flex-col overflow-hidden bg-background">
+    <!-- 顶部栏 -->
+    <div class="px-6 py-4 border-b border-border flex items-center justify-between gap-4 shrink-0">
+        <div class="flex flex-col gap-0.5">
+            <span class="text-base font-semibold text-foreground">书架</span>
+            <span class="text-xs text-muted-foreground">共 @App.NovelsCell.Value.Count 部作品 · 本地优先管理与 Git 版本历史</span>
+        </div>
+
+        <div class="flex items-center gap-2">
+            <AwAUI.Shadcn.Input
+                Class="w-56"
+                Placeholder="搜索作品标题或简介..."
+                Value="@SearchText"
+                ValueChanged="@(v => SearchText = v)" />
+            <Button Variant="ButtonVariant.Outline" Disabled="Importing" OnClick="ImportNovel">
+                <IconView Document="ArcIcons.Upload" Size="14" Class="mr-1.5" />
+                <span>@(Importing ? "导入中..." : "导入小说")</span>
+            </Button>
+            <Button OnClick="@(_ => App.ShowCreateNovelCell.Value = true)">
+                <IconView Document="ArcIcons.Plus" Size="14" Class="mr-1.5" />
+                <span>新建作品</span>
+            </Button>
+        </div>
+    </div>
+
+    <!-- 作品网格 -->
+    <div class="flex-1 novelist-scroll p-6">
+        @if (FilteredNovels.Count == 0)
+        {
+            <div class="h-full flex flex-col items-center justify-center gap-3 py-16 text-center">
+                <div class="w-14 h-14 rounded-full bg-muted flex items-center justify-center">
+                    <IconView Document="ArcIcons.BookOpen" Size="26" Class="text-muted-foreground" />
+                </div>
+                <span class="text-sm font-medium text-foreground">
+                    @(App.NovelsCell.Value.Count == 0 ? "还没有作品" : "没有匹配的作品")
+                </span>
+                <span class="text-xs text-muted-foreground">
+                    @(App.NovelsCell.Value.Count == 0 ? "点击右上角「新建作品」开始创作，或导入本地 EPUB / TXT / Markdown。" : "尝试更换搜索关键词。")
+                </span>
+                @if (App.NovelsCell.Value.Count == 0)
+                {
+                    <div class="flex items-center gap-2 mt-2">
+                        <Button OnClick="@(_ => App.ShowCreateNovelCell.Value = true)">创建第一部作品</Button>
+                        <Button Variant="ButtonVariant.Outline" Disabled="Importing" OnClick="ImportNovel">导入本地小说</Button>
+                    </div>
+                }
+            </div>
+        }
+        else
+        {
+            <div class="grid grid-cols-3 gap-4">
+                @foreach (var n in FilteredNovels)
+                {
+                    <div @key="@($"novel-{n.Id}")" class="@CardClass(n.Id == App.ActiveNovelIdCell.Value)">
+                        <div class="flex items-start gap-3 cursor-pointer" @onclick="@(_ => OpenNovel(n.Id))">
+                            <div class="w-14 h-20 rounded-md bg-muted border border-border shrink-0 overflow-hidden flex items-center justify-center">
+                                @if (CoverPaths.TryGetValue(n.Id, out var coverPath) && !string.IsNullOrWhiteSpace(coverPath))
+                                {
+                                    <img src="@coverPath" style="width: 56px; height: 80px; object-fit: cover;" />
+                                }
+                                else
+                                {
+                                    <IconView Document="ArcIcons.BookOpen" Size="22" Class="text-muted-foreground" />
+                                }
+                            </div>
+                            <div class="flex-1 min-w-0 flex flex-col gap-1">
+                                <div class="flex items-center gap-1.5">
+                                    <span class="text-sm font-semibold text-foreground truncate">@n.Title</span>
+                                    @if (!string.IsNullOrWhiteSpace(n.Genre))
+                                    {
+                                        <span class="px-1.5 py-0.5 rounded bg-tag-green text-tag-green-foreground shrink-0" style="font-size: 10px;">@n.Genre</span>
+                                    }
+                                </div>
+                                <span class="text-xs text-muted-foreground" style="line-height: 18px;">
+                                    @(string.IsNullOrWhiteSpace(n.Description) ? "暂无简介" : Truncate(n.Description, 68))
+                                </span>
+                                <span class="text-muted-foreground mt-1" style="font-size: 11px;">
+                                    更新于 @n.UpdatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
+                                </span>
+                            </div>
+                        </div>
+
+                        <div class="flex items-center justify-between pt-3 mt-3 border-t border-border gap-2">
+                            <Button Size="ButtonSize.Sm" OnClick="@(_ => OpenNovel(n.Id))">
+                                @(n.Id == App.ActiveNovelIdCell.Value ? "继续写作" : "打开作品")
+                            </Button>
+                            <div class="flex items-center gap-1">
+                                <div class="novelist-btn-ghost p-1.5" @onclick="@(_ => ChangeCover(n.Id))">
+                                    <IconView Document="ArcIcons.Image" Size="14" />
+                                </div>
+                                <div class="novelist-btn-ghost p-1.5" @onclick="@(_ => App.ExportNovelIdCell.Value = n.Id)">
+                                    <IconView Document="ArcIcons.Download" Size="14" />
+                                </div>
+                                <div class="novelist-btn-ghost p-1.5" @onclick="@(_ => App.EditingNovelCell.Value = n)">
+                                    <IconView Document="ArcIcons.Pencil" Size="14" />
+                                </div>
+                                <div class="novelist-btn-ghost p-1.5 text-destructive" @onclick="@(_ => App.DeletingNovelCell.Value = n)">
+                                    <IconView Document="ArcIcons.Trash2" Size="14" />
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private AppState App => Use<AppState>();
+
+    [State] private string _searchText = string.Empty;
+    [State] private Dictionary<long, string> _coverPaths = new();
+    [State] private bool _importing;
+
+    private readonly List<IDisposable> _subs = [];
+
+    private IReadOnlyList<NovelPayload> FilteredNovels
+    {
+        get
+        {
+            var all = App.NovelsCell.Value;
+            if (string.IsNullOrWhiteSpace(SearchText))
+            {
+                return all;
+            }
+
+            var q = SearchText.Trim();
+            return all
+                .Where(n => n.Title.Contains(q, StringComparison.OrdinalIgnoreCase)
+                         || n.Description.Contains(q, StringComparison.OrdinalIgnoreCase)
+                         || n.Genre.Contains(q, StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+        }
+    }
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        _subs.Add(App.NovelsCell.Subscribe(novels => _ = LoadCoversAsync()));
+        _subs.Add(App.BookshelfRefreshVersionCell.Subscribe(version => _ = LoadCoversAsync()));
+        _ = LoadCoversAsync();
+    }
+
+    protected override void OnUnmount()
+    {
+        foreach (var sub in _subs)
+        {
+            sub.Dispose();
+        }
+        _subs.Clear();
+        base.OnUnmount();
+    }
+
+    private string CardClass(bool active)
+        => active
+            ? "rounded-xl border-2 border-primary bg-card p-4 flex flex-col justify-between"
+            : "rounded-xl border border-border bg-card p-4 flex flex-col justify-between";
+
+    private async Task LoadCoversAsync()
+    {
+        var map = new Dictionary<long, string>();
+        foreach (var novel in App.NovelsCell.Peek())
+        {
+            try
+            {
+                var cover = await App.Runtime.Novels.GetCoverAsync(novel.Id, CancellationToken.None);
+                if (cover is not null && File.Exists(cover.LocalPath))
+                {
+                    map[novel.Id] = cover.LocalPath;
+                }
+            }
+            catch
+            {
+                // 单本封面加载失败不影响列表展示。
+            }
+        }
+
+        App.PostUi(() => CoverPaths = map);
+    }
+
+    private void OpenNovel(long novelId) => _ = App.SelectNovelAsync(novelId);
+
+    private async void ChangeCover(long novelId)
+    {
+        try
+        {
+            var path = await App.Runtime.FileDialogs.PickImageFileAsync("选择作品封面", CancellationToken.None);
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            {
+                return;
+            }
+
+            var bytes = await File.ReadAllBytesAsync(path);
+            await App.Runtime.Novels.SaveCoverAsync(novelId, bytes, CancellationToken.None);
+            App.PostUi(() =>
+            {
+                App.Toasts.Success("封面已更新");
+                App.BumpBookshelfRefresh();
+            });
+            await LoadCoversAsync();
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => App.Toasts.Error("保存封面失败", ex.Message));
+        }
+    }
+
+    private async void ImportNovel(PointerEvent e)
+    {
+        if (Importing)
+        {
+            return;
+        }
+
+        Importing = true;
+        try
+        {
+            var path = await App.Runtime.FileDialogs.PickImportFileAsync(CancellationToken.None);
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return;
+            }
+
+            var ext = Path.GetExtension(path).ToLowerInvariant();
+            var kind = ext switch
+            {
+                ".epub" => NovelImportKinds.Epub,
+                ".md" or ".markdown" => NovelImportKinds.Markdown,
+                _ => NovelImportKinds.Txt
+            };
+
+            var displayName = Path.GetFileName(path);
+            var taskId = "import-" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var now = DateTimeOffset.UtcNow;
+
+            var initialRun = new NovelImportRunPayload(
+                TaskId: taskId,
+                State: NovelImportRunStates.Created,
+                Stage: "created",
+                SourceDisplayName: displayName,
+                SourcePathHash: string.Empty,
+                ParserType: kind,
+                CreatedNovelId: null,
+                CreatedFileRoots: Array.Empty<string>(),
+                SkippedChapters: Array.Empty<NovelImportSkippedChapterPayload>(),
+                Diagnostics: Array.Empty<NovelImportDiagnosticPayload>(),
+                Warnings: Array.Empty<NovelImportWarningPayload>(),
+                Error: null,
+                StartedAt: now,
+                UpdatedAt: now,
+                CompletedAt: null);
+
+            App.PostUi(() =>
+            {
+                App.ActiveImportRunCell.Value = initialRun;
+                App.ShowImportDialogCell.Value = true;
+            });
+
+            var run = await App.Runtime.NovelImport.StartRunAsync(
+                new StartNovelImportPayload(taskId, path, displayName, kind, null, null),
+                CancellationToken.None);
+
+            App.PostUi(() =>
+            {
+                App.ActiveImportRunCell.Value = run;
+                App.ShowImportDialogCell.Value = true;
+            });
+
+            if (run.CreatedNovelId is not null)
+            {
+                await App.ReloadNovelsAsync();
+                App.PostUi(() =>
+                {
+                    App.BumpBookshelfRefresh();
+                    App.Toasts.Success($"已导入《{Path.GetFileNameWithoutExtension(displayName)}》，可在弹窗中打开或留在书架");
+                });
+            }
+            else if (string.Equals(run.State, NovelImportRunStates.Cancelled, StringComparison.Ordinal))
+            {
+                App.PostUi(() => App.Toasts.Info("已取消导入"));
+            }
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => App.Toasts.Error("导入小说失败", ex.Message));
+        }
+        finally
+        {
+            App.PostUi(() => Importing = false);
+        }
+    }
+
+    private static string Truncate(string text, int max)
+        => text.Length <= max ? text : text[..max] + "…";
+}

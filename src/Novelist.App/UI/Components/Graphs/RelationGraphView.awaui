@@ -1,0 +1,391 @@
+@using ArcIcons = AwA.Arc.ArcIcons
+@using AwAUI
+@using AwAUI.Graphics
+@using AwAUI.Platform
+@using AwAUI.Shadcn
+@using Novelist.App.UI.Components.Common
+@using Novelist.App.UI.State
+@using Sugiyama
+
+<div class="relative flex-1 min-w-0 min-h-0 overflow-hidden bg-background">
+    <!-- 左上角标题与统计 -->
+    <div class="absolute left-4 top-3 flex flex-col gap-0.5" style="z-index: 10;">
+        <span class="text-sm font-semibold text-foreground">@Title</span>
+        <span class="text-xs text-muted-foreground">@Nodes.Count 个节点 · @Edges.Count 条关系 · 缩放 @(Math.Round(Scale * 100))%</span>
+    </div>
+
+    <!-- 右上角工具栏 -->
+    <div class="absolute right-4 top-3 flex items-center gap-1 rounded-md border border-border bg-card p-1" style="z-index: 10;">
+        <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" OnClick="ZoomOut">−</Button>
+        <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" OnClick="ResetView">适配</Button>
+        <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" OnClick="ZoomIn">+</Button>
+        @if (OnRefresh is not null)
+        {
+            <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" OnClick="@(_ => OnRefresh?.Invoke())">
+                <IconView Document="ArcIcons.RefreshCw" Size="13" />
+            </Button>
+        }
+    </div>
+
+    @if (Nodes.Count == 0)
+    {
+        <div class="h-full flex flex-col items-center justify-center gap-2 text-center">
+            <IconView Document="ArcIcons.Globe" Size="30" Class="text-muted-foreground" />
+            <span class="text-sm text-muted-foreground">@EmptyText</span>
+        </div>
+    }
+    else
+    {
+        <div
+            class="w-full h-full relative overflow-hidden cursor-grab"
+            @onpointerdown="HandlePointerDown"
+            @onpointermove="HandlePointerMove"
+            @onpointerup="HandlePointerUp"
+            @onwheel="HandleWheel">
+            <!-- 底层自绘边与箭头 -->
+            <DrawingSurface
+                Draw="DrawEdges"
+                PaintVersion="@PaintVersion"
+                Style="position: absolute; left: 0; top: 0; width: 100%; height: 100%;" />
+
+            <!-- 关系边中点标签（W3-05） -->
+            @foreach (var el in PlacedEdgeLabels)
+            {
+                var ex = OffsetX + el.MidX * Scale;
+                var ey = OffsetY + el.MidY * Scale;
+                <div
+                    @key="@($"edge-lbl-{el.Key}")"
+                    class="absolute px-1.5 py-0.5 rounded bg-card border border-border text-muted-foreground truncate pointer-events-none"
+                    style="@($"left: {ex:F1}px; top: {ey:F1}px; font-size: 10px; max-width: 110px;")">
+                    @el.Label
+                </div>
+            }
+
+            <!-- 上层交互节点胶囊（矢量布局坐标同步平移缩放） -->
+            @foreach (var placed in PlacedNodes)
+            {
+                var sx = OffsetX + placed.X * Scale;
+                var sy = OffsetY + placed.Y * Scale;
+                var sw = Math.Max(64, placed.Width * Scale);
+                var sh = Math.Max(26, placed.Height * Scale);
+                var isSelected = SelectedId == placed.Item.Id;
+                <div
+                    @key="@($"gnode-{placed.Item.Id}")"
+                    class="@(isSelected ? "absolute rounded-full border-2 border-primary bg-tag-blue text-tag-blue-foreground font-semibold text-xs px-2 truncate cursor-pointer" : "absolute rounded-full border border-border bg-card text-foreground font-medium text-xs px-2 truncate cursor-pointer hover:border-primary")"
+                    style="@($"left: {sx:F1}px; top: {sy:F1}px; width: {sw:F1}px; height: {sh:F1}px;")"
+                    @onclick="@(_ => SelectNode(placed.Item))">
+                    @placed.Item.Label
+                </div>
+            }
+        </div>
+    }
+
+    <!-- 左下角选中节点详情浮卡 -->
+    @if (SelectedNode is { } sel)
+    {
+        <div class="absolute left-4 bottom-4 w-72 rounded-xl border border-border bg-card p-4 flex flex-col gap-2" style="z-index: 15;">
+            <div class="flex items-start justify-between gap-2">
+                <div class="flex flex-col gap-0.5 min-w-0">
+                    <span class="text-sm font-semibold text-foreground truncate">@sel.Label</span>
+                    @if (!string.IsNullOrWhiteSpace(sel.Subtitle))
+                    {
+                        <span class="text-xs text-primary">@sel.Subtitle</span>
+                    }
+                </div>
+                <div class="novelist-btn-ghost p-0.5" @onclick="@(_ => SelectedId = null)">
+                    <IconView Document="ArcIcons.X" Size="13" />
+                </div>
+            </div>
+            @if (!string.IsNullOrWhiteSpace(sel.Description))
+            {
+                <span class="text-xs text-muted-foreground" style="line-height: 18px;">@sel.Description</span>
+            }
+            @if (sel.Tags.Count > 0)
+            {
+                <div class="flex flex-wrap gap-1 mt-1">
+                    @for (var ti = 0; ti < sel.Tags.Count; ti++)
+                    {
+                        var tag = sel.Tags[ti];
+                        <span @key="@($"gtag-{ti}")" class="px-1.5 py-0.5 rounded bg-tag-blue text-tag-blue-foreground" style="font-size: 10px;">@tag</span>
+                    }
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    public sealed record GraphNodeItem(
+        string Id,
+        string Label,
+        string? Subtitle = null,
+        string? Description = null,
+        IReadOnlyList<string>? Tags = null)
+    {
+        public IReadOnlyList<string> Tags { get; init; } = Tags ?? Array.Empty<string>();
+    }
+
+    public sealed record GraphEdgeItem(
+        string SourceId,
+        string TargetId,
+        string? Label = null,
+        bool IsPrimary = true);
+
+    private sealed record PlacedNode(GraphNodeItem Item, double X, double Y, double Width, double Height);
+    private sealed record PlacedEdgeLabel(string Key, string Label, double MidX, double MidY);
+
+    private AppState App => Use<AppState>();
+
+    public string Title { get; set; } = "关系图";
+    public string EmptyText { get; set; } = "暂无数据";
+    public IReadOnlyList<GraphNodeItem> Nodes { get; set; } = Array.Empty<GraphNodeItem>();
+    public IReadOnlyList<GraphEdgeItem> Edges { get; set; } = Array.Empty<GraphEdgeItem>();
+    public string? FocusNodeId { get; set; }
+    public Action? OnRefresh { get; set; }
+
+    [State] private double _offsetX = 48;
+    [State] private double _offsetY = 72;
+    [State] private double _scale = 1.0;
+    [State] private string? _selectedId;
+    [State] private int _paintVersion;
+
+    private bool _panning;
+    private Point _panStart;
+    private double _panOriginX;
+    private double _panOriginY;
+
+    private LayoutResult? _layout;
+    private List<PlacedNode> _placed = [];
+    private List<PlacedEdgeLabel> _placedEdgeLabels = [];
+    private List<GraphEdgeItem> _validEdges = [];
+    private int _lastDataHash;
+    private IDisposable? _themeSub;
+
+    private IReadOnlyList<PlacedNode> PlacedNodes
+    {
+        get
+        {
+            EnsureLayout();
+            return _placed;
+        }
+    }
+
+    private IReadOnlyList<PlacedEdgeLabel> PlacedEdgeLabels
+    {
+        get
+        {
+            EnsureLayout();
+            return _placedEdgeLabels;
+        }
+    }
+
+    private GraphNodeItem? SelectedNode => Nodes.FirstOrDefault(n => n.Id == SelectedId);
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        _themeSub = App.IsDarkCell.Subscribe(_ => App.PostUi(() => PaintVersion++));
+        if (!string.IsNullOrWhiteSpace(FocusNodeId))
+        {
+            SelectedId = FocusNodeId;
+        }
+    }
+
+    protected override void OnUnmount()
+    {
+        _themeSub?.Dispose();
+        _themeSub = null;
+        base.OnUnmount();
+    }
+
+    protected override void AdoptProps(Component other)
+    {
+        base.AdoptProps(other);
+        if (other is RelationGraphView next)
+        {
+            Title = next.Title;
+            EmptyText = next.EmptyText;
+            Nodes = next.Nodes;
+            Edges = next.Edges;
+            FocusNodeId = next.FocusNodeId;
+            OnRefresh = next.OnRefresh;
+            if (!string.IsNullOrWhiteSpace(FocusNodeId) && Nodes.Any(n => n.Id == FocusNodeId))
+            {
+                SelectedId = FocusNodeId;
+            }
+        }
+    }
+
+    private void EnsureLayout()
+    {
+        var hc = new HashCode();
+        hc.Add(Nodes.Count);
+        foreach (var n in Nodes)
+        {
+            hc.Add(n.Id, StringComparer.Ordinal);
+            hc.Add(n.Label, StringComparer.Ordinal);
+        }
+        hc.Add(Edges.Count);
+        foreach (var e in Edges)
+        {
+            hc.Add(e.SourceId, StringComparer.Ordinal);
+            hc.Add(e.TargetId, StringComparer.Ordinal);
+            hc.Add(e.Label, StringComparer.Ordinal);
+            hc.Add(e.IsPrimary);
+        }
+        var hash = hc.ToHashCode();
+        if (hash == _lastDataHash && _layout is not null)
+        {
+            return;
+        }
+
+        _lastDataHash = hash;
+        _placed = [];
+        _placedEdgeLabels = [];
+        _validEdges = [];
+        if (Nodes.Count == 0)
+        {
+            _layout = null;
+            return;
+        }
+
+        var nodeMap = Nodes.ToDictionary(n => n.Id, StringComparer.Ordinal);
+        var layoutNodes = Nodes
+            .Select(n => new LayoutNode(n.Id, Math.Clamp(n.Label.Length * 13 + 36, 92, 176), 34))
+            .ToArray();
+        _validEdges = Edges
+            .Where(e => nodeMap.ContainsKey(e.SourceId) && nodeMap.ContainsKey(e.TargetId) && e.SourceId != e.TargetId)
+            .ToList();
+        var layoutEdges = _validEdges
+            .Select(e => new LayoutEdge(e.SourceId, e.TargetId, 0, 0, 1))
+            .ToArray();
+
+        _layout = HierarchicalLayout.Compute(
+            new LayoutGraph(LayoutDirection.LR, layoutNodes, layoutEdges, Array.Empty<LayoutSubgraph>()),
+            new LayoutOptions
+            {
+                Padding = 24,
+                NodeSpacing = 36,
+                LayerSpacing = 96
+            });
+
+        foreach (var nr in _layout.Nodes)
+        {
+            if (nodeMap.TryGetValue(nr.Id, out var item))
+            {
+                _placed.Add(new PlacedNode(item, nr.X, nr.Y, nr.Width, nr.Height));
+            }
+        }
+
+        for (var i = 0; i < _layout.Edges.Count; i++)
+        {
+            var er = _layout.Edges[i];
+            if (er.Points.Count < 2) continue;
+            var edgeItem = er.OriginalIndex >= 0 && er.OriginalIndex < _validEdges.Count
+                ? _validEdges[er.OriginalIndex]
+                : null;
+            if (edgeItem is null || string.IsNullOrWhiteSpace(edgeItem.Label)) continue;
+
+            var midIdx = er.Points.Count / 2;
+            var a = er.Points[Math.Max(0, midIdx - 1)];
+            var b = er.Points[Math.Min(er.Points.Count - 1, midIdx)];
+            _placedEdgeLabels.Add(new PlacedEdgeLabel(
+                $"{i}-{edgeItem.SourceId}-{edgeItem.TargetId}",
+                edgeItem.Label.Trim(),
+                (a.X + b.X) * 0.5 - 18,
+                (a.Y + b.Y) * 0.5 - 10));
+        }
+    }
+
+    private void DrawEdges(DrawingSurfacePaintContext ctx)
+    {
+        EnsureLayout();
+        if (_layout is null || _layout.Edges.Count == 0)
+        {
+            return;
+        }
+
+        var dc = ctx.DrawingContext;
+        var isDark = App.IsDarkCell.Peek();
+        var primaryColor = isDark ? Color.Parse("#60a5fa") : Color.Parse("#2563eb");
+        var secondaryColor = isDark ? Color.Parse("#64748b") : Color.Parse("#94a3b8");
+        var primaryStroke = new Stroke(2f);
+        var secondaryStroke = new Stroke(1.4f);
+
+        for (var i = 0; i < _layout.Edges.Count; i++)
+        {
+            var er = _layout.Edges[i];
+            if (er.Points.Count < 2) continue;
+
+            var isPrimary = er.OriginalIndex >= 0 && er.OriginalIndex < _validEdges.Count
+                ? _validEdges[er.OriginalIndex].IsPrimary
+                : true;
+            var pts = new Point[er.Points.Count];
+            for (var p = 0; p < er.Points.Count; p++)
+            {
+                pts[p] = new Point(
+                    (float)(OffsetX + er.Points[p].X * Scale),
+                    (float)(OffsetY + er.Points[p].Y * Scale));
+            }
+
+            dc.DrawPolyline(pts, isPrimary ? primaryColor : secondaryColor, isPrimary ? primaryStroke : secondaryStroke);
+
+            // 末端箭头圆点指示方向
+            dc.FillCircle(pts[^1], (float)Math.Max(2.5, 3.5 * Scale), isPrimary ? primaryColor : secondaryColor);
+        }
+    }
+
+    private void SelectNode(GraphNodeItem item)
+    {
+        SelectedId = SelectedId == item.Id ? null : item.Id;
+    }
+
+    private void ZoomIn(PointerEvent _)
+    {
+        Scale = Math.Min(2.4, Scale + 0.15);
+        PaintVersion++;
+    }
+
+    private void ZoomOut(PointerEvent _)
+    {
+        Scale = Math.Max(0.4, Scale - 0.15);
+        PaintVersion++;
+    }
+
+    private void ResetView(PointerEvent _)
+    {
+        Scale = 1.0;
+        OffsetX = 48;
+        OffsetY = 72;
+        PaintVersion++;
+    }
+
+    private void HandleWheel(WheelEvent e)
+    {
+        var next = Math.Clamp(Scale - e.DeltaY * 0.001, 0.4, 2.4);
+        Scale = next;
+        PaintVersion++;
+    }
+
+    private void HandlePointerDown(PointerEvent e)
+    {
+        if (e.Button != PointerButtons.Left) return;
+        _panning = true;
+        _panStart = e.Position;
+        _panOriginX = OffsetX;
+        _panOriginY = OffsetY;
+    }
+
+    private void HandlePointerMove(PointerEvent e)
+    {
+        if (!_panning) return;
+        OffsetX = _panOriginX + (e.Position.X - _panStart.X);
+        OffsetY = _panOriginY + (e.Position.Y - _panStart.Y);
+        PaintVersion++;
+    }
+
+    private void HandlePointerUp(PointerEvent _)
+    {
+        _panning = false;
+    }
+}

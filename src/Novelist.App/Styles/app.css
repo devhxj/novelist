@@ -1,0 +1,255 @@
+@import "tailwindcss";
+
+/* ── 基础字体与圆角 ──────────────────────────────────────── */
+
+:root {
+  --radius: 0.625rem;
+  font-family: 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', 'Noto Sans CJK SC', sans-serif;
+  color: var(--foreground);
+  background: var(--background);
+}
+
+/* ── 浅色主题（暖纸羊皮 + 橄榄绿主色，还原原 index.css 视觉系统）── */
+
+:root,
+[data-theme="light"] {
+  --background: #f5efd7;
+  --foreground: #2e2920;
+  --card: #faf6e8;
+  --card-foreground: #2b261e;
+  --popover: #fcf9ef;
+  --popover-foreground: #2b261e;
+  --primary: #556b2f;
+  --primary-foreground: #faf7ec;
+  --secondary: #eae2c6;
+  --secondary-foreground: #3a3428;
+  --muted: #e9e1c7;
+  --muted-foreground: #6c6453;
+  --accent: #e1d7b5;
+  --accent-foreground: #322d22;
+  --destructive: #c93b2b;
+  --destructive-foreground: #faf7ec;
+  --border: #d0c6a8;
+  --input: #d9d0b4;
+  --ring: #6d8540;
+  --chart-1: #627d37;
+  --chart-2: #3d7e9e;
+  --chart-3: #b0882e;
+  --chart-4: #b54e3c;
+  --chart-5: #7254a8;
+  --sidebar: #e9e3cb;
+  --sidebar-foreground: #2b261e;
+  --sidebar-primary: #4e632a;
+  --sidebar-primary-foreground: #faf7ec;
+  --sidebar-accent: #ddd5b8;
+  --sidebar-accent-foreground: #322d22;
+  --sidebar-border: #c8bfa1;
+  --sidebar-ring: #6d8540;
+  --tag-blue: #e4eef7;
+  --tag-blue-foreground: #2c649e;
+  --tag-green: #e0ecd8;
+  --tag-green-foreground: #46662b;
+  --tag-amber: #f3e8ca;
+  --tag-amber-foreground: #855f1f;
+  --tag-rose: #f6e4e2;
+  --tag-rose-foreground: #9b372c;
+  --tag-purple: #ece5f6;
+  --tag-purple-foreground: #66429e;
+  --tool-blue: #e7eef6;
+  --tool-blue-border: #4b86c5;
+  --tool-amber: #f3ead1;
+  --tool-amber-border: #b08431;
+  --tool-green: #e2edd9;
+  --tool-green-border: #527432;
+  --tool-red: #f6e7e5;
+  --tool-red-border: #c94635;
+  --danger-bg: #f6e4e2;
+  --danger-border: #dfb3ad;
+  --bubble-user: #556b2f;
+  --bubble-user-foreground: #faf7ec;
+  --action-extract: #9f7426;
+  --action-extract-foreground: #faf7ec;
+  --action-save: #4d672b;
+  --action-save-foreground: #faf7ec;
+}
+
+/* ── 深色主题（深灰蓝 + 翠绿主色）──────────────────────────── */
+
+.dark,
+[data-theme="dark"] {
+  --background: #141821;
+  --foreground: #dfe3eb;
+  --card: #1b202b;
+  --card-foreground: #dfe3eb;
+  --popover: #212735;
+  --popover-foreground: #dfe3eb;
+  --primary: #52b77a;
+  --primary-foreground: #101720;
+  --secondary: #252b38;
+  --secondary-foreground: #eef1f6;
+  --muted: #252b38;
+  --muted-foreground: #949dad;
+  --accent: #282f3e;
+  --accent-foreground: #eef1f6;
+  --destructive: #c4493d;
+  --destructive-foreground: #f8fafc;
+  --border: #384050;
+  --input: #303746;
+  --ring: #52b77a;
+  --chart-1: #4cb174;
+  --chart-2: #3a9fa6;
+  --chart-3: #c79a38;
+  --chart-4: #c65d3f;
+  --chart-5: #9c62b5;
+  --sidebar: #171c26;
+  --sidebar-foreground: #e6eaf0;
+  --sidebar-primary: #52b77a;
+  --sidebar-primary-foreground: #101720;
+  --sidebar-accent: #222836;
+  --sidebar-accent-foreground: #e6eaf0;
+  --sidebar-border: #2e3545;
+  --sidebar-ring: #52b77a;
+  --tag-blue: rgba(82, 134, 219, 0.18);
+  --tag-blue-foreground: #7cb0ff;
+  --tag-green: rgba(74, 179, 113, 0.18);
+  --tag-green-foreground: #6ed697;
+  --tag-amber: rgba(206, 158, 52, 0.18);
+  --tag-amber-foreground: #e8bd5c;
+  --tag-rose: rgba(196, 73, 61, 0.18);
+  --tag-rose-foreground: #ea7e74;
+  --tag-purple: rgba(145, 102, 212, 0.18);
+  --tag-purple-foreground: #b794f6;
+  --tool-blue: rgba(82, 134, 219, 0.12);
+  --tool-blue-border: #5a94e0;
+  --tool-amber: rgba(206, 158, 52, 0.12);
+  --tool-amber-border: #cfa041;
+  --tool-green: rgba(74, 179, 113, 0.12);
+  --tool-green-border: #4eaa71;
+  --tool-red: rgba(196, 73, 61, 0.12);
+  --tool-red-border: #c4493d;
+  --danger-bg: rgba(185, 65, 55, 0.15);
+  --danger-border: rgba(196, 73, 61, 0.35);
+  --bubble-user: #244734;
+  --bubble-user-foreground: #ecf8f0;
+  --action-extract: #7f5f22;
+  --action-extract-foreground: #f8f4e8;
+  --action-save: #2d5d44;
+  --action-save-foreground: #ecf8f1;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-tag-blue: var(--tag-blue);
+  --color-tag-blue-foreground: var(--tag-blue-foreground);
+  --color-tag-green: var(--tag-green);
+  --color-tag-green-foreground: var(--tag-green-foreground);
+  --color-tag-amber: var(--tag-amber);
+  --color-tag-amber-foreground: var(--tag-amber-foreground);
+  --color-tag-rose: var(--tag-rose);
+  --color-tag-rose-foreground: var(--tag-rose-foreground);
+  --color-tag-purple: var(--tag-purple);
+  --color-tag-purple-foreground: var(--tag-purple-foreground);
+  --color-tool-blue: var(--tool-blue);
+  --color-tool-blue-border: var(--tool-blue-border);
+  --color-tool-amber: var(--tool-amber);
+  --color-tool-amber-border: var(--tool-amber-border);
+  --color-tool-green: var(--tool-green);
+  --color-tool-green-border: var(--tool-green-border);
+  --color-tool-red: var(--tool-red);
+  --color-tool-red-border: var(--tool-red-border);
+  --color-danger-bg: var(--danger-bg);
+  --color-danger-border: var(--danger-border);
+  --color-bubble-user: var(--bubble-user);
+  --color-bubble-user-foreground: var(--bubble-user-foreground);
+  --color-action-extract: var(--action-extract);
+  --color-action-extract-foreground: var(--action-extract-foreground);
+  --color-action-save: var(--action-save);
+  --color-action-save-foreground: var(--action-save-foreground);
+}
+
+.novelist-root {
+  width: 100%;
+  height: 100%;
+  background: var(--background);
+  color: var(--foreground);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.novelist-scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.novelist-btn-ghost {
+  background: transparent;
+  color: var(--muted-foreground);
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.novelist-btn-ghost:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.novelist-win-btn {
+  width: 44px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  color: var(--foreground);
+  cursor: pointer;
+}
+
+.novelist-win-btn:hover {
+  background: rgba(128, 128, 128, 0.22);
+}
+
+.novelist-win-close {
+  width: 44px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  color: var(--foreground);
+  cursor: pointer;
+}
+
+.novelist-win-close:hover {
+  background: var(--destructive);
+  color: var(--destructive-foreground);
+}

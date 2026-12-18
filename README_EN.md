@@ -16,13 +16,11 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/.NET-10.0-512BD4?style=for-the-badge&logo=dotnet&logoColor=white" alt=".NET 10" />
-  <img src="https://img.shields.io/badge/Photino.NET-Desktop-2E7D32?style=for-the-badge" alt="Photino.NET" />
-  <img src="https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=white" alt="React 19" />
+  <img src="https://img.shields.io/badge/.NET-11.0-512BD4?style=for-the-badge&logo=dotnet&logoColor=white" alt=".NET 11" />
+  <img src="https://img.shields.io/badge/AwAUI-Pure_C%23_UI-2E7D32?style=for-the-badge" alt="AwAUI" />
   <img src="https://img.shields.io/badge/SQLite-3-003B57?style=for-the-badge&logo=sqlite&logoColor=white" alt="SQLite" />
   <br />
-  <img src="https://img.shields.io/badge/TypeScript-6.0-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript 6" />
-  <img src="https://img.shields.io/badge/Tailwind-4.3-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white" alt="Tailwind 4" />
+  <img src="https://img.shields.io/badge/Tailwind_CSS-v4_(AwAUI)-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white" alt="Tailwind 4" />
   <img src="https://img.shields.io/badge/Agent_Framework-Microsoft-5E5CE6?style=for-the-badge" alt="Microsoft Agent Framework" />
   <img src="https://img.shields.io/badge/license-MIT-716B94?style=for-the-badge&logo=opensourceinitiative&logoColor=white" alt="MIT" />
 </p>
@@ -105,9 +103,9 @@ It does not treat AI as the independent author. Story direction, character relat
   </tbody>
 </table>
 
-## Phase 15 Features
+## Integrated Desktop Capabilities
 
-Phase 15 has ported user-facing behavior from the legacy `goink-master` snapshot into the active `.NET 10 + Photino.NET + React/Vite` architecture and shipped it. `goink-master` is a read-only behavior reference only; it is not an implementation directory or build path. The style material library and narrative pattern extraction were retired into the corpus channel by the 2026-08-31 lightweight refocus (see [Corpus-Driven Writing](#corpus-driven-writing)).
+User-facing capabilities from the legacy `goink-master` snapshot have been integrated into the current pure C# `.NET 11 + AwAUI` desktop architecture (`goink-master` is kept as a read-only reference only and is never built). The legacy style material library and narrative pattern extraction were retired into the unified corpus channel (see [Corpus-Driven Writing](#corpus-driven-writing)).
 
 - **Novel import**: the bookshelf can import `.epub`, `.txt`, `.md`, and `.markdown` files through the desktop picker or drag and drop. TXT/Markdown parsing detects UTF-8, UTF-16 LE/BE, GB18030, and related edge cases. Import runs expose progress, cancellation, skipped-chapter diagnostics, Git commits, failure cleanup, and startup recovery. Default limits are 50 MB for TXT/Markdown, 100 MB for compressed EPUB, and 250 MB for cumulative EPUB uncompressed content inspected during parsing.
 - **Style material library** (retired into the corpus channel on 2026-08-31): previously saved global or per-novel style samples with tag/scope/search filtering and Skill draft generation. Style samples now enter the same pipeline as a corpus import source.
@@ -199,23 +197,19 @@ Adjust narrative pacing according to the current chapter target.
   <tbody>
     <tr>
       <td><strong>Desktop mainline</strong></td>
-      <td>Migrated to <code>.NET 10 + Photino.NET + React/Vite</code>.</td>
+      <td>Pure C# <code>.NET 11 + AwAUI</code> self-drawn cross-platform desktop architecture (<code>.awaui</code> components + build-time Tailwind CSS v4 + conditional <code>AwAUI.Desktop.Windows/macOS/Linux</code> backends + built-in F12 DevTools; zero WebView / zero Node.js runtime). Wave 0–Wave 4 roadmap completed (<code>1,047/1,047</code> tests green, 0 product warnings).</td>
     </tr>
     <tr>
       <td><strong>Reference anchoring</strong></td>
-      <td>The assembly line is retired (2026-08-31 lightweight refocus): blueprint iteration, fidelity assembly, orchestration runs, and insertion audits were physically removed with data retained; chapter writing is now served by the dialog loop. Unmoderated target-user validation remains open.</td>
+      <td>The legacy assembly line is retired: blueprint iteration, fidelity assembly, orchestration runs, insertion audits, and legacy <code>NarrativePattern</code> services were physically removed with historical data retained; chapter writing runs through the single dialog loop.</td>
     </tr>
     <tr>
       <td><strong>Corpus-driven writing</strong></td>
-      <td>The M1 product thin slice is established and the M2 50K full-pipeline standard gate has passed; the M4/M5 assembly line and M6 insertion audit are retired; the four-view corpus area and the dialog writing loop (interview choice cards, chapter injection, coverage signals) have browser-workflow coverage. Unmoderated target-user walks remain open. The system stays at S maturity, not production P or scale L.</td>
+      <td>L1 materialization and L2 feature observations / technique specimens / JSONL corpus packs are unified under event-driven background workers (with global zero-novel corpus access and live status-bar progress); the 50K full-pipeline performance gate passes; the dialog writing loop (<code>choices</code> cards, <code>outlines/NNN.md</code> single source of truth, chapter injection, coverage signals, and diff approval) is covered by integration and <code>AwAUI.Headless</code> tests.</td>
     </tr>
     <tr>
-      <td><strong>Phase 15</strong></td>
-      <td>Shipped: novel import, Git history UI, update checks, and Git author configuration; the style material library and narrative pattern extraction were retired into the corpus channel by the lightweight refocus.</td>
-    </tr>
-    <tr>
-      <td><strong>Frontend build</strong></td>
-      <td>Vite 8/Rolldown splits the app shell, workspace, Monaco, Markdown, Mermaid, and graph dependencies.</td>
+      <td><strong>UI &amp; custom graphics</strong></td>
+      <td>Built with <code>AwAUI</code>, <code>AwAUI.Shadcn</code>, <code>AwAUI.Arc</code> (CodeEditor / DiffEditor / StreamMark Markdown + Mermaid), and <code>Sugiyama</code> + <code>DrawingSurface</code> for self-drawn relation graphs, story-arc swimlanes, and writing heatmaps.</td>
     </tr>
     <tr>
       <td><strong>Origin</strong></td>
@@ -225,6 +219,15 @@ Adjust narrative pacing according to the current chapter target.
 </table>
 
 ## Latest Updates
+
+### 2026-12-18
+
+- **Migrated to pure C# `.NET 11 + AwAUI`**: removed Photino/WebView and Node.js/React layers, rebuilt the entire UI in `.awaui` components + Tailwind CSS v4 + `AwAUI.Shadcn` + `AwAUI.Arc` + `Sugiyama`, and published the authoritative [architecture documentation](docs/architecture/README.md).
+- **Completed Wave 0–Wave 4 roadmap (`1,047/1,047` tests green, 0 product warnings)**:
+  - Unified writing loop (`choices` interview cards, editable `outlines/NNN.md` single source of truth, real backend `ApprovalMode`, Subagent isolation, full history replay);
+  - Unified L1→L2 corpus pipeline with event-driven workers, live status-bar progress, global workspace corpus access, and 50K scale gate preserved;
+  - 3-zone navigation convergence (Books / Corpus / Settings), persisted resizable splitters, full World/Planning + relation-edge CRUD, expanded workspace search with accurate Rune-offset highlights, unified confirm dialog & chapter-delete undo, and 100% Chinese display-label coverage;
+  - Data-directory migration reload, LLM model discovery & custom provider/model management, update-dialog z-index & dismissed-version sync, paged Git history with search, profile avatar upload, conditional `AwAUI.Desktop.Windows/macOS/Linux` backends, and verified Release desktop launch smoke test.
 
 ### 2026-09-03
 
@@ -259,20 +262,15 @@ See [Release Notes](docs/releases/release-notes.md) for the full change history.
 
 ```text
 src/
-  Novelist.App             Photino desktop host and local frontend asset resolution
-  Novelist.Contracts       bridge DTOs and cross-layer contracts
-  Novelist.Core            app interfaces, bridge dispatch, and core boundaries
+  Novelist.App             .NET 11 + AwAUI desktop host, composition root, .awaui components & styles
+  Novelist.Contracts       cross-layer DTOs and event contracts
+  Novelist.Core            app interfaces, event bus contracts, and core boundaries
   Novelist.Infrastructure  filesystem, SQLite, RAG, corpus processing, and materialization implementations
   Novelist.Agent           Microsoft Agent Framework tool adapters
 
-frontend/
-  src/lib/novelist         owned Photino bridge adapter
-  src/components           React UI components
-  scripts                  Playwright mock-bridge workflows
-
 tests/
-  Novelist.Tests
-  Novelist.IntegrationTests
+  Novelist.Tests           domain and contract unit tests
+  Novelist.IntegrationTests integration tests and AwAUI.Headless UI rendering tests
 ```
 
 ## Installation
@@ -289,9 +287,8 @@ Windows SmartScreen may warn about an unsigned app; choose "More info" and conti
 
 Requirements:
 
-- Windows 10/11
-- .NET 10 SDK
-- Node.js/npm
+- Windows 10/11 (Linux and macOS AwAUI desktop platforms are also supported)
+- .NET 11 SDK (see `global.json`)
 - Git Bash / Git, for source checkout and release scripts; local version history does not depend on system Git
 - Inno Setup 6, only when building the Windows installer
 
@@ -299,75 +296,55 @@ Requirements:
 git clone https://github.com/devhxj/novelist
 cd novelist
 dotnet restore Novelist.slnx
-npm --prefix frontend ci
-npm --prefix frontend run build
 bash scripts/novelist-publish.sh win-x64
 ```
 
 Start desktop development mode:
 
 ```bash
-npm --prefix frontend run build
 dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop
 ```
 
-Frontend-only debugging:
+Enable built-in AwAUI F12 DevTools or software rendering:
 
 ```bash
-npm --prefix frontend run dev
+dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop --devtools
+dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop --software
 ```
-
-Starting only Vite leaves desktop bridge APIs unavailable. To use the bridge against Vite, launch the Photino host with `--start-url=http://localhost:5173/`.
 
 ## Common Commands
 
 <table>
   <thead>
     <tr>
-      <th width="40%">Command</th>
-      <th width="60%">Purpose</th>
+      <th width="42%">Command</th>
+      <th width="58%">Purpose</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <td><code>dotnet&nbsp;run&nbsp;--project&nbsp;src/Novelist.App/Novelist.App.csproj&nbsp;--&nbsp;--desktop</code></td>
-      <td>Start the Photino/.NET desktop app.</td>
+      <td>Start the .NET 11 + AwAUI desktop app.</td>
+    </tr>
+    <tr>
+      <td><code>dotnet&nbsp;run&nbsp;--project&nbsp;src/Novelist.App/Novelist.App.csproj&nbsp;--&nbsp;--desktop&nbsp;--devtools</code></td>
+      <td>Start the desktop app with built-in AwAUI F12 DevTools enabled.</td>
     </tr>
     <tr>
       <td><code>bash&nbsp;scripts/novelist-publish.sh&nbsp;win-x64</code></td>
-      <td>Publish a self-contained build for a target RID.</td>
+      <td>Publish a self-contained pure .NET build for a target RID.</td>
     </tr>
     <tr>
       <td><code>VERSION=1.2.3&nbsp;bash&nbsp;scripts/novelist-package-windows.sh</code></td>
       <td>Build the Windows installer.</td>
     </tr>
     <tr>
-      <td><code>npm&nbsp;--prefix&nbsp;frontend&nbsp;run&nbsp;dev</code></td>
-      <td>Start the Vite frontend development server.</td>
-    </tr>
-    <tr>
-      <td><code>npm&nbsp;--prefix&nbsp;frontend&nbsp;run&nbsp;build</code></td>
-      <td>Run TypeScript build and Vite production build.</td>
-    </tr>
-    <tr>
-      <td><code>npm&nbsp;--prefix&nbsp;frontend&nbsp;run&nbsp;lint</code></td>
-      <td>Run frontend ESLint.</td>
-    </tr>
-    <tr>
-      <td><code>npm&nbsp;--prefix&nbsp;frontend&nbsp;run&nbsp;verify</code></td>
-      <td>Run frontend build, lint, node unit tests, corpus/chapter browser workflows, and the baseline app-wide smoke test.</td>
-    </tr>
-    <tr>
-      <td><code>npm&nbsp;--prefix&nbsp;frontend&nbsp;run&nbsp;test:phase16</code></td>
-      <td>Run the four-view corpus area and chapter dialog-writing browser workflows (including assembly-line retirement assertions).</td>
-    </tr>
-    <tr>
-      <td><code>npm&nbsp;--prefix&nbsp;frontend&nbsp;run&nbsp;test:reference-workspace</code></td>
-      <td>Run the focused corpus-area (Overview / Make / Browse / Pack) browser workflow.</td>
+      <td><code>dotnet&nbsp;build&nbsp;Novelist.slnx&nbsp;--no-restore</code></td>
+      <td>Compile all projects, `.awaui` source generators, and Tailwind CSS stylesheets.</td>
     </tr>
     <tr>
       <td><code>dotnet&nbsp;test&nbsp;Novelist.slnx&nbsp;--no-restore&nbsp;-v&nbsp;minimal</code></td>
-      <td>Run the .NET test suite.</td>
+      <td>Run all .NET unit, integration, and AwAUI.Headless UI tests.</td>
     </tr>
   </tbody>
 </table>
@@ -385,18 +362,24 @@ When developing or reviewing this codebase, preserve these boundaries:
 
 ## Documentation
 
-- [Reference Anchor Technical Baseline](docs/reference-anchor-layer-plan.md)
-- [Reference Anchor Implementation Plan](docs/reference-anchor-implementation-plan.md)
-- [Corpus-Driven Writing Development Plan](docs/corpus-driven-writing/development-plan.md)
-- [Corpus-Driven Writing Tasks And Current Status](docs/corpus-driven-writing/tasks.md)
-- [Corpus-Driven Writing Progress Audit (2026-07-10)](docs/corpus-driven-writing/progress-audit-2026-07-10.md)
-- [Lightweight Refocus Proposal (2026-08-31)](docs/corpus-driven-writing/lightweight-refocus-proposal-2026-08-31.md)
-- [User-Perspective Review And Improvement Plan (2026-09-02, round 4)](docs/corpus-driven-writing/user-perspective-review-2026-09-02-round4.md)
-- [Photino Bridge Contract](docs/novelist-photino-bridge-contract.md)
+### Authoritative Architecture & Roadmap (Single Source of Truth)
+
+- [Architecture Documentation Index](docs/architecture/README.md)
+- [01. Product Design & Core Invariants](docs/architecture/01-product-design-and-philosophy.md)
+- [02. Module Architecture & Service Boundaries](docs/architecture/02-module-architecture-and-boundaries.md)
+- [03. UX Information Architecture & Standard Workflows (SOP)](docs/architecture/03-ux-information-architecture-and-workflows.md)
+- [04. Data Contracts & Engineering Standards](docs/architecture/04-data-contracts-and-engineering-standards.md)
+- [05. Development Roadmap & Acceptance Gates](docs/architecture/05-development-roadmap-and-acceptance-gates.md)
+
+### Releases & Historical Archive
+
 - [Release Notes](docs/releases/release-notes.md)
+- [Release Process](docs/releases/release-process.md)
+- [Lightweight Refocus Proposal (2026-08-31, historical)](docs/corpus-driven-writing/lightweight-refocus-proposal-2026-08-31.md)
+- [Corpus-Driven Writing Development Plan (archive, preserves 50K gate baseline)](docs/corpus-driven-writing/development-plan.md)
 
 ## License And Origin
 
-Novelist is released under the MIT License; see [LICENSE](LICENSE). The project began as a fork of the MIT-licensed [goink](https://github.com/sigpanic/goink) line and has since been substantially rebuilt as a `.NET 10 + Photino.NET + React/Vite` application. See [NOTICE](NOTICE) for attribution and compatibility boundaries.
+Novelist is released under the MIT License; see [LICENSE](LICENSE). The project began as a fork of the MIT-licensed [goink](https://github.com/sigpanic/goink) line and has since been substantially rebuilt as a pure C# `.NET 11 + AwAUI` cross-platform desktop application. See [NOTICE](NOTICE) for attribution and compatibility boundaries.
 
 This repository does not merge upstream code added after the upstream relicensing to AGPL. Keep the MIT copyright and permission notice when using or distributing copies or substantial portions of this software.

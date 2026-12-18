@@ -1,0 +1,440 @@
+@using System.Text.Json
+@using ArcIcons = AwA.Arc.ArcIcons
+@using AwAUI.Shadcn
+@using Novelist.App.UI.Components.Common
+@using Novelist.App.UI.Components.Graphs
+@using Novelist.App.UI.State
+@using Novelist.Contracts.App
+
+<div class="flex-1 min-w-0 flex flex-col overflow-hidden bg-background">
+    <div class="px-5 pt-4 pb-2 border-b border-border flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-1.5">
+            <Button Variant="@(ViewTab == "list" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => ViewTab = "list")">列表 (@Locations.Count)</Button>
+            <Button Variant="@(ViewTab == "relations" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => ViewTab = "relations")">空间边 (@Relations.Count)</Button>
+            <Button Variant="@(ViewTab == "graph" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => ViewTab = "graph")">空间图</Button>
+        </div>
+        <div class="flex items-center gap-2">
+            <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Sm" OnClick="@(_ => Refresh())">刷新</Button>
+            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="@(Locations.Count < 2)" OnClick="StartCreateRelation">+ 空间边</Button>
+            <Button Size="ButtonSize.Sm" OnClick="StartCreate">
+                <IconView Document="ArcIcons.Plus" Size="13" Class="mr-1" />
+                <span>新建地点</span>
+            </Button>
+        </div>
+    </div>
+
+    @if (ViewTab == "graph")
+    {
+        <RelationGraphView
+            Title="地点空间图"
+            EmptyText="暂无地点数据"
+            Nodes="@GraphNodes"
+            Edges="@GraphEdges"
+            FocusNodeId="@(HighlightedLocationId > 0 ? $"loc-{HighlightedLocationId}" : null)"
+            OnRefresh="Refresh" />
+    }
+    else
+    {
+        <div class="flex-1 novelist-scroll p-5 flex flex-col gap-4">
+            @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+            {
+                <ErrorCallout Title="地点操作失败" Message="@ErrorMessage" OnClose="@(() => ErrorMessage = string.Empty)" />
+            }
+
+            @if (EditingMode is not null)
+            {
+                <div class="rounded-xl border border-primary bg-card p-4 flex flex-col gap-3">
+                    <span class="text-xs font-semibold text-foreground">@(EditingMode == "create" ? "新建地点" : $"编辑地点：{FormName}")</span>
+                    <div class="grid grid-cols-2 gap-2">
+                        <AwAUI.Shadcn.Input Placeholder="地点名称" Value="@FormName" ValueChanged="@(v => FormName = v)" />
+                        <AwAUI.Shadcn.Input Placeholder="类型（如：城市、建筑、房间）" Value="@FormType" ValueChanged="@(v => FormType = v)" />
+                    </div>
+                    <div class="flex flex-col gap-1">
+                        <span class="text-muted-foreground" style="font-size: 11px;">上级地点（可选层级归属）</span>
+                        <div class="flex flex-wrap gap-1">
+                            <Button
+                                @key="@("parent-none")"
+                                Variant="@(FormParentLocationId == 0 ? ButtonVariant.Secondary : ButtonVariant.Outline)"
+                                Size="ButtonSize.Xs"
+                                OnClick="@(_ => FormParentLocationId = 0)">无上级</Button>
+                            @foreach (var candidate in Locations.Where(l => l.Id != EditingId))
+                            {
+                                <Button
+                                    @key="@($"parent-{candidate.Id}")"
+                                    Variant="@(FormParentLocationId == candidate.Id ? ButtonVariant.Secondary : ButtonVariant.Outline)"
+                                    Size="ButtonSize.Xs"
+                                    OnClick="@(_ => FormParentLocationId = candidate.Id)">@candidate.Name</Button>
+                            }
+                        </div>
+                    </div>
+                    <AwAUI.Shadcn.Textarea Placeholder="环境氛围、格局与故事意义..." Value="@FormDescription" ValueChanged="@(v => FormDescription = v)" Class="min-h-20" />
+                    <AwAUI.Shadcn.Input Placeholder="标签（逗号分隔）" Value="@FormTagsText" ValueChanged="@(v => FormTagsText = v)" />
+                    <div class="flex justify-end gap-2">
+                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" OnClick="@(_ => EditingMode = null)">取消</Button>
+                        <Button Size="ButtonSize.Sm" Disabled="@(Saving || string.IsNullOrWhiteSpace(FormName))" OnClick="SubmitForm">保存</Button>
+                    </div>
+                </div>
+            }
+
+            @if (EditingRelationMode is not null)
+            {
+                <div class="rounded-xl border border-primary bg-card p-4 flex flex-col gap-3">
+                    <span class="text-xs font-semibold text-foreground">@(EditingRelationMode == "create" ? "新增地点空间边" : "编辑地点空间边")</span>
+                    @if (EditingRelationMode == "create")
+                    {
+                        <div class="flex flex-col gap-1">
+                            <span class="text-muted-foreground" style="font-size: 11px;">起点地点</span>
+                            <div class="flex flex-wrap gap-1">
+                                @foreach (var loc in Locations)
+                                {
+                                    <Button @key="@($"lrel-a-{loc.Id}")" Variant="@(RelLocAId == loc.Id ? ButtonVariant.Secondary : ButtonVariant.Outline)" Size="ButtonSize.Xs" OnClick="@(_ => RelLocAId = loc.Id)">@loc.Name</Button>
+                                }
+                            </div>
+                        </div>
+                        <div class="flex flex-col gap-1">
+                            <span class="text-muted-foreground" style="font-size: 11px;">终点地点</span>
+                            <div class="flex flex-wrap gap-1">
+                                @foreach (var loc in Locations)
+                                {
+                                    <Button @key="@($"lrel-b-{loc.Id}")" Variant="@(RelLocBId == loc.Id ? ButtonVariant.Secondary : ButtonVariant.Outline)" Size="ButtonSize.Xs" OnClick="@(_ => RelLocBId = loc.Id)">@loc.Name</Button>
+                                }
+                            </div>
+                        </div>
+                    }
+                    <AwAUI.Shadcn.Input Placeholder="空间关系类型（如：相邻、暗道连通、俯瞰）" Value="@RelType" ValueChanged="@(v => RelType = v)" />
+                    <AwAUI.Shadcn.Input Placeholder="路径或空间说明（可选）" Value="@RelDescription" ValueChanged="@(v => RelDescription = v)" />
+                    <div class="flex justify-end gap-2">
+                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" OnClick="@(_ => EditingRelationMode = null)">取消</Button>
+                        <Button
+                            Size="ButtonSize.Sm"
+                            Disabled="@(Saving || string.IsNullOrWhiteSpace(RelType) || (EditingRelationMode == "create" && (RelLocAId <= 0 || RelLocBId <= 0 || RelLocAId == RelLocBId)))"
+                            OnClick="SubmitRelation">保存空间边</Button>
+                    </div>
+                </div>
+            }
+
+            @if (ViewTab == "relations")
+            {
+                @if (Relations.Count == 0)
+                {
+                    <div class="py-12 text-center text-xs text-muted-foreground">暂无地点空间边，点击右上角「+ 空间边」建立。</div>
+                }
+                <div class="flex flex-col gap-2">
+                    @foreach (var rel in Relations)
+                    {
+                        <div @key="@($"lrel-{rel.Id}")" class="rounded-lg border border-border bg-card px-4 py-3 flex items-center justify-between gap-3">
+                            <div class="flex flex-col gap-1 min-w-0 flex-1">
+                                <div class="flex items-center gap-2 text-xs">
+                                    <span class="font-medium text-foreground">@LocationName(rel.LocationAId)</span>
+                                    <span class="px-1.5 py-0.5 rounded bg-tag-green text-tag-green-foreground">@rel.RelationType</span>
+                                    <span class="font-medium text-foreground">@LocationName(rel.LocationBId)</span>
+                                </div>
+                                @if (!string.IsNullOrWhiteSpace(rel.Description))
+                                {
+                                    <span class="text-xs text-muted-foreground">@rel.Description</span>
+                                }
+                            </div>
+                            <div class="flex items-center gap-1 shrink-0">
+                                <div class="novelist-btn-ghost p-1 cursor-pointer" @onclick="@(_ => StartEditRelation(rel))">
+                                    <IconView Document="ArcIcons.Pencil" Size="13" />
+                                </div>
+                                <div class="novelist-btn-ghost p-1 text-destructive cursor-pointer" @onclick="@(_ => RequestDeleteRelation(rel))">
+                                    <IconView Document="ArcIcons.Trash2" Size="13" />
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+            else
+            {
+                @if (Locations.Count == 0 && !Loading)
+                {
+                    <div class="py-12 text-center text-xs text-muted-foreground">暂无地点设定。</div>
+                }
+
+                <div class="flex flex-col gap-2">
+                    @foreach (var loc in Locations)
+                    {
+                        var isFocused = HighlightedLocationId == loc.Id;
+                        <div
+                            @key="@($"loc-{loc.Id}")"
+                            class="@(isFocused ? "rounded-lg border-2 border-primary bg-tool-blue px-4 py-3 flex items-start justify-between gap-3" : "rounded-lg border border-border bg-card px-4 py-3 flex items-start justify-between gap-3")">
+                            <div class="flex flex-col gap-1 min-w-0 flex-1">
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <span class="text-sm font-medium text-foreground">@loc.Name</span>
+                                    @if (!string.IsNullOrWhiteSpace(loc.LocationType))
+                                    {
+                                        <span class="px-1.5 py-0.5 rounded bg-tag-green text-tag-green-foreground" style="font-size: 10px;">@loc.LocationType</span>
+                                    }
+                                    @if (loc.ParentLocationId is > 0)
+                                    {
+                                        <span class="px-1.5 py-0.5 rounded bg-muted text-muted-foreground" style="font-size: 10px;">隶属于：@LocationName(loc.ParentLocationId.Value)</span>
+                                    }
+                                </div>
+                                @if (!string.IsNullOrWhiteSpace(loc.Description))
+                                {
+                                    <span class="text-xs text-muted-foreground">@loc.Description</span>
+                                }
+                            </div>
+                            <div class="flex items-center gap-1 shrink-0">
+                                <div class="novelist-btn-ghost p-1.5 cursor-pointer" @onclick="@(_ => StartEdit(loc))">
+                                    <IconView Document="ArcIcons.Pencil" Size="14" />
+                                </div>
+                                <div class="novelist-btn-ghost p-1.5 text-destructive cursor-pointer" @onclick="@(_ => RequestDeleteLocation(loc))">
+                                    <IconView Document="ArcIcons.Trash2" Size="14" />
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private AppState App => Use<AppState>();
+
+    [State] private string _viewTab = "list";
+    [State] private bool _loading;
+    [State] private bool _saving;
+    [State] private string _errorMessage = string.Empty;
+    [State] private IReadOnlyList<LocationPayload> _locations = Array.Empty<LocationPayload>();
+    [State] private IReadOnlyList<LocationRelationPayload> _relations = Array.Empty<LocationRelationPayload>();
+    [State] private long _highlightedLocationId;
+
+    [State] private string? _editingMode;
+    [State] private long _editingId;
+    [State] private string _formName = string.Empty;
+    [State] private string _formType = string.Empty;
+    [State] private string _formDescription = string.Empty;
+    [State] private string _formTagsText = string.Empty;
+    [State] private long _formParentLocationId;
+
+    [State] private string? _editingRelationMode;
+    [State] private long _editingRelationId;
+    [State] private long _relLocAId;
+    [State] private long _relLocBId;
+    [State] private string _relType = string.Empty;
+    [State] private string _relDescription = string.Empty;
+
+    private long _lastNovelId = -1;
+    private readonly List<IDisposable> _subs = [];
+
+    private IReadOnlyList<RelationGraphView.GraphNodeItem> GraphNodes =>
+        Locations.Select(l => new RelationGraphView.GraphNodeItem(
+            $"loc-{l.Id}",
+            l.Name,
+            l.LocationType,
+            l.Description,
+            ParseTags(l.Tags))).ToArray();
+
+    private IReadOnlyList<RelationGraphView.GraphEdgeItem> GraphEdges
+    {
+        get
+        {
+            var list = new List<RelationGraphView.GraphEdgeItem>();
+            foreach (var l in Locations)
+            {
+                if (l.ParentLocationId is { } parentId && parentId > 0)
+                {
+                    list.Add(new RelationGraphView.GraphEdgeItem($"loc-{parentId}", $"loc-{l.Id}", "包含", true));
+                }
+            }
+
+            foreach (var r in Relations)
+            {
+                list.Add(new RelationGraphView.GraphEdgeItem($"loc-{r.LocationAId}", $"loc-{r.LocationBId}", r.RelationType, false));
+            }
+
+            return list;
+        }
+    }
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        _subs.Add(App.ActiveNovelIdCell.Subscribe(id => { if (id != _lastNovelId) Refresh(); }));
+        _subs.Add(App.LocationFocusIdCell.Subscribe(id => ConsumeFocus(id)));
+        _subs.Add(App.NavigationIntentCell.Subscribe(intent =>
+        {
+            if (intent is { Panel: "locations" })
+            {
+                ConsumeFocus(intent.EntityId);
+                App.NavigationIntentCell.Value = null;
+            }
+        }));
+        ConsumeFocus(App.LocationFocusIdCell.Peek());
+        if (App.NavigationIntentCell.Peek() is { Panel: "locations" } initial)
+        {
+            ConsumeFocus(initial.EntityId);
+            App.NavigationIntentCell.Value = null;
+        }
+        Refresh();
+    }
+
+    protected override void OnUnmount()
+    {
+        foreach (var s in _subs) s.Dispose();
+        _subs.Clear();
+        base.OnUnmount();
+    }
+
+    private void ConsumeFocus(long id)
+    {
+        if (id > 0) App.PostUi(() => HighlightedLocationId = id);
+    }
+
+    private string LocationName(long id)
+        => Locations.FirstOrDefault(l => l.Id == id)?.Name ?? $"地点#{id}";
+
+    private void Refresh() { _lastNovelId = App.ActiveNovelIdCell.Peek(); _ = LoadAsync(_lastNovelId); }
+
+    private async Task LoadAsync(long novelId)
+    {
+        if (novelId <= 0) { App.PostUi(() => { Locations = Array.Empty<LocationPayload>(); Relations = Array.Empty<LocationRelationPayload>(); }); return; }
+        App.PostUi(() => { Loading = true; ErrorMessage = string.Empty; });
+        try
+        {
+            var locs = await App.Runtime.World.GetLocationsAsync(novelId, CancellationToken.None);
+            var rels = await App.Runtime.World.GetLocationRelationsAsync(novelId, CancellationToken.None);
+            App.PostUi(() => { Locations = locs; Relations = rels; });
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+        finally { App.PostUi(() => Loading = false); }
+    }
+
+    private void StartCreate(PointerEvent _)
+    {
+        EditingMode = "create";
+        EditingId = 0;
+        FormName = "";
+        FormType = "";
+        FormDescription = "";
+        FormTagsText = "";
+        FormParentLocationId = 0;
+        ViewTab = "list";
+    }
+
+    private void StartEdit(LocationPayload l)
+    {
+        EditingMode = "edit";
+        EditingId = l.Id;
+        FormName = l.Name;
+        FormType = l.LocationType;
+        FormDescription = l.Description;
+        FormTagsText = string.Join(", ", ParseTags(l.Tags));
+        FormParentLocationId = l.ParentLocationId ?? 0;
+    }
+
+    private void StartCreateRelation(PointerEvent _)
+    {
+        if (Locations.Count < 2) return;
+        EditingRelationMode = "create";
+        EditingRelationId = 0;
+        RelLocAId = Locations[0].Id;
+        RelLocBId = Locations[1].Id;
+        RelType = "";
+        RelDescription = "";
+        ViewTab = "relations";
+    }
+
+    private void StartEditRelation(LocationRelationPayload rel)
+    {
+        EditingRelationMode = "edit";
+        EditingRelationId = rel.Id;
+        RelLocAId = rel.LocationAId;
+        RelLocBId = rel.LocationBId;
+        RelType = rel.RelationType;
+        RelDescription = rel.Description;
+    }
+
+    private async void SubmitForm(PointerEvent _)
+    {
+        var novelId = App.ActiveNovelIdCell.Value;
+        if (novelId <= 0 || string.IsNullOrWhiteSpace(FormName) || Saving) return;
+        var tagsJson = JsonSerializer.Serialize(FormTagsText.Split([',', '，'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        long? parentId = FormParentLocationId > 0 ? FormParentLocationId : null;
+        Saving = true;
+        try
+        {
+            if (EditingMode == "create")
+            {
+                await App.Runtime.World.CreateLocationAsync(novelId, new CreateLocationPayload(FormName.Trim(), FormType.Trim(), FormDescription.Trim(), "{}", parentId, tagsJson), CancellationToken.None);
+            }
+            else if (EditingMode == "edit" && EditingId > 0)
+            {
+                await App.Runtime.World.UpdateLocationAsync(novelId, EditingId, new UpdateLocationPayload(FormName.Trim(), FormType.Trim(), FormDescription.Trim(), null, parentId, tagsJson, ClearParent: parentId is null), CancellationToken.None);
+            }
+            App.PostUi(() => EditingMode = null);
+            await LoadAsync(novelId);
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+        finally { App.PostUi(() => Saving = false); }
+    }
+
+    private async void SubmitRelation(PointerEvent _)
+    {
+        var novelId = App.ActiveNovelIdCell.Value;
+        if (novelId <= 0 || string.IsNullOrWhiteSpace(RelType) || Saving) return;
+        Saving = true;
+        try
+        {
+            if (EditingRelationMode == "create")
+            {
+                await App.Runtime.World.CreateLocationRelationAsync(
+                    novelId,
+                    new CreateLocationRelationPayload(RelLocAId, RelLocBId, RelType.Trim(), RelDescription.Trim()),
+                    CancellationToken.None);
+            }
+            else if (EditingRelationMode == "edit" && EditingRelationId > 0)
+            {
+                await App.Runtime.World.UpdateLocationRelationAsync(
+                    novelId,
+                    EditingRelationId,
+                    new UpdateLocationRelationPayload(RelType.Trim(), RelDescription.Trim()),
+                    CancellationToken.None);
+            }
+            App.PostUi(() => EditingRelationMode = null);
+            await LoadAsync(novelId);
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+        finally { App.PostUi(() => Saving = false); }
+    }
+
+    private void RequestDeleteLocation(LocationPayload loc)
+    {
+        var novelId = App.ActiveNovelIdCell.Value;
+        if (novelId <= 0) return;
+        App.RequestConfirm(
+            "删除地点",
+            $"确定要删除地点「{loc.Name}」吗？关联空间边将一并清理。",
+            async () =>
+            {
+                await App.Runtime.World.DeleteLocationAsync(novelId, loc.Id, CancellationToken.None);
+                await LoadAsync(novelId);
+            });
+    }
+
+    private void RequestDeleteRelation(LocationRelationPayload rel)
+    {
+        var novelId = App.ActiveNovelIdCell.Value;
+        if (novelId <= 0) return;
+        App.RequestConfirm(
+            "删除空间边",
+            $"确定要删除「{LocationName(rel.LocationAId)} — {rel.RelationType} — {LocationName(rel.LocationBId)}」吗？",
+            async () =>
+            {
+                await App.Runtime.World.DeleteLocationRelationAsync(novelId, rel.Id, CancellationToken.None);
+                await LoadAsync(novelId);
+            });
+    }
+
+    private static IReadOnlyList<string> ParseTags(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return Array.Empty<string>();
+        try { return JsonSerializer.Deserialize<string[]>(json) ?? Array.Empty<string>(); }
+        catch { return Array.Empty<string>(); }
+    }
+}

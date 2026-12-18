@@ -1,0 +1,127 @@
+@using ArcIcons = AwA.Arc.ArcIcons
+@using AwAUI.Shadcn
+@using Novelist.App.UI.Components.Common
+@using Novelist.App.UI.Localization
+@using Novelist.App.UI.State
+@using Novelist.Contracts.App
+
+<div class="flex-1 min-w-0 flex flex-col overflow-hidden bg-background">
+    <div class="px-5 py-3.5 border-b border-border flex flex-col gap-2 shrink-0">
+        <div class="flex items-center justify-between">
+            <div class="flex flex-col gap-0.5">
+                <span class="text-sm font-semibold text-foreground">全局搜索</span>
+                <span class="text-xs text-muted-foreground">搜索人物、地点、时间线、故事弧、读者视角、创作偏好与正文（支持关键词与本地 RAG 语义召回）</span>
+            </div>
+        </div>
+        <div class="flex items-center gap-2">
+            <AwAUI.Shadcn.Input
+                Class="flex-1"
+                Placeholder="输入关键词或语义描述，点击搜索..."
+                Value="@Query"
+                ValueChanged="@(v => Query = v)" />
+            <Button Size="ButtonSize.Sm" Disabled="@(Searching || string.IsNullOrWhiteSpace(Query))" OnClick="RunSearch">
+                @(Searching ? "搜索中..." : "搜索")
+            </Button>
+        </div>
+    </div>
+
+    <div class="flex-1 novelist-scroll p-5 flex flex-col gap-3">
+        @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+        {
+            <ErrorCallout Title="搜索失败" Message="@ErrorMessage" OnClose="@(() => ErrorMessage = string.Empty)" />
+        }
+
+        @if (SemanticDegraded)
+        {
+            <div class="rounded-lg border border-tool-amber-border bg-tool-amber px-3 py-2 text-xs text-tag-amber-foreground">
+                语义向量检索当前已降级，以下仅展示关键词精确匹配结果。可在「设置 → Embedding」检查向量服务状态。
+            </div>
+        }
+
+        @if (Results.Count == 0 && HasSearched && !Searching)
+        {
+            <div class="py-12 text-center text-xs text-muted-foreground">未找到匹配结果</div>
+        }
+
+        @for (var ri = 0; ri < Results.Count; ri++)
+        {
+            var item = Results[ri];
+            <div
+                @key="@($"sr-{ri}-{item.Type}-{item.Id}-{item.MatchPosition}")"
+                class="w-full rounded-lg border border-border bg-card p-3 text-left hover:border-primary flex flex-col gap-1 cursor-pointer"
+                @onclick="@(_ => NavigateResult(item))">
+                <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <span class="px-1.5 py-0.5 rounded bg-tag-blue text-tag-blue-foreground shrink-0" style="font-size: 10px;">@NovelistDisplayLabels.SearchHitType(item.Type)</span>
+                        <span class="text-sm font-medium text-foreground truncate">@item.Title</span>
+                    </div>
+                    @if (item.Relevance > 0)
+                    {
+                        <span class="text-xs text-muted-foreground shrink-0">相关度 @(Math.Round(item.Relevance * 100))%</span>
+                    }
+                </div>
+                @if (!string.IsNullOrWhiteSpace(item.MatchHit) || !string.IsNullOrWhiteSpace(item.Subtitle))
+                {
+                    <span class="text-xs text-muted-foreground truncate">
+                        @(string.IsNullOrWhiteSpace(item.MatchHit)
+                            ? item.Subtitle
+                            : $"{item.MatchPrefix}【{item.MatchHit}】{item.MatchSuffix}")
+                    </span>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private AppState App => Use<AppState>();
+
+    [State] private string _query = string.Empty;
+    [State] private bool _searching;
+    [State] private bool _hasSearched;
+    [State] private bool _semanticDegraded;
+    [State] private string _errorMessage = string.Empty;
+    [State] private IReadOnlyList<SearchResultPayload> _results = Array.Empty<SearchResultPayload>();
+
+    private async void RunSearch(PointerEvent _)
+    {
+        var novelId = App.ActiveNovelIdCell.Value;
+        var q = Query.Trim();
+        if (novelId <= 0 || string.IsNullOrWhiteSpace(q) || Searching) return;
+
+        Searching = true;
+        ErrorMessage = string.Empty;
+        try
+        {
+            var res = await App.Runtime.Search.SearchAllAsync(novelId, q, CancellationToken.None);
+            App.PostUi(() =>
+            {
+                Results = res.Results;
+                SemanticDegraded = res.SemanticDegraded;
+                HasSearched = true;
+            });
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => ErrorMessage = ex.Message);
+        }
+        finally
+        {
+            App.PostUi(() => Searching = false);
+        }
+    }
+
+    private void NavigateResult(SearchResultPayload item)
+    {
+        if (!string.IsNullOrWhiteSpace(item.FilePath))
+        {
+            _ = App.NavigateToChapterMatchAsync(item.FilePath, item.Title, item.MatchPosition, item.MatchLen);
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(item.PanelId))
+        {
+            App.NavigateToEntity(item.PanelId, item.Id);
+        }
+    }
+}

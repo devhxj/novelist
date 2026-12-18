@@ -408,3 +408,23 @@ public sealed record ReferenceMaterializationSemanticSearchHitPayload(
     [property: JsonPropertyName("score_components")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     IReadOnlyDictionary<string, double>? ScoreComponents = null);
+
+public sealed record GetLatestReferenceChapterSplitProfilePayload(
+    [property: JsonPropertyName("novel_id")] long NovelId,
+    [property: JsonPropertyName("anchor_id")] long AnchorId);
+
+public sealed record ReferenceMaterializationProgressEventPayload(
+    [property: JsonPropertyName("novel_id")] long NovelId,
+    [property: JsonPropertyName("anchor_id")] long AnchorId,
+    [property: JsonPropertyName("run_id")] string RunId,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("stage")] string Stage,
+    [property: JsonPropertyName("processed_chapters")] int ProcessedChapters,
+    [property: JsonPropertyName("total_chapters")] int TotalChapters,
+    [property: JsonPropertyName("accepted_count")] int AcceptedCount,
+    [property: JsonPropertyName("review_count")] int ReviewCount,
+    [property: JsonPropertyName("vector_count")] int VectorCount,
+    [property: JsonPropertyName("active_job_count")] int ActiveJobCount,
+    [property: JsonPropertyName("last_error_message")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? LastErrorMessage = null);

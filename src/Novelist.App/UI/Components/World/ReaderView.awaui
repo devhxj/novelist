@@ -1,0 +1,259 @@
+@using ArcIcons = AwA.Arc.ArcIcons
+@using AwAUI.Shadcn
+@using Novelist.App.UI.Components.Common
+@using Novelist.App.UI.Localization
+@using Novelist.App.UI.State
+@using Novelist.Contracts.App
+
+<div class="flex-1 min-w-0 flex flex-col overflow-hidden bg-background">
+    <div class="px-5 py-3.5 border-b border-border flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-1.5">
+            <Button Variant="@(FilterType == "all" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Xs" OnClick="@(_ => FilterType = "all")">全部 (@Items.Count)</Button>
+            <Button Variant="@(FilterType == ReaderPerspectiveTypes.Known ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Xs" OnClick="@(_ => FilterType = ReaderPerspectiveTypes.Known)">已知事实</Button>
+            <Button Variant="@(FilterType == ReaderPerspectiveTypes.Suspense ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Xs" OnClick="@(_ => FilterType = ReaderPerspectiveTypes.Suspense)">悬念未知</Button>
+            <Button Variant="@(FilterType == ReaderPerspectiveTypes.Misconception ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Xs" OnClick="@(_ => FilterType = ReaderPerspectiveTypes.Misconception)">读者误知</Button>
+        </div>
+        <Button Size="ButtonSize.Sm" OnClick="StartCreate">+ 添加读者认知</Button>
+    </div>
+
+    <div class="flex-1 novelist-scroll p-5 flex flex-col gap-3">
+        @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+        {
+            <ErrorCallout Title="读者视角操作失败" Message="@ErrorMessage" OnClose="@(() => ErrorMessage = string.Empty)" />
+        }
+
+        @if (EditingMode is not null)
+        {
+            <div class="rounded-xl border border-primary bg-card p-4 flex flex-col gap-2.5">
+                <span class="text-xs font-semibold text-foreground">@(EditingMode == "create" ? "添加读者认知" : "编辑读者认知")</span>
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                    <div class="flex items-center gap-1.5">
+                        <Button Variant="@(FormType == ReaderPerspectiveTypes.Known ? ButtonVariant.Secondary : ButtonVariant.Outline)" Size="ButtonSize.Xs" OnClick="@(_ => FormType = ReaderPerspectiveTypes.Known)">已知事实</Button>
+                        <Button Variant="@(FormType == ReaderPerspectiveTypes.Suspense ? ButtonVariant.Secondary : ButtonVariant.Outline)" Size="ButtonSize.Xs" OnClick="@(_ => FormType = ReaderPerspectiveTypes.Suspense)">悬念未知</Button>
+                        <Button Variant="@(FormType == ReaderPerspectiveTypes.Misconception ? ButtonVariant.Secondary : ButtonVariant.Outline)" Size="ButtonSize.Xs" OnClick="@(_ => FormType = ReaderPerspectiveTypes.Misconception)">读者误知</Button>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <div class="flex items-center gap-1">
+                            <span class="text-xs text-muted-foreground">埋设章</span>
+                            <AwAUI.Shadcn.Input Class="w-16" Placeholder="1" Value="@FormPlantedChapter" ValueChanged="@(v => FormPlantedChapter = v)" />
+                        </div>
+                        @if (EditingMode == "edit")
+                        {
+                            <div class="flex items-center gap-1">
+                                <span class="text-xs text-muted-foreground">揭晓章</span>
+                                <AwAUI.Shadcn.Input Class="w-16" Placeholder="可选" Value="@FormRevealedChapter" ValueChanged="@(v => FormRevealedChapter = v)" />
+                            </div>
+                        }
+                    </div>
+                </div>
+                <AwAUI.Shadcn.Textarea Placeholder="读者目前知道/猜测/误以为的内容..." Value="@FormContent" ValueChanged="@(v => FormContent = v)" Class="min-h-16" />
+                <AwAUI.Shadcn.Input
+                    Placeholder="@(FormType == ReaderPerspectiveTypes.Misconception ? "对应真相（误知项必填）" : "对应真相（可选）")"
+                    Value="@FormTruth"
+                    ValueChanged="@(v => FormTruth = v)" />
+                <div class="flex justify-end gap-2">
+                    <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" OnClick="@(_ => EditingMode = null)">取消</Button>
+                    <Button
+                        Size="ButtonSize.Sm"
+                        Disabled="@(string.IsNullOrWhiteSpace(FormContent) || (FormType == ReaderPerspectiveTypes.Misconception && string.IsNullOrWhiteSpace(FormTruth)))"
+                        OnClick="SubmitItem">
+                        保存
+                    </Button>
+                </div>
+            </div>
+        }
+
+        @foreach (var item in FilteredItems)
+        {
+            var isFocused = HighlightedItemId == item.Id;
+            <div
+                @key="@($"rp-{item.Id}")"
+                class="@(isFocused ? "rounded-lg border-2 border-primary bg-tool-blue px-4 py-3 flex items-start justify-between gap-3" : "rounded-lg border border-border bg-card px-4 py-3 flex items-start justify-between gap-3")">
+                <div class="flex flex-col gap-1 min-w-0 flex-1">
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <span class="px-1.5 py-0.5 rounded bg-tag-purple text-tag-purple-foreground" style="font-size: 10px;">@NovelistDisplayLabels.ReaderPerspectiveType(item.Type)</span>
+                        @if (item.PlantedChapter > 0)
+                        {
+                            <span class="text-xs text-muted-foreground">埋设第@(item.PlantedChapter)章</span>
+                        }
+                        @if (item.RevealedChapter > 0)
+                        {
+                            <span class="text-xs text-tag-green-foreground">揭晓第@(item.RevealedChapter)章</span>
+                        }
+                    </div>
+                    <span class="text-xs text-foreground">@item.Content</span>
+                    @if (!string.IsNullOrWhiteSpace(item.RelatedTruth))
+                    {
+                        <span class="text-xs text-muted-foreground">真相：@item.RelatedTruth</span>
+                    }
+                </div>
+                <div class="flex items-center gap-1 shrink-0">
+                    @if (item.RevealedChapter <= 0)
+                    {
+                        <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" OnClick="@(_ => MarkRevealed(item))">标记揭晓</Button>
+                    }
+                    <div class="novelist-btn-ghost p-1 cursor-pointer" @onclick="@(_ => StartEdit(item))">
+                        <IconView Document="ArcIcons.Pencil" Size="13" />
+                    </div>
+                    <div class="novelist-btn-ghost p-1 text-destructive cursor-pointer" @onclick="@(_ => RequestDeleteItem(item))">
+                        <IconView Document="ArcIcons.Trash2" Size="13" />
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private AppState App => Use<AppState>();
+
+    [State] private string _filterType = "all";
+    [State] private string _errorMessage = string.Empty;
+    [State] private IReadOnlyList<ReaderPerspectivePayload> _items = Array.Empty<ReaderPerspectivePayload>();
+    [State] private long _highlightedItemId;
+
+    [State] private string? _editingMode;
+    [State] private long _editingId;
+    [State] private string _formType = ReaderPerspectiveTypes.Suspense;
+    [State] private string _formContent = string.Empty;
+    [State] private string _formTruth = string.Empty;
+    [State] private string _formPlantedChapter = "1";
+    [State] private string _formRevealedChapter = string.Empty;
+
+    private long _lastNovelId = -1;
+    private readonly List<IDisposable> _subs = [];
+
+    private IReadOnlyList<ReaderPerspectivePayload> FilteredItems =>
+        FilterType == "all" ? Items : Items.Where(x => x.Type == FilterType).ToArray();
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        _subs.Add(App.ActiveNovelIdCell.Subscribe(id => { if (id != _lastNovelId) Refresh(); }));
+        _subs.Add(App.ReaderFocusIdCell.Subscribe(id => { if (id > 0) App.PostUi(() => HighlightedItemId = id); }));
+        _subs.Add(App.NavigationIntentCell.Subscribe(intent =>
+        {
+            if (intent is { Panel: "reader" })
+            {
+                App.PostUi(() => HighlightedItemId = intent.EntityId);
+                App.NavigationIntentCell.Value = null;
+            }
+        }));
+        if (App.ReaderFocusIdCell.Peek() > 0) HighlightedItemId = App.ReaderFocusIdCell.Peek();
+        if (App.NavigationIntentCell.Peek() is { Panel: "reader" } init)
+        {
+            HighlightedItemId = init.EntityId;
+            App.NavigationIntentCell.Value = null;
+        }
+        Refresh();
+    }
+
+    protected override void OnUnmount()
+    {
+        foreach (var s in _subs) s.Dispose();
+        _subs.Clear();
+        base.OnUnmount();
+    }
+
+    private void Refresh()
+    {
+        _lastNovelId = App.ActiveNovelIdCell.Peek();
+        _ = LoadAsync(_lastNovelId);
+    }
+
+    private void StartCreate(PointerEvent _)
+    {
+        EditingMode = "create";
+        EditingId = 0;
+        FormType = ReaderPerspectiveTypes.Suspense;
+        FormContent = "";
+        FormTruth = "";
+        FormPlantedChapter = (App.ActiveChapterNumber ?? 1).ToString();
+        FormRevealedChapter = "";
+    }
+
+    private void StartEdit(ReaderPerspectivePayload item)
+    {
+        EditingMode = "edit";
+        EditingId = item.Id;
+        FormType = item.Type;
+        FormContent = item.Content;
+        FormTruth = item.RelatedTruth ?? "";
+        FormPlantedChapter = Math.Max(1, item.PlantedChapter).ToString();
+        FormRevealedChapter = item.RevealedChapter > 0 ? item.RevealedChapter.ToString() : "";
+    }
+
+    private async Task LoadAsync(long novelId)
+    {
+        if (novelId <= 0) return;
+        try
+        {
+            var list = await App.Runtime.Planning.GetReaderPerspectivesAsync(novelId, CancellationToken.None);
+            App.PostUi(() => Items = list);
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+    }
+
+    private async void SubmitItem(PointerEvent _)
+    {
+        var novelId = App.ActiveNovelIdCell.Peek();
+        if (novelId <= 0 || string.IsNullOrWhiteSpace(FormContent)) return;
+        var plantedChapter = int.TryParse(FormPlantedChapter.Trim(), out var parsed) && parsed >= 1
+            ? parsed
+            : (App.ActiveChapterNumber ?? 1);
+        int? revealedChapter = int.TryParse(FormRevealedChapter.Trim(), out var rev) && rev >= 1 ? rev : null;
+        var truth = string.IsNullOrWhiteSpace(FormTruth) ? null : FormTruth.Trim();
+        try
+        {
+            if (EditingMode == "create")
+            {
+                await App.Runtime.Planning.CreateReaderPerspectiveAsync(
+                    novelId,
+                    new CreateReaderPerspectivePayload(FormType, FormContent.Trim(), plantedChapter, truth),
+                    CancellationToken.None);
+            }
+            else if (EditingMode == "edit" && EditingId > 0)
+            {
+                await App.Runtime.Planning.UpdateReaderPerspectiveAsync(
+                    novelId,
+                    EditingId,
+                    new UpdateReaderPerspectivePayload(FormType, FormContent.Trim(), plantedChapter, truth, revealedChapter),
+                    CancellationToken.None);
+            }
+            App.PostUi(() => EditingMode = null);
+            await LoadAsync(novelId);
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+    }
+
+    private async void MarkRevealed(ReaderPerspectivePayload item)
+    {
+        var novelId = App.ActiveNovelIdCell.Peek();
+        if (novelId <= 0) return;
+        var chapter = App.ActiveChapterNumber ?? Math.Max(1, item.PlantedChapter);
+        try
+        {
+            await App.Runtime.Planning.UpdateReaderPerspectiveAsync(
+                novelId,
+                item.Id,
+                new UpdateReaderPerspectivePayload(RevealedChapter: chapter),
+                CancellationToken.None);
+            await LoadAsync(novelId);
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+    }
+
+    private void RequestDeleteItem(ReaderPerspectivePayload item)
+    {
+        var novelId = App.ActiveNovelIdCell.Peek();
+        if (novelId <= 0) return;
+        App.RequestConfirm(
+            "删除读者认知记录",
+            "确定要删除这条读者认知记录吗？",
+            async () =>
+            {
+                await App.Runtime.Planning.DeleteReaderPerspectiveAsync(novelId, item.Id, CancellationToken.None);
+                await LoadAsync(novelId);
+            });
+    }
+}

@@ -15,14 +15,17 @@ private static readonly ReferenceCorpusFrozenTokenPolicy DefaultTokenPolicy = ne
  private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
  private readonly IReferenceCorpusDatabasePathResolver _databasePathResolver;
  private readonly IAppSettingsService _settings;
+ private readonly Action? _onEnqueued;
  private readonly ReferenceCorpusAnalysisInputSnapshotBuilder _snapshotBuilder = new();
 
  public SqliteReferenceCorpusAnalysisScheduler(
  IReferenceCorpusDatabasePathResolver databasePathResolver,
- IAppSettingsService settings)
+ IAppSettingsService settings,
+ Action? onEnqueued = null)
  {
  _databasePathResolver = databasePathResolver ?? throw new ArgumentNullException(nameof(databasePathResolver));
  _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+ _onEnqueued = onEnqueued;
  }
 
  public async ValueTask<ReferenceCorpusAnalysisJobPayload> EnqueueAsync(
@@ -107,6 +110,7 @@ model
  input.MaxAttempts,
  now),
  cancellationToken);
+ _onEnqueued?.Invoke();
  return ToPayload(job);
  }
 
@@ -254,7 +258,7 @@ job.LastErrorCode, job.LastErrorMessage, job.CurrentChapter,
  private static void ValidateEnqueue(EnqueueReferenceCorpusAnalysisJobPayload input)
  {
  ArgumentNullException.ThrowIfNull(input);
- if (input.NovelId <= 0 || input.AnchorId <= 0 || string.IsNullOrWhiteSpace(input.RunId))
+ if (input.NovelId < 0 || input.AnchorId <= 0 || string.IsNullOrWhiteSpace(input.RunId))
  throw new ArgumentException("Run, novel, and anchor are required.", nameof(input));
  if (!ReferenceCorpusAnalysisJobKinds.All.Contains(input.JobKind, StringComparer.Ordinal))
  throw new ArgumentOutOfRangeException(nameof(input), input.JobKind, "Unknown job kind.");

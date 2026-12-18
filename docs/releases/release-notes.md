@@ -1,5 +1,13 @@
 # Release Notes
 
+### 2026-12-18
+
+- **架构升级为纯 C# `.NET 11 + AwAUI`**：彻底移除 Photino/WebView 与 Node.js/React 前端层，全站重构为 `.awaui` 声明式组件 + Tailwind CSS v4 + `AwAUI.Shadcn` + `AwAUI.Arc`（CodeEditor / DiffEditor / StreamMark Markdown + Mermaid）+ `Sugiyama` 自绘关系图/泳道图/热力图，补齐按平台/RID 条件引用的 `AwAUI.Desktop.Windows` / `macOS` / `Linux` 窗口与 GPU 后端，并建立权威架构文档体系（`docs/architecture/`）。
+- **核心写作主闭环打通（Wave 0–Wave 1）**：引入 `NovelistDomainConstants` 单一真值契约与 `AppSignal<T>` 响应式架构，修复模型键拆分、连接测试、跨书自动保存竞态与 `.txt` 语料格式；新增可点击 `choices` 访谈选项卡片、统一 `outlines/NNN.md` 章节细纲单一真值（支持编辑/自动保存/Diff 对比与覆盖度重算）、打通真实后端 `ApprovalMode` 审批语义（删除始终强制人工确认）、隔离 Subagent 子任务卡片并完整回放历史会话。
+- **统一语料单管线与僵尸清理（Wave 2）**：打通 L1 材料化到 L2 特征观察/技法标本/JSONL 语料包的自动联动与 `corpus:materialization_progress` 状态栏实时计数，支持零小说全局语料区、切分方案恢复与手动模板预览；三大后台 Worker 全部改为 `SemaphoreSlim` 信号唤醒并带失败退避与日志留痕；物理清退 6 个退役 `NarrativePattern` 文件与旧蓝图提示词，同时保持 50K 全管线性能门禁稳定通过。
+- **三主区收敛、全量设定 CRUD 与精准搜索（Wave 3）**：活动栏收敛为「书籍 / 语料 / 设置」3 主区，书架/语料/设置/个人中心自动隐藏冗余侧栏与聊天栏，新增可持久化拖拽分栏；补全角色/地点/弧线/时间线/读者视角/偏好全量编辑及角色/地点关系边 CRUD、章节重命名与删除撤销（同步恢复正文与细纲）、自定义技能删除；扩展全书搜索覆盖读者视角与偏好并修复 UTF-16/Rune 行号定位；新增全站 `NovelistDisplayLabels` 中文枚举单一真值与统一 `ConfirmDialog`；修复关系图边中点标签与三张自绘画布明暗主题重绘；收口书架卡片交互与实时导入进度/取消弹窗。
+- **系统打磨、零告警与自包含发布验收（Wave 4）**：数据目录 Copy-First 迁移后自动调用 `AppState.ReloadAfterDataDirMigrationAsync()` 重载全局状态与后台 Worker；完善大模型设置（一键 `DiscoverModelsAsync`、自定义服务商/模型增删、Temperature 与 EndpointType 编辑）；修正更新弹窗层级与忽略版本同步；Git 历史新增 50 条分页、关键词过滤与 `file:changed` 自动刷新；个人中心接入本地头像上传；清零全仓 `AW4008`/`xUnit2029` 产品与测试代码告警，全量 **1,047/1,047** 测试通过，纯 .NET 11 自包含 `win-x64` 产物通过 GPU 与软件渲染双模式真实桌面启动冒烟。
+
 ### 2026-09-03
 
 - 轻量化聚焦方案（2026-08-31 定稿）落地：活动栏收敛为书架/素材库/设置三主区加本书工具；语料区重建为总览/制作/浏览/语料包四视图；拼装线（蓝图迭代、保真拼装、编排运行、插入审计、license/相似度闸门）整体退役，数据留档，相关桥接方法、MAF 工具与前端面板一并移除。

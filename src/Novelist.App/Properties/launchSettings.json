@@ -10,11 +10,11 @@
         "DOTNET_ENVIRONMENT": "Development"
       }
     },
-    "Novelist.App (Vite)": {
+    "Novelist.App (DevTools)": {
       "commandName": "Project",
       "dotnetRunMessages": true,
       "launchBrowser": false,
-      "commandLineArgs": "--start-url=http://localhost:5173/",
+      "commandLineArgs": "--desktop --devtools",
       "environmentVariables": {
         "DOTNET_ENVIRONMENT": "Development"
       }

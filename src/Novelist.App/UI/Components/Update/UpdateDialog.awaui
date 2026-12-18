@@ -1,0 +1,79 @@
+@using ArcIcons = AwA.Arc.ArcIcons
+@using AwAUI.Shadcn
+@using ArcMarkdown = AwA.Arc.Markdown
+@using Novelist.App.UI.Components.Common
+@using Novelist.App.UI.State
+@using Novelist.Contracts.App
+
+@if (App.ShowUpdateDialogCell.Value && App.UpdateResultCell.Value is { } result)
+{
+    <div class="fixed inset-0 flex items-center justify-center p-6" style="background: rgba(0, 0, 0, 0.48); z-index: 80;">
+        <div class="w-full max-w-lg rounded-xl border border-border bg-card flex flex-col overflow-hidden" style="max-height: 520px;">
+            <div class="px-5 py-3.5 border-b border-border flex items-center justify-between shrink-0">
+                <span class="text-sm font-semibold text-foreground">
+                    @(result.Status == "update_available" ? $"发现新版本 {result.LatestVersion}" : "版本检查结果")
+                </span>
+                <div class="novelist-btn-ghost p-1" @onclick="@(_ => App.ShowUpdateDialogCell.Value = false)">
+                    <IconView Document="ArcIcons.X" Size="15" />
+                </div>
+            </div>
+            <div class="flex-1 novelist-scroll p-5 flex flex-col gap-3">
+                <span class="text-xs text-muted-foreground">当前版本：@result.CurrentVersion · 状态：@FormatUpdateStatus(result.Status)</span>
+                @if (!string.IsNullOrWhiteSpace(result.ErrorMessage))
+                {
+                    <ErrorCallout Title="检查更新失败" Message="@result.ErrorMessage" />
+                }
+                @if (!string.IsNullOrWhiteSpace(result.ReleaseNotes))
+                {
+                    <ArcMarkdown Text="@result.ReleaseNotes" FontSize="13" LineHeight="1.65" />
+                }
+            </div>
+            <div class="px-5 py-3 border-t border-border flex items-center justify-end gap-2 shrink-0">
+                @if (result.Status == "update_available" && !string.IsNullOrWhiteSpace(result.LatestVersion))
+                {
+                    <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Sm" OnClick="@(_ => DismissVersion(result.LatestVersion))">忽略此版本</Button>
+                }
+                @if (!string.IsNullOrWhiteSpace(result.ReleaseUrl))
+                {
+                    <Button Size="ButtonSize.Sm" OnClick="@(_ => App.OpenExternalUrl(result.ReleaseUrl))">前往下载</Button>
+                }
+                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" OnClick="@(_ => App.ShowUpdateDialogCell.Value = false)">关闭</Button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private AppState App => Use<AppState>();
+
+    private static string FormatUpdateStatus(string? status) => status switch
+    {
+        "update_available" => "有新版本可用",
+        "up_to_date" => "已是最新版本",
+        "disabled" => "未启用自动检查",
+        "skipped" => "已跳过当前版本",
+        "error" => "检查失败",
+        _ => "检查完成"
+    };
+
+    private async void DismissVersion(string version)
+    {
+        try
+        {
+            var current = await App.Runtime.Phase15Settings.GetUpdateCheckSettingsAsync(CancellationToken.None);
+            await App.Runtime.Phase15Settings.SaveUpdateCheckSettingsAsync(
+                new SaveUpdateCheckSettingsPayload(current.Enabled, current.EndpointUrl, version),
+                CancellationToken.None);
+            App.PostUi(() =>
+            {
+                App.UpdateDismissedVersionCell.Value = version;
+                App.ShowUpdateDialogCell.Value = false;
+                App.Toasts.Info($"已忽略版本 {version}");
+            });
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => App.Toasts.Error("忽略版本失败", ex.Message));
+        }
+    }
+}

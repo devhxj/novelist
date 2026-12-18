@@ -48,13 +48,6 @@ fi
 
 dotnet "${publish_args[@]}"
 
-if [ ! -f frontend/dist/index.html ]; then
-    echo "frontend/dist/index.html is missing; run npm --prefix frontend run build first." >&2
-    exit 1
-fi
-mkdir -p "$STAGING_DIR/frontend"
-cp -a frontend/dist "$STAGING_DIR/frontend/"
-
 if [ -d build/runtime/onnx ]; then
     mkdir -p "$STAGING_DIR/runtime"
     cp -a build/runtime/onnx "$STAGING_DIR/runtime/"

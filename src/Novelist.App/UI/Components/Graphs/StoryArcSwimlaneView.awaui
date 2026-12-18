@@ -1,0 +1,216 @@
+@using ArcIcons = AwA.Arc.ArcIcons
+@using AwAUI
+@using AwAUI.Graphics
+@using AwAUI.Platform
+@using AwAUI.Shadcn
+@using Novelist.App.UI.Components.Common
+@using Novelist.App.UI.Localization
+@using Novelist.App.UI.State
+@using Novelist.Contracts.App
+
+<div class="relative flex-1 min-w-0 min-h-0 overflow-hidden bg-background">
+    <div class="absolute left-4 top-3 flex flex-col gap-0.5" style="z-index: 10;">
+        <span class="text-sm font-semibold text-foreground">故事弧线泳道图</span>
+        <span class="text-xs text-muted-foreground">@Arcs.Count 条弧线 · @Nodes.Count 个节点 · 第 @(MinChapter)–@(MaxChapter) 章</span>
+    </div>
+
+    <div class="absolute right-4 top-3 flex items-center gap-1 rounded-md border border-border bg-card p-1" style="z-index: 10;">
+        <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" OnClick="ZoomOut">−</Button>
+        <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" OnClick="ResetView">重置</Button>
+        <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" OnClick="ZoomIn">+</Button>
+    </div>
+
+    @if (Arcs.Count == 0)
+    {
+        <div class="h-full flex flex-col items-center justify-center gap-2 text-center">
+            <IconView Document="ArcIcons.TrendingUp" Size="30" Class="text-muted-foreground" />
+            <span class="text-sm text-muted-foreground">暂无故事弧线</span>
+        </div>
+    }
+    else
+    {
+        <div
+            class="w-full h-full relative overflow-hidden cursor-grab"
+            @onpointerdown="HandlePointerDown"
+            @onpointermove="HandlePointerMove"
+            @onpointerup="HandlePointerUp"
+            @onwheel="HandleWheel">
+            <DrawingSurface
+                Draw="DrawSwimlanes"
+                PaintVersion="@PaintVersion"
+                Style="position: absolute; left: 0; top: 0; width: 100%; height: 100%;" />
+
+            <!-- 左侧弧线泳道标签 -->
+            @for (var i = 0; i < Arcs.Count; i++)
+            {
+                var arc = Arcs[i];
+                var ly = OffsetY + (HeaderHeight + i * LaneHeight + LaneHeight * 0.5 - 14) * Scale;
+                <div
+                    @key="@($"lane-{arc.Id}")"
+                    class="absolute left-3 px-2.5 py-1 rounded-md bg-card border border-border text-xs font-medium text-foreground truncate"
+                    style="@($"top: {ly:F1}px; width: 132px;")">
+                    @arc.Name
+                </div>
+            }
+
+            <!-- 弧线节点胶囊 -->
+            @foreach (var placed in ComputePlacedNodes())
+            {
+                var sx = OffsetX + placed.X * Scale;
+                var sy = OffsetY + placed.Y * Scale;
+                <div
+                    @key="@($"snode-{placed.Node.Id}")"
+                    class="@NodePillClass(placed.Node)"
+                    style="@($"left: {sx:F1}px; top: {sy:F1}px; max-width: {Math.Max(90, 148 * Scale):F0}px;")"
+                    @onclick="@(_ => SelectedNodeId = SelectedNodeId == placed.Node.Id ? 0 : placed.Node.Id)">
+                    第@(placed.Chapter)章 · @placed.Node.Title
+                </div>
+            }
+        </div>
+    }
+
+    @if (SelectedNode is { } sel)
+    {
+        <div class="absolute left-4 bottom-4 w-72 rounded-xl border border-border bg-card p-4 flex flex-col gap-1.5" style="z-index: 15;">
+            <div class="flex items-center justify-between gap-2">
+                <span class="text-sm font-semibold text-foreground truncate">@sel.Title</span>
+                <div class="novelist-btn-ghost p-0.5" @onclick="@(_ => SelectedNodeId = 0)">
+                    <IconView Document="ArcIcons.X" Size="13" />
+                </div>
+            </div>
+            <span class="text-xs text-primary">目标第 @(sel.TargetChapter) 章 · 实际第 @(sel.ActualChapter) 章 · @NovelistDisplayLabels.StoryArcStatus(sel.Status)</span>
+            @if (!string.IsNullOrWhiteSpace(sel.Description))
+            {
+                <span class="text-xs text-muted-foreground" style="line-height: 18px;">@sel.Description</span>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private const double LeftMargin = 168;
+    private const double HeaderHeight = 56;
+    private const double LaneHeight = 76;
+    private const double ChapterStepX = 110;
+
+    private sealed record PlacedArcNode(ArcNodePayload Node, int LaneIndex, int Chapter, double X, double Y);
+
+    private AppState App => Use<AppState>();
+    private IDisposable? _themeSub;
+
+    public IReadOnlyList<StoryArcPayload> Arcs { get; set; } = Array.Empty<StoryArcPayload>();
+    public IReadOnlyList<ArcNodePayload> Nodes { get; set; } = Array.Empty<ArcNodePayload>();
+
+    [State] private double _offsetX = 16;
+    [State] private double _offsetY = 58;
+    [State] private double _scale = 1.0;
+    [State] private long _selectedNodeId;
+    [State] private int _paintVersion;
+
+    private bool _panning;
+    private Point _panStart;
+    private double _panOriginX;
+    private double _panOriginY;
+
+    private int MinChapter => Nodes.Count == 0 ? 1 : Math.Max(1, Nodes.Min(n => n.ActualChapter > 0 ? n.ActualChapter : n.TargetChapter));
+    private int MaxChapter => Nodes.Count == 0 ? 10 : Math.Max(MinChapter + 5, Nodes.Max(n => n.ActualChapter > 0 ? n.ActualChapter : n.TargetChapter));
+    private ArcNodePayload? SelectedNode => Nodes.FirstOrDefault(n => n.Id == SelectedNodeId);
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        _themeSub = App.IsDarkCell.Subscribe(_ => App.PostUi(() => PaintVersion++));
+    }
+
+    protected override void OnUnmount()
+    {
+        _themeSub?.Dispose();
+        _themeSub = null;
+        base.OnUnmount();
+    }
+
+    private List<PlacedArcNode> ComputePlacedNodes()
+    {
+        var laneByArc = new Dictionary<long, int>();
+        for (var i = 0; i < Arcs.Count; i++)
+        {
+            laneByArc[Arcs[i].Id] = i;
+        }
+
+        var result = new List<PlacedArcNode>();
+        var minCh = MinChapter;
+        foreach (var node in Nodes.OrderBy(n => n.ActualChapter > 0 ? n.ActualChapter : n.TargetChapter))
+        {
+            if (!laneByArc.TryGetValue(node.StoryArcId, out var lane)) continue;
+            var ch = node.ActualChapter > 0 ? node.ActualChapter : Math.Max(1, node.TargetChapter);
+            var x = LeftMargin + (ch - minCh) * ChapterStepX;
+            var y = HeaderHeight + lane * LaneHeight + (LaneHeight - 30) * 0.5;
+            result.Add(new PlacedArcNode(node, lane, ch, x, y));
+        }
+
+        return result;
+    }
+
+    private void DrawSwimlanes(DrawingSurfacePaintContext ctx)
+    {
+        if (Arcs.Count == 0) return;
+
+        var dc = ctx.DrawingContext;
+        var isDark = App.IsDarkCell.Peek();
+        var laneLine = isDark ? Color.Parse("#cbd5e138") : Color.Parse("#47556933");
+        var tickLine = isDark ? Color.Parse("#cbd5e11e") : Color.Parse("#4755691c");
+        var curveColor = isDark ? Color.Parse("#86efac") : Color.Parse("#556b2f");
+        var strokeThin = new Stroke(1f);
+        var strokeCurve = new Stroke(2f);
+
+        var totalWidth = (LeftMargin + (MaxChapter - MinChapter + 2) * ChapterStepX) * Scale;
+        var totalHeight = (HeaderHeight + Arcs.Count * LaneHeight) * Scale;
+
+        // 泳道水平分割线
+        for (var i = 0; i <= Arcs.Count; i++)
+        {
+            var y = (float)(OffsetY + (HeaderHeight + i * LaneHeight) * Scale);
+            dc.DrawLine(new Point((float)OffsetX, y), new Point((float)(OffsetX + totalWidth), y), laneLine, strokeThin);
+        }
+
+        // 每 5 章垂直标尺线
+        for (var ch = MinChapter; ch <= MaxChapter; ch += 5)
+        {
+            var x = (float)(OffsetX + (LeftMargin + (ch - MinChapter) * ChapterStepX) * Scale);
+            dc.DrawLine(new Point(x, (float)OffsetY), new Point(x, (float)(OffsetY + totalHeight)), tickLine, strokeThin);
+        }
+
+        // 同弧线内按章节顺次连线
+        var placed = ComputePlacedNodes();
+        foreach (var group in placed.GroupBy(p => p.Node.StoryArcId))
+        {
+            var ordered = group.OrderBy(p => p.Chapter).ToArray();
+            if (ordered.Length < 2) continue;
+            var pts = ordered
+                .Select(p => new Point((float)(OffsetX + (p.X + 44) * Scale), (float)(OffsetY + (p.Y + 15) * Scale)))
+                .ToArray();
+            dc.DrawSmoothCurve(pts, curveColor, strokeCurve);
+        }
+    }
+
+    private string NodePillClass(ArcNodePayload n)
+    {
+        var ring = n.Id == SelectedNodeId ? "border-2 border-primary" : "border border-border";
+        var tone = n.Status switch
+        {
+            "completed" => "bg-tag-green text-tag-green-foreground",
+            "active" => "bg-tag-blue text-tag-blue-foreground",
+            "abandoned" => "bg-tag-rose text-tag-rose-foreground",
+            _ => "bg-tag-amber text-tag-amber-foreground"
+        };
+        return $"absolute px-2.5 py-1 rounded-full text-xs font-medium truncate cursor-pointer {ring} {tone}";
+    }
+
+    private void ZoomIn(PointerEvent _) { Scale = Math.Min(2.0, Scale + 0.15); PaintVersion++; }
+    private void ZoomOut(PointerEvent _) { Scale = Math.Max(0.5, Scale - 0.15); PaintVersion++; }
+    private void ResetView(PointerEvent _) { Scale = 1.0; OffsetX = 16; OffsetY = 58; PaintVersion++; }
+    private void HandleWheel(WheelEvent e) { Scale = Math.Clamp(Scale - e.DeltaY * 0.001, 0.5, 2.0); PaintVersion++; }
+    private void HandlePointerDown(PointerEvent e) { if (e.Button != PointerButtons.Left) return; _panning = true; _panStart = e.Position; _panOriginX = OffsetX; _panOriginY = OffsetY; }
+    private void HandlePointerMove(PointerEvent e) { if (!_panning) return; OffsetX = _panOriginX + (e.Position.X - _panStart.X); OffsetY = _panOriginY + (e.Position.Y - _panStart.Y); PaintVersion++; }
+    private void HandlePointerUp(PointerEvent _) { _panning = false; }
+}

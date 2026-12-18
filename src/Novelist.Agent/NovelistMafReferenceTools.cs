@@ -17,19 +17,13 @@ public sealed partial class NovelistMafToolRegistry
             var referenceTools = new ReferenceMafTools(_referenceAnchors, context, _serializerOptions);
             referenceTools.AddAvailableTools(tools);
         }
-
-        if (_referenceStyleProfiles is not null)
-        {
-            var styleProfileTools = new ReferenceStyleProfileMafTools(_referenceStyleProfiles, context, _serializerOptions);
-            styleProfileTools.AddAvailableTools(tools);
-        }
     }
 
     private sealed class ReferenceMafTools
     {
         private const int MaterialListPreviewMaxChars = 160;
         private const string GetAnchorsDescription = "列出当前小说可访问的已导入参考锚定书籍。返回 path-free 来源摘要，不返回 source_path；novel_id 由运行时注入，不需要也不能传入；不能导入新来源，不能读取任意文件。";
-        private const string SearchMaterialsDescription = "按 story context 和可选 style filters 搜索已导入且受 license/visibility 过滤的参考语料库。返回材料 id、标签、来源、bounded text_preview 和 score_components，不返回完整材料文本；style_profile_ids 只影响受授权材料排序和 style-risk 解释，不能绕过来源/许可边界。用于给蓝图 beat 绑定材料，不直接写章节，不能导入新来源，不能读取任意文件。";
+        private const string SearchMaterialsDescription = "按 story context 和可选筛选条件搜索已导入且受 license/visibility 过滤的参考语料库。返回材料 id、标签、来源、bounded text_preview 和 score_components，不返回完整材料文本；不能绕过来源/许可边界。用于为当前章节细纲和写作场景检索可借鉴的语料，不直接写章节，不能导入新来源，不能读取任意文件。";
         private const string GetMaterialDetailDescription = "只读查看已导入参考材料的结构化明细。返回 provenance、tags/confidence、bounded previews、slots、score_components 和 processing_notes；不返回 source_path，不返回 source_text，不返回 candidate_text，不返回 prompt，不返回完整来源或完整章节，不能导入新来源，不能读取任意文件，不能写章节。";
         private const string GetSourceSegmentDetailDescription = "只读查看已导入参考来源片段的结构化明细。返回 source summary、segment metadata、bounded text_preview 和 processing_notes；不返回 source_path，不返回 source_text，不返回 candidate_text，不返回 prompt，不返回完整来源或完整章节，不能导入新来源，不能读取任意文件，不能写章节。";
         private const string GetSourceProcessingDetailDescription = "只读查看已导入参考来源的处理记录。返回 parse/segment/extract/index 状态、counts、affected ids 和已脱敏 diagnostics；不返回 source_path，不返回 source_text，不返回 candidate_text，不返回 prompt，不返回完整来源或完整章节，不能导入新来源，不能读取任意文件，不能写章节。";
@@ -258,72 +252,4 @@ public sealed partial class NovelistMafToolRegistry
 
         private readonly record struct TextPreview(string Text, bool Truncated);
     }
-
-    private sealed class ReferenceStyleProfileMafTools
-    {
-        private const string GetProfilesDescription = "列出当前小说已存在的 reference style profiles。novel_id 由运行时注入；只读工具，不能构建 style profile，不能导入 style profile，不能审批 style contract，不能写章节。";
-        private const string GetProfileDescription = "读取单个 reference style profile 的结构化 features 和 evidence spans。novel_id 由运行时注入；只读工具，不返回源文本，不能构建 style profile，不能导入 style profile，不能审批 style contract，不能写章节。";
-
-        private readonly IReferenceStyleProfileService _styleProfiles;
-        private readonly NovelistMafToolContext _context;
-        private readonly JsonSerializerOptions _serializerOptions;
-
-        public ReferenceStyleProfileMafTools(
-            IReferenceStyleProfileService styleProfiles,
-            NovelistMafToolContext context,
-            JsonSerializerOptions serializerOptions)
-        {
-            _styleProfiles = styleProfiles;
-            _context = context;
-            _serializerOptions = serializerOptions;
-        }
-
-        public void AddAvailableTools(List<AIFunction> tools)
-        {
-            tools.Add(CreateFunction(nameof(GetReferenceStyleProfilesAsync), "get_reference_style_profiles", GetProfilesDescription));
-            tools.Add(CreateFunction(nameof(GetReferenceStyleProfileAsync), "get_reference_style_profile", GetProfileDescription));
-        }
-
-        private AIFunction CreateFunction(string methodName, string toolName, string description)
-        {
-            var method = typeof(ReferenceStyleProfileMafTools).GetMethod(methodName, BindingFlags.Instance | BindingFlags.NonPublic)
-                ?? throw new MissingMethodException(typeof(ReferenceStyleProfileMafTools).FullName, methodName);
-            return AIFunctionFactory.Create(
-                method,
-                this,
-                new AIFunctionFactoryOptions
-                {
-                    Name = toolName,
-                    Description = description,
-                    SerializerOptions = _serializerOptions
-                });
-        }
-
-        [Description(GetProfilesDescription)]
-        private ValueTask<IReadOnlyList<ReferenceStyleProfileSummaryPayload>> GetReferenceStyleProfilesAsync(
-            [Description("是否包含 archived style profiles，默认 false")]
-            bool include_archived = false,
-            CancellationToken cancellationToken = default)
-        {
-            return _styleProfiles.GetStyleProfilesAsync(
-                new GetReferenceStyleProfilesPayload(_context.NovelId, include_archived),
-                cancellationToken);
-        }
-
-        [Description(GetProfileDescription)]
-        private ValueTask<ReferenceStyleProfilePayload?> GetReferenceStyleProfileAsync(
-            [Description("style profile id")]
-            long profile_id,
-            CancellationToken cancellationToken = default)
-        {
-            if (profile_id <= 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(profile_id), profile_id, "profile_id must be positive.");
-            }
-
-            return _styleProfiles.GetStyleProfileAsync(_context.NovelId, profile_id, cancellationToken);
-        }
-    }
-
-
 }

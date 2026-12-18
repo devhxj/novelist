@@ -1,0 +1,856 @@
+@using ArcIcons = AwA.Arc.ArcIcons
+@using AwAUI.Shadcn
+@using Novelist.App.UI.Components.Common
+@using Novelist.App.UI.Localization
+@using Novelist.App.UI.State
+@using Novelist.Contracts.App
+@using Novelist.Core.App
+
+<div class="flex-1 min-w-0 flex flex-col overflow-hidden bg-background">
+    <!-- 顶部四视图导航（遵循轻量化聚焦方案：总览 / 制作 / 浏览 / 语料包） -->
+    <div class="px-5 pt-3.5 pb-2 border-b border-border flex items-center justify-between gap-2 shrink-0">
+        <div class="flex items-center gap-1.5">
+            <Button Variant="@(ActiveTab == "overview" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => SwitchTab("overview"))">总览</Button>
+            <Button Variant="@(ActiveTab == "workspace" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => SwitchTab("workspace"))">制作</Button>
+            <Button Variant="@(ActiveTab == "browse" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => SwitchTab("browse"))">浏览</Button>
+            <Button Variant="@(ActiveTab == "package" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => SwitchTab("package"))">语料包</Button>
+        </div>
+
+        <div class="flex items-center gap-2">
+            @if (App.ActiveNovelIdCell.Value <= 0)
+            {
+                <span class="px-2 py-0.5 rounded bg-tag-blue text-tag-blue-foreground" style="font-size: 11px;">全局工作区语料</span>
+            }
+            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="Busy" OnClick="AddReferenceBook">
+                <IconView Document="ArcIcons.Plus" Size="13" Class="mr-1" />
+                <span>添加参考书</span>
+            </Button>
+            <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Sm" OnClick="@(_ => RefreshAll())">刷新</Button>
+        </div>
+    </div>
+
+    <div class="flex-1 novelist-scroll p-5 flex flex-col gap-4">
+        @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+        {
+            <ErrorCallout Title="语料操作失败" Message="@ErrorMessage" OnClose="@(() => ErrorMessage = string.Empty)" />
+        }
+
+        @if (ActiveTab == "overview")
+        {
+            <div class="grid grid-cols-3 gap-3">
+                <div class="rounded-xl border border-border bg-card p-4 flex flex-col gap-1">
+                    <span class="text-xs text-muted-foreground">参考书数量</span>
+                    <span class="text-xl font-semibold text-foreground">@App.ReferenceAnchorsCell.Value.Count</span>
+                </div>
+                <div class="rounded-xl border border-border bg-card p-4 flex flex-col gap-1">
+                    <span class="text-xs text-muted-foreground">特征观察总数</span>
+                    <span class="text-xl font-semibold text-foreground">@(AssetTotals?.ObservationTotal ?? 0)</span>
+                </div>
+                <div class="rounded-xl border border-border bg-card p-4 flex flex-col gap-1">
+                    <span class="text-xs text-muted-foreground">技法标本总数</span>
+                    <span class="text-xl font-semibold text-primary">@(AssetTotals?.SpecimenTotal ?? 0)</span>
+                </div>
+            </div>
+
+            <div class="flex flex-col gap-2">
+                <span class="text-xs font-semibold text-muted-foreground">参考书清单</span>
+                @if (App.ReferenceAnchorsCell.Value.Count == 0)
+                {
+                    <div class="rounded-xl border border-border bg-card p-6 text-center text-xs text-muted-foreground">
+                        暂无参考书。点击右上角「添加参考书」选择本地 Markdown / TXT 源文件（无需先打开小说即可建立全局参考库）。
+                    </div>
+                }
+                @foreach (var a in App.ReferenceAnchorsCell.Value)
+                {
+                    <div @key="@($"overview-anchor-{a.AnchorId}")" class="rounded-lg border border-border bg-card px-4 py-3 flex items-center justify-between gap-3">
+                        <div class="flex flex-col gap-0.5 min-w-0 flex-1">
+                            <span class="text-sm font-medium text-foreground truncate">@a.Title</span>
+                            <span class="text-xs text-muted-foreground">状态：@NovelistDisplayLabels.AnchorBuildState(a.Status) · 格式：@NovelistDisplayLabels.SourceKind(a.SourceKind) · 归属：@(a.NovelId == 0 ? "全局工作区" : "当前作品")</span>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" OnClick="@(_ => OpenAnchorWorkspace(a.AnchorId))">制作</Button>
+                            <div class="novelist-btn-ghost p-1 text-destructive" @onclick="@(_ => DeleteAnchor(a.AnchorId))">
+                                <IconView Document="ArcIcons.Trash2" Size="13" />
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+        else if (ActiveTab == "workspace")
+        {
+            @if (ActiveAnchor is not { } anchor)
+            {
+                <div class="py-12 text-center text-xs text-muted-foreground">请先在左侧选择或点击右上角「添加参考书」。</div>
+            }
+            else
+            {
+                <div class="rounded-xl border border-border bg-card p-4 flex flex-col gap-3">
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="flex flex-col gap-0.5">
+                            <span class="text-sm font-semibold text-foreground">当前制作：《@anchor.Title》</span>
+                            <span class="text-xs text-muted-foreground">统一管线：1. 切分预览与确认 → 2. 后台 L1 材料化（完成后自动衔接 L2 观察/标本/机理） → 3. 复核候选</span>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="Busy" OnClick="AnalyzeSplit">自动识别切分</Button>
+                            @if (SplitProfile is not null)
+                            {
+                                <Button Size="ButtonSize.Xs" Disabled="Busy" OnClick="ConfirmAndEnqueue">确认并开始材料化</Button>
+                            }
+                            @if (MatStatus is not null && MatStatus.Status is ReferenceMaterializationRunStates.Failed or ReferenceMaterializationRunStates.Cancelled)
+                            {
+                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="Busy" OnClick="RetryMat">重试材料化</Button>
+                            }
+                            @if (MatStatus is not null && MatStatus.Status == ReferenceMaterializationRunStates.Completed)
+                            {
+                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="Busy" OnClick="TriggerL2Analysis">补充 L2 分析</Button>
+                            }
+                        </div>
+                    </div>
+
+                    <!-- 手动章节分隔模板预览（W2-04） -->
+                    <div class="flex items-center gap-2">
+                        <AwAUI.Shadcn.Input
+                            Class="flex-1"
+                            Placeholder="手动章节分隔模板（例如：第{num}章 或 ## {title}）"
+                            Value="@ManualDelimiterTemplate"
+                            ValueChanged="@(v => ManualDelimiterTemplate = v)" />
+                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="@(Busy || string.IsNullOrWhiteSpace(ManualDelimiterTemplate))" OnClick="PreviewManualSplit">预览切分</Button>
+                    </div>
+
+                    @if (SplitProfile is { } sp)
+                    {
+                        <div class="rounded-lg bg-background border border-border p-3 text-xs flex flex-col gap-1">
+                            <span class="font-medium text-foreground">章节切分方案：@sp.ChapterCount 章（状态：@NovelistDisplayLabels.SplitProfileState(sp.Status)，模式：@NovelistDisplayLabels.SplitMode(sp.SplitMode)）</span>
+                            <span class="text-muted-foreground">分隔模板：@sp.DelimiterTemplate</span>
+                            @if (sp.Boundaries.Count > 0)
+                            {
+                                <span class="text-muted-foreground truncate">
+                                    预览首章：@string.Join(" / ", sp.Boundaries.Take(3).Select(c => c.Title))
+                                </span>
+                            }
+                        </div>
+                    }
+
+                    @if (MatStatus is { } ms)
+                    {
+                        <div class="rounded-lg bg-background border border-border p-3 flex flex-col gap-1.5 text-xs">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="font-medium text-foreground">材料化进度：@ms.ProcessedChapters / @ms.TotalChapters 章（状态：@NovelistDisplayLabels.MaterializationRunState(ms.Status)）</span>
+                                <span class="text-primary">已激活 @ms.AcceptedCount · 待复核 @ms.ReviewCount · 向量 @ms.VectorCount</span>
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(LiveStageNotice))
+                            {
+                                <span class="text-muted-foreground">@LiveStageNotice</span>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(ms.LastErrorMessage))
+                            {
+                                <span class="text-destructive">错误：@ms.LastErrorMessage</span>
+                            }
+                        </div>
+                    }
+                </div>
+
+                <!-- 章节进度列表（W2-04） -->
+                @if (ChapterProgressItems.Count > 0)
+                {
+                    <div class="rounded-xl border border-border bg-card p-4 flex flex-col gap-2">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-semibold text-foreground">分章材料化进度（共 @ChapterProgressTotal 章）</span>
+                            <div class="flex items-center gap-1.5">
+                                <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" Disabled="@(ChapterProgressPage <= 1)" OnClick="@(_ => LoadChapterProgressPage(ChapterProgressPage - 1))">上一页</Button>
+                                <span class="text-xs text-muted-foreground">@ChapterProgressPage / @Math.Max(1, ChapterProgressTotalPages)</span>
+                                <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" Disabled="@(ChapterProgressPage >= ChapterProgressTotalPages)" OnClick="@(_ => LoadChapterProgressPage(ChapterProgressPage + 1))">下一页</Button>
+                            </div>
+                        </div>
+                        <div class="flex flex-col gap-1">
+                            @foreach (var cp in ChapterProgressItems)
+                            {
+                                <div @key="@($"cp-{cp.ChapterIndex}")" class="rounded border border-border bg-background px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs">
+                                    <span class="text-foreground truncate">第@(cp.ChapterIndex)章 · 阶段：@NovelistDisplayLabels.MaterializationChapterState(cp.CurrentStage)</span>
+                                    <span class="text-muted-foreground shrink-0">状态：@NovelistDisplayLabels.MaterializationChapterState(cp.Status) · 入库 @cp.AcceptedCount · 复核 @cp.ReviewCount</span>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
+
+                <!-- 候选复核流（含分页 W2-04） -->
+                @if (Candidates.Count > 0)
+                {
+                    <div class="flex flex-col gap-2">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-semibold text-foreground">待复核候选素材（共 @CandidateTotal 条）</span>
+                            <div class="flex items-center gap-1.5">
+                                <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" Disabled="@(CandidatePage <= 1)" OnClick="@(_ => LoadCandidatePage(CandidatePage - 1))">上一页</Button>
+                                <span class="text-xs text-muted-foreground">@CandidatePage / @Math.Max(1, CandidateTotalPages)</span>
+                                <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" Disabled="@(CandidatePage >= CandidateTotalPages)" OnClick="@(_ => LoadCandidatePage(CandidatePage + 1))">下一页</Button>
+                            </div>
+                        </div>
+                        @foreach (var cand in Candidates)
+                        {
+                            <div @key="@($"cand-{cand.CandidateId}")" class="rounded-lg border border-border bg-card p-3.5 flex flex-col gap-2">
+                                <div class="flex items-center justify-between text-xs">
+                                    <span class="px-1.5 py-0.5 rounded bg-tag-blue text-tag-blue-foreground">@NovelistDisplayLabels.MaterialType(cand.CandidateType)</span>
+                                    <span class="text-muted-foreground">第@(cand.ChapterIndex)章 · 状态：@NovelistDisplayLabels.ReviewState(cand.Decision)</span>
+                                </div>
+                                <span class="text-xs text-foreground">@cand.TextPreview</span>
+                                <div class="flex justify-end gap-1.5">
+                                    <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" OnClick="@(_ => ReviewCandidate(cand, ReferenceMaterializationCandidateReviewActions.Reject))">驳回</Button>
+                                    <Button Size="ButtonSize.Xs" OnClick="@(_ => ReviewCandidate(cand, ReferenceMaterializationCandidateReviewActions.Confirm))">确认入库</Button>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+            }
+        }
+        else if (ActiveTab == "browse")
+        {
+            <div class="flex items-center gap-2">
+                <AwAUI.Shadcn.Input Class="flex-1" Placeholder="按关键词检索已激活语料..." Value="@BrowseQuery" ValueChanged="@(v => BrowseQuery = v)" />
+                <Button Size="ButtonSize.Sm" OnClick="SearchBrowseMaterials">检索</Button>
+            </div>
+
+            <div class="flex flex-col gap-2">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-semibold text-muted-foreground">已激活语料素材（共 @ActiveMaterialsTotal 条）</span>
+                    <div class="flex items-center gap-1.5">
+                        <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" Disabled="@(BrowsePage <= 1)" OnClick="@(_ => ChangeBrowsePage(BrowsePage - 1))">上一页</Button>
+                        <span class="text-xs text-muted-foreground">@BrowsePage / @Math.Max(1, BrowseTotalPages)</span>
+                        <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" Disabled="@(BrowsePage >= BrowseTotalPages)" OnClick="@(_ => ChangeBrowsePage(BrowsePage + 1))">下一页</Button>
+                    </div>
+                </div>
+                @if (ActiveMaterials.Count == 0)
+                {
+                    <div class="rounded-lg border border-border bg-card p-4 text-xs text-muted-foreground text-center">
+                        暂无已激活的 L1 素材。请先在「制作」页完成材料化。
+                    </div>
+                }
+                @foreach (var m in ActiveMaterials)
+                {
+                    <div @key="@($"mat-{m.MaterialId}")" class="rounded-lg border border-border bg-card p-3 flex flex-col gap-1">
+                        <div class="flex items-center justify-between text-xs">
+                            <span class="px-1.5 py-0.5 rounded bg-tag-green text-tag-green-foreground">@NovelistDisplayLabels.MaterialType(m.MaterialType)</span>
+                            <span class="text-muted-foreground">质量 @Math.Round(m.QualityScore * 100)%</span>
+                        </div>
+                        <span class="text-xs text-foreground">@m.Text</span>
+                    </div>
+                }
+            </div>
+
+            <div class="flex flex-col gap-2 mt-2">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-semibold text-muted-foreground">高级写作素材（L2 观测/机理/策略，已载入 @AdvancedMaterials.Count / @AdvancedMaterialsTotal）</span>
+                    @if (!string.IsNullOrWhiteSpace(AdvancedNextCursor))
+                    {
+                        <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" OnClick="LoadMoreAdvancedMaterials">加载更多</Button>
+                    }
+                </div>
+                @if (AdvancedMaterials.Count == 0)
+                {
+                    <div class="rounded-lg border border-border bg-card p-4 text-xs text-muted-foreground text-center">
+                        暂无 L2 观测/机理/策略素材。L1 材料化完成后会自动触发 L2 分析，或在「制作」页点击「补充 L2 分析」。
+                    </div>
+                }
+                @foreach (var adv in AdvancedMaterials)
+                {
+                    <div @key="@($"adv-{adv.MaterialId}")" class="rounded-lg border border-border bg-card p-3 flex items-start justify-between gap-2">
+                        <div class="flex flex-col gap-1 min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5">
+                                <span class="px-1.5 py-0.5 rounded bg-tag-purple text-tag-purple-foreground" style="font-size: 10px;">@NovelistDisplayLabels.AdvancedLayer(adv.Layer) · @NovelistDisplayLabels.FeatureFamily(adv.Family)</span>
+                                <span class="text-xs font-medium text-foreground">@adv.FeatureKey</span>
+                                <span class="text-xs text-muted-foreground">[@NovelistDisplayLabels.ReviewState(adv.ReviewState)]</span>
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(adv.ValueText))
+                            {
+                                <span class="text-xs text-muted-foreground">@adv.ValueText</span>
+                            }
+                        </div>
+                        @if (adv.ReviewState == ReferenceAdvancedMaterialReviewStates.Unverified)
+                        {
+                            <div class="flex items-center gap-1 shrink-0">
+                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" OnClick="@(_ => ReviewAdvanced(adv, ReferenceAdvancedMaterialReviewDecisions.Reject))">驳回</Button>
+                                <Button Size="ButtonSize.Xs" OnClick="@(_ => ReviewAdvanced(adv, ReferenceAdvancedMaterialReviewDecisions.Confirm))">确认</Button>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        }
+        else if (ActiveTab == "package")
+        {
+            <div class="rounded-xl border border-border bg-card p-5 flex flex-col gap-3">
+                <span class="text-sm font-semibold text-foreground">语料包导入 / 导出（JSONL）</span>
+                <span class="text-xs text-muted-foreground">
+                    将当前选中参考书的观察与标本资产导出为可携带 JSONL 语料包，或从既有语料包合并恢复（已存在条目自动跳过）。
+                </span>
+                @if (ActiveAnchor is { } pkgAnchor)
+                {
+                    <span class="text-xs text-primary">当前选中参考书：《@pkgAnchor.Title》</span>
+                    <div class="flex items-center gap-2 mt-1">
+                        <Button Size="ButtonSize.Sm" Disabled="Busy" OnClick="ExportPackage">导出语料包 (.jsonl)</Button>
+                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="Busy" OnClick="ImportPackage">导入语料包 (.jsonl)</Button>
+                    </div>
+                }
+                else
+                {
+                    <span class="text-xs text-muted-foreground">请先在左侧选择一本参考书。</span>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private const int ChapterProgressPageSize = 10;
+    private const int CandidatePageSize = 20;
+    private const int BrowsePageSize = 20;
+
+    private AppState App => Use<AppState>();
+
+    [State] private string _activeTab = "overview";
+    [State] private bool _busy;
+    [State] private string _errorMessage = string.Empty;
+    [State] private string _liveStageNotice = string.Empty;
+    [State] private ReferenceCorpusAssetTotalsPayload? _assetTotals;
+    [State] private ReferenceChapterSplitProfilePayload? _splitProfile;
+    [State] private string _manualDelimiterTemplate = string.Empty;
+    [State] private ReferenceMaterializationStatusPayload? _matStatus;
+    [State] private IReadOnlyList<ReferenceMaterializationChapterProgressPayload> _chapterProgressItems = Array.Empty<ReferenceMaterializationChapterProgressPayload>();
+    [State] private int _chapterProgressPage = 1;
+    [State] private int _chapterProgressTotalPages = 1;
+    [State] private long _chapterProgressTotal;
+    [State] private IReadOnlyList<ReferenceMaterializationCandidatePayload> _candidates = Array.Empty<ReferenceMaterializationCandidatePayload>();
+    [State] private int _candidatePage = 1;
+    [State] private int _candidateTotalPages = 1;
+    [State] private long _candidateTotal;
+    [State] private string _browseQuery = string.Empty;
+    [State] private IReadOnlyList<ReferenceMaterializationMaterialPayload> _activeMaterials = Array.Empty<ReferenceMaterializationMaterialPayload>();
+    [State] private int _browsePage = 1;
+    [State] private int _browseTotalPages = 1;
+    [State] private long _activeMaterialsTotal;
+    [State] private IReadOnlyList<ReferenceAdvancedMaterialSummaryPayload> _advancedMaterials = Array.Empty<ReferenceAdvancedMaterialSummaryPayload>();
+    [State] private long _advancedMaterialsTotal;
+    [State] private string? _advancedNextCursor;
+
+    private readonly List<IDisposable> _subs = [];
+    private long _currentNovelId => Math.Max(0L, App.ActiveNovelIdCell.Value);
+
+    private ReferenceAnchorPayload? ActiveAnchor =>
+        App.ReferenceAnchorsCell.Value.FirstOrDefault(a => a.AnchorId == App.ActiveReferenceAnchorIdCell.Value)
+        ?? App.ReferenceAnchorsCell.Value.FirstOrDefault();
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        _subs.Add(App.ActiveNovelIdCell.Subscribe(_ => RefreshAll()));
+        _subs.Add(App.ReferenceRefreshKeyCell.Subscribe(_ => RefreshAll()));
+        _subs.Add(App.ActiveReferenceAnchorIdCell.Subscribe(_ => OnActiveAnchorChanged()));
+        _subs.Add(App.Runtime.Events.Subscribe("corpus:materialization_progress", HandleMaterializationProgress));
+        RefreshAll();
+    }
+
+    protected override void OnUnmount()
+    {
+        foreach (var sub in _subs)
+        {
+            sub.Dispose();
+        }
+        _subs.Clear();
+        base.OnUnmount();
+    }
+
+    private void OnActiveAnchorChanged()
+    {
+        App.PostUi(() =>
+        {
+            SplitProfile = null;
+            MatStatus = null;
+            LiveStageNotice = string.Empty;
+            ChapterProgressItems = Array.Empty<ReferenceMaterializationChapterProgressPayload>();
+            ChapterProgressPage = 1;
+            ChapterProgressTotalPages = 1;
+            ChapterProgressTotal = 0;
+            Candidates = Array.Empty<ReferenceMaterializationCandidatePayload>();
+            CandidatePage = 1;
+            CandidateTotalPages = 1;
+            CandidateTotal = 0;
+            ActiveMaterials = Array.Empty<ReferenceMaterializationMaterialPayload>();
+            BrowsePage = 1;
+            BrowseTotalPages = 1;
+            ActiveMaterialsTotal = 0;
+            AdvancedMaterials = Array.Empty<ReferenceAdvancedMaterialSummaryPayload>();
+            AdvancedMaterialsTotal = 0;
+            AdvancedNextCursor = null;
+        });
+
+        if (ActiveTab == "workspace") _ = LoadWorkspaceDetailsAsync();
+        else if (ActiveTab == "browse") _ = LoadBrowseMaterialsAsync(resetPage: true);
+    }
+
+    private void HandleMaterializationProgress(object? payload)
+    {
+        if (payload is not ReferenceMaterializationProgressEventPayload ev)
+        {
+            return;
+        }
+
+        var active = ActiveAnchor;
+        App.PostUi(() =>
+        {
+            if (active is not null && ev.AnchorId == active.AnchorId)
+            {
+                LiveStageNotice = ev.Stage switch
+                {
+                    "queued" or "requeued" => "已入队，等待后台 Worker 执行...",
+                    "batch_running" => $"后台材料化进行中（已完成 {ev.ProcessedChapters}/{ev.TotalChapters} 章）...",
+                    "batch_completed" => $"批次完成（{ev.ProcessedChapters}/{ev.TotalChapters} 章），继续处理下一批...",
+                    "l1_promoted_l2_queued" => "L1 材料化已完成并激活，已自动衔接 L2 特征与标本分析...",
+                    "l1_promoted" => "L1 材料化已完成并激活。",
+                    "l2_feature_completed" => "L2 特征观察与高级写作素材已产出，正在生成技法标本...",
+                    "l2_completed" => "L1 + L2 统一语料管线全部完成！总览、浏览与语料包已更新。",
+                    "batch_failed" => "当前批次失败，请查看错误信息后重试。",
+                    _ => LiveStageNotice
+                };
+            }
+        });
+
+        _ = LoadOverviewAsync();
+        if (active is not null && ev.AnchorId == active.AnchorId)
+        {
+            if (ActiveTab == "workspace") _ = LoadWorkspaceDetailsAsync();
+            else if (ActiveTab == "browse") _ = LoadBrowseMaterialsAsync(resetPage: false);
+        }
+    }
+
+    private void SwitchTab(string tab)
+    {
+        ActiveTab = tab;
+        if (tab == "overview") _ = LoadOverviewAsync();
+        else if (tab == "workspace") _ = LoadWorkspaceDetailsAsync();
+        else if (tab == "browse") _ = LoadBrowseMaterialsAsync(resetPage: true);
+    }
+
+    private void OpenAnchorWorkspace(long anchorId)
+    {
+        App.ActiveReferenceAnchorIdCell.Value = anchorId;
+        ActiveTab = "workspace";
+        _ = LoadWorkspaceDetailsAsync();
+    }
+
+    private void RefreshAll()
+    {
+        _ = LoadOverviewAsync();
+        if (ActiveTab == "workspace") _ = LoadWorkspaceDetailsAsync();
+        else if (ActiveTab == "browse") _ = LoadBrowseMaterialsAsync(resetPage: false);
+    }
+
+    private async Task LoadOverviewAsync()
+    {
+        var novelId = _currentNovelId;
+        try
+        {
+            var anchors = await App.Runtime.ReferenceAnchors.GetAnchorsAsync(novelId, CancellationToken.None);
+            var totals = await App.Runtime.ReferenceCorpusAnalysis.GetAssetTotalsAsync(new GetReferenceCorpusAssetTotalsPayload(novelId), CancellationToken.None);
+            App.PostUi(() =>
+            {
+                App.ReferenceAnchorsCell.Value = anchors;
+                if (anchors.Count == 0)
+                {
+                    App.ActiveReferenceAnchorIdCell.Value = null;
+                }
+                else if (App.ActiveReferenceAnchorIdCell.Value is null || anchors.All(a => a.AnchorId != App.ActiveReferenceAnchorIdCell.Value))
+                {
+                    App.ActiveReferenceAnchorIdCell.Value = anchors[0].AnchorId;
+                }
+                AssetTotals = totals;
+            });
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+    }
+
+    private async void AddReferenceBook(PointerEvent _)
+    {
+        if (Busy) return;
+        var novelId = _currentNovelId;
+        Busy = true;
+        try
+        {
+            var path = await App.Runtime.FileDialogs.PickSourceFileAsync(CancellationToken.None);
+            if (string.IsNullOrWhiteSpace(path)) return;
+
+            var title = Path.GetFileNameWithoutExtension(path);
+            var kind = ReferenceSourceKinds.FromFilePath(path);
+            var visibility = novelId == 0 ? ReferenceCorpusVisibilities.Workspace : ReferenceCorpusVisibilities.Private;
+            var anchor = await App.Runtime.ReferenceAnchors.RegisterMaterializationSourceAsync(
+                new CreateReferenceAnchorPayload(novelId, title, null, path, kind, "user_provided", Visibility: visibility),
+                CancellationToken.None);
+            App.PostUi(() =>
+            {
+                App.ActiveReferenceAnchorIdCell.Value = anchor.AnchorId;
+                ActiveTab = "workspace";
+                App.Toasts.Success($"已登记参考书《{anchor.Title}》");
+            });
+            await LoadOverviewAsync();
+            await LoadWorkspaceDetailsAsync();
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+        finally { App.PostUi(() => Busy = false); }
+    }
+
+    private void DeleteAnchor(long anchorId)
+    {
+        var novelId = _currentNovelId;
+        var anchor = App.ReferenceAnchorsCell.Value.FirstOrDefault(a => a.AnchorId == anchorId);
+        var title = anchor?.Title ?? $"#{anchorId}";
+        App.RequestConfirm(
+            "删除参考书",
+            $"确定要从语料库移除参考书《{title}》吗？该操作不会删除本地源文件。",
+            async () =>
+            {
+                await App.Runtime.ReferenceAnchors.DeleteAnchorAsync(novelId, anchorId, CancellationToken.None);
+                App.BumpReferenceRefresh();
+                await LoadOverviewAsync();
+                App.PostUi(() => App.Toasts.Success($"已移除参考书《{title}》"));
+            });
+    }
+
+    private async Task LoadWorkspaceDetailsAsync()
+    {
+        var novelId = _currentNovelId;
+        var anchor = ActiveAnchor;
+        if (anchor is null) return;
+        try
+        {
+            // W2-04：重新进入制作页自动恢复最新切分方案
+            var latestSplit = await App.Runtime.ReferenceMaterialization.GetLatestChapterSplitProfileAsync(
+                new GetLatestReferenceChapterSplitProfilePayload(novelId, anchor.AnchorId),
+                CancellationToken.None);
+            var status = await App.Runtime.ReferenceMaterialization.GetMaterializationStatusAsync(
+                new GetReferenceMaterializationStatusPayload(novelId, anchor.AnchorId),
+                CancellationToken.None);
+            App.PostUi(() =>
+            {
+                SplitProfile = latestSplit;
+                if (latestSplit is not null && string.IsNullOrWhiteSpace(ManualDelimiterTemplate))
+                {
+                    ManualDelimiterTemplate = latestSplit.DelimiterTemplate;
+                }
+                MatStatus = status;
+            });
+
+            if (status is not null)
+            {
+                await LoadChapterProgressCoreAsync(novelId, anchor.AnchorId, status.RunId, ChapterProgressPage);
+                await LoadCandidatesCoreAsync(novelId, anchor.AnchorId, status.RunId, CandidatePage);
+            }
+            else
+            {
+                App.PostUi(() =>
+                {
+                    ChapterProgressItems = Array.Empty<ReferenceMaterializationChapterProgressPayload>();
+                    ChapterProgressTotal = 0;
+                    ChapterProgressTotalPages = 1;
+                    Candidates = Array.Empty<ReferenceMaterializationCandidatePayload>();
+                    CandidateTotal = 0;
+                    CandidateTotalPages = 1;
+                });
+            }
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+    }
+
+    private void LoadChapterProgressPage(int page)
+    {
+        var anchor = ActiveAnchor;
+        var status = MatStatus;
+        if (anchor is null || status is null) return;
+        var targetPage = Math.Max(1, page);
+        ChapterProgressPage = targetPage;
+        _ = LoadChapterProgressCoreAsync(_currentNovelId, anchor.AnchorId, status.RunId, targetPage);
+    }
+
+    private async Task LoadChapterProgressCoreAsync(long novelId, long anchorId, string runId, int page)
+    {
+        try
+        {
+            var result = await App.Runtime.ReferenceMaterialization.ListMaterializationChapterProgressAsync(
+                new ListReferenceMaterializationChapterProgressPayload(novelId, anchorId, runId, page, ChapterProgressPageSize),
+                CancellationToken.None);
+            App.PostUi(() =>
+            {
+                ChapterProgressItems = result.Items;
+                ChapterProgressPage = result.Page;
+                ChapterProgressTotalPages = Math.Max(1, result.TotalPages);
+                ChapterProgressTotal = result.Total;
+            });
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+    }
+
+    private void LoadCandidatePage(int page)
+    {
+        var anchor = ActiveAnchor;
+        var status = MatStatus;
+        if (anchor is null || status is null) return;
+        var targetPage = Math.Max(1, page);
+        CandidatePage = targetPage;
+        _ = LoadCandidatesCoreAsync(_currentNovelId, anchor.AnchorId, status.RunId, targetPage);
+    }
+
+    private async Task LoadCandidatesCoreAsync(long novelId, long anchorId, string runId, int page)
+    {
+        try
+        {
+            var cands = await App.Runtime.ReferenceMaterialization.ListMaterializationCandidatesAsync(
+                new ListReferenceMaterializationCandidatesPayload(novelId, anchorId, runId, ReferenceMaterializationCandidateDecisions.ReviewRequired, page, CandidatePageSize),
+                CancellationToken.None);
+            App.PostUi(() =>
+            {
+                Candidates = cands.Items;
+                CandidatePage = cands.Page;
+                CandidateTotalPages = Math.Max(1, cands.TotalPages);
+                CandidateTotal = cands.Total;
+            });
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+    }
+
+    private async void AnalyzeSplit(PointerEvent _)
+    {
+        var anchor = ActiveAnchor;
+        if (anchor is null || Busy) return;
+        var novelId = _currentNovelId;
+        Busy = true;
+        try
+        {
+            var sp = await App.Runtime.ReferenceMaterialization.AnalyzeChapterSplitAsync(
+                new AnalyzeReferenceChapterSplitPayload(novelId, anchor.AnchorId),
+                CancellationToken.None);
+            App.PostUi(() =>
+            {
+                SplitProfile = sp;
+                ManualDelimiterTemplate = sp.DelimiterTemplate;
+                App.Toasts.Success($"识别到 {sp.ChapterCount} 章切分");
+            });
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+        finally { App.PostUi(() => Busy = false); }
+    }
+
+    private async void PreviewManualSplit(PointerEvent _)
+    {
+        var anchor = ActiveAnchor;
+        if (anchor is null || Busy || string.IsNullOrWhiteSpace(ManualDelimiterTemplate)) return;
+        var novelId = _currentNovelId;
+        Busy = true;
+        try
+        {
+            var sp = await App.Runtime.ReferenceMaterialization.PreviewChapterSplitAsync(
+                new PreviewReferenceChapterSplitPayload(novelId, anchor.AnchorId, ManualDelimiterTemplate.Trim()),
+                CancellationToken.None);
+            App.PostUi(() =>
+            {
+                SplitProfile = sp;
+                App.Toasts.Success($"手动模板预览命中 {sp.ChapterCount} 章");
+            });
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+        finally { App.PostUi(() => Busy = false); }
+    }
+
+    private async void ConfirmAndEnqueue(PointerEvent _)
+    {
+        var anchor = ActiveAnchor;
+        if (anchor is null || SplitProfile is null || Busy) return;
+        var novelId = _currentNovelId;
+        Busy = true;
+        try
+        {
+            await App.Runtime.ReferenceMaterialization.ConfirmChapterSplitAsync(
+                new ConfirmReferenceChapterSplitPayload(novelId, anchor.AnchorId, SplitProfile.SplitProfileId),
+                CancellationToken.None);
+            var st = await App.Runtime.ReferenceMaterialization.EnqueueMaterializationAsync(
+                new EnqueueReferenceMaterializationPayload(novelId, anchor.AnchorId, SplitProfile.SplitProfileId),
+                CancellationToken.None);
+            App.PostUi(() =>
+            {
+                MatStatus = st;
+                LiveStageNotice = "已入队后台材料化，完成后将自动衔接 L2 观察与标本分析。";
+                App.Toasts.Success("已入队后台材料化");
+            });
+            await LoadWorkspaceDetailsAsync();
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+        finally { App.PostUi(() => Busy = false); }
+    }
+
+    private async void RetryMat(PointerEvent _)
+    {
+        var anchor = ActiveAnchor;
+        if (anchor is null || MatStatus is null || Busy) return;
+        var novelId = _currentNovelId;
+        Busy = true;
+        try
+        {
+            var st = await App.Runtime.ReferenceMaterialization.RetryMaterializationAsync(
+                new RetryReferenceMaterializationPayload(novelId, anchor.AnchorId, MatStatus.RunId),
+                CancellationToken.None);
+            App.PostUi(() => MatStatus = st);
+            await LoadWorkspaceDetailsAsync();
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+        finally { App.PostUi(() => Busy = false); }
+    }
+
+    private async void TriggerL2Analysis(PointerEvent _)
+    {
+        var anchor = ActiveAnchor;
+        if (anchor is null || Busy) return;
+        var novelId = _currentNovelId;
+        Busy = true;
+        try
+        {
+            var runId = $"manual-l2-feature:{anchor.AnchorId}:{DateTimeOffset.UtcNow:yyyyMMddHHmmss}";
+            await App.Runtime.ReferenceCorpusAnalysisScheduler.EnqueueAsync(
+                new EnqueueReferenceCorpusAnalysisJobPayload(
+                    RunId: runId,
+                    NovelId: novelId,
+                    AnchorId: anchor.AnchorId,
+                    JobKind: ReferenceCorpusAnalysisJobKinds.FeatureAnalysis,
+                    Scope: ReferenceCorpusNodeTypes.Sentence,
+                    PriorityClass: ReferenceCorpusAnalysisPriorityClasses.Normal,
+                    PriorityValue: 100),
+                CancellationToken.None);
+            App.PostUi(() =>
+            {
+                LiveStageNotice = "已入队 L2 特征观察与标本分析，后台完成后将自动刷新总览与浏览列表。";
+                App.Toasts.Success("已启动 L2 特征与标本分析");
+            });
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+        finally { App.PostUi(() => Busy = false); }
+    }
+
+    private async void ReviewCandidate(ReferenceMaterializationCandidatePayload cand, string action)
+    {
+        var anchor = ActiveAnchor;
+        if (anchor is null || MatStatus is null) return;
+        var novelId = _currentNovelId;
+        try
+        {
+            await App.Runtime.ReferenceMaterialization.ReviewMaterializationCandidateAsync(
+                new ReviewReferenceMaterializationCandidatePayload(novelId, anchor.AnchorId, MatStatus.RunId, cand.CandidateId, action, cand.RowVersion),
+                CancellationToken.None);
+            await LoadWorkspaceDetailsAsync();
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+    }
+
+    private void SearchBrowseMaterials(PointerEvent e) => _ = LoadBrowseMaterialsAsync(resetPage: true);
+
+    private void ChangeBrowsePage(int page)
+    {
+        BrowsePage = Math.Max(1, page);
+        _ = LoadBrowseMaterialsAsync(resetPage: false);
+    }
+
+    private async Task LoadBrowseMaterialsAsync(bool resetPage)
+    {
+        var anchor = ActiveAnchor;
+        if (anchor is null) return;
+        var novelId = _currentNovelId;
+        var targetPage = resetPage ? 1 : Math.Max(1, BrowsePage);
+        try
+        {
+            var mats = await App.Runtime.ReferenceMaterialization.ListActiveMaterialsAsync(
+                new ListActiveReferenceMaterializationMaterialsPayload(novelId, anchor.AnchorId, targetPage, BrowsePageSize, string.IsNullOrWhiteSpace(BrowseQuery) ? null : BrowseQuery.Trim()),
+                CancellationToken.None);
+            var advs = await App.Runtime.ReferenceAdvancedMaterials.ListAsync(
+                new ListReferenceAdvancedMaterialsPayload(anchor.AnchorId, PageRequest: new PageRequestPayload(null, BrowsePageSize, "created_at", "desc")),
+                CancellationToken.None);
+            App.PostUi(() =>
+            {
+                ActiveMaterials = mats.Items;
+                BrowsePage = mats.Page;
+                BrowseTotalPages = Math.Max(1, mats.TotalPages);
+                ActiveMaterialsTotal = mats.Total;
+                AdvancedMaterials = advs.Items;
+                AdvancedMaterialsTotal = advs.Total;
+                AdvancedNextCursor = advs.HasMore ? advs.NextCursor : null;
+            });
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+    }
+
+    private async void LoadMoreAdvancedMaterials(PointerEvent _)
+    {
+        var anchor = ActiveAnchor;
+        if (anchor is null || string.IsNullOrWhiteSpace(AdvancedNextCursor)) return;
+        try
+        {
+            var advs = await App.Runtime.ReferenceAdvancedMaterials.ListAsync(
+                new ListReferenceAdvancedMaterialsPayload(anchor.AnchorId, PageRequest: new PageRequestPayload(AdvancedNextCursor, BrowsePageSize, "created_at", "desc")),
+                CancellationToken.None);
+            App.PostUi(() =>
+            {
+                var merged = AdvancedMaterials.ToList();
+                merged.AddRange(advs.Items);
+                AdvancedMaterials = merged;
+                AdvancedMaterialsTotal = advs.Total;
+                AdvancedNextCursor = advs.HasMore ? advs.NextCursor : null;
+            });
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+    }
+
+    private async void ReviewAdvanced(ReferenceAdvancedMaterialSummaryPayload adv, string decision)
+    {
+        try
+        {
+            await App.Runtime.ReferenceAdvancedMaterials.ReviewAsync(
+                new ReviewReferenceAdvancedMaterialPayload(adv.AnchorId, adv.MaterialId, decision),
+                CancellationToken.None);
+            await LoadBrowseMaterialsAsync(resetPage: false);
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+    }
+
+    private async void ExportPackage(PointerEvent _)
+    {
+        var anchor = ActiveAnchor;
+        if (anchor is null || Busy) return;
+        var novelId = _currentNovelId;
+        Busy = true;
+        try
+        {
+            var res = await App.Runtime.ReferenceCorpusAnalysis.ExportPackageAsync(
+                new ExportReferenceCorpusPackagePayload(novelId, anchor.AnchorId),
+                CancellationToken.None);
+            App.PostUi(() => App.Toasts.Success($"已导出语料包（观察 {res.ObservationCount} / 标本 {res.SpecimenCount}）"));
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+        finally { App.PostUi(() => Busy = false); }
+    }
+
+    private async void ImportPackage(PointerEvent _)
+    {
+        var anchor = ActiveAnchor;
+        if (anchor is null || Busy) return;
+        var novelId = _currentNovelId;
+        Busy = true;
+        try
+        {
+            var res = await App.Runtime.ReferenceCorpusAnalysis.ImportPackageAsync(
+                new ImportReferenceCorpusPackagePayload(novelId, anchor.AnchorId),
+                CancellationToken.None);
+            App.PostUi(() => App.Toasts.Success($"已导入 {res.ImportedCount} 条，跳过重复 {res.SkippedCount} 条"));
+            await LoadOverviewAsync();
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+        finally { App.PostUi(() => Busy = false); }
+    }
+}

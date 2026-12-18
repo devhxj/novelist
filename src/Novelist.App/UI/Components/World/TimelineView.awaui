@@ -1,0 +1,324 @@
+@using ArcIcons = AwA.Arc.ArcIcons
+@using AwAUI.Shadcn
+@using Novelist.App.UI.Components.Common
+@using Novelist.App.UI.Localization
+@using Novelist.App.UI.State
+@using Novelist.Contracts.App
+
+<div class="flex-1 min-w-0 flex flex-col overflow-hidden bg-background">
+    <div class="px-5 py-3.5 border-b border-border flex items-center justify-between shrink-0">
+        <div class="flex flex-col gap-0.5">
+            <span class="text-sm font-semibold text-foreground">章节计划与伏笔时间线</span>
+            <span class="text-xs text-muted-foreground">三层滚动规划（细纲 / 部纲 / 大纲）与伏笔/指令追踪</span>
+        </div>
+        <div class="flex items-center gap-2">
+            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" OnClick="AdvancePlan">推进下一章计划</Button>
+            <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Sm" OnClick="@(_ => Refresh())">刷新</Button>
+        </div>
+    </div>
+
+    <div class="flex-1 novelist-scroll p-5 flex flex-col gap-5">
+        @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+        {
+            <ErrorCallout Title="计划加载/保存失败" Message="@ErrorMessage" OnClose="@(() => ErrorMessage = string.Empty)" />
+        }
+
+        <!-- 三层章节计划 -->
+        <div class="rounded-xl border border-border bg-card p-4 flex flex-col gap-3">
+            <div class="flex items-center justify-between">
+                <div class="flex items-center gap-1.5">
+                    <Button Variant="@(ActiveScope == "next" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Xs" OnClick="@(_ => SwitchScope("next"))">细纲（下一章）</Button>
+                    <Button Variant="@(ActiveScope == "near" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Xs" OnClick="@(_ => SwitchScope("near"))">部纲（近期）</Button>
+                    <Button Variant="@(ActiveScope == "far" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Xs" OnClick="@(_ => SwitchScope("far"))">大纲（远期）</Button>
+                </div>
+                <Button Size="ButtonSize.Xs" Disabled="SavingPlan" OnClick="SaveActivePlan">@(SavingPlan ? "保存中..." : "保存计划")</Button>
+            </div>
+            <AwAUI.Shadcn.Textarea
+                Placeholder="编写当前层级的剧情节拍、人物目标与情绪推进..."
+                Value="@ActivePlanContent"
+                ValueChanged="@(v => ActivePlanContent = v)"
+                Class="min-h-36 bg-background" />
+        </div>
+
+        <!-- 伏笔与时间线条目 -->
+        <div class="flex flex-col gap-3">
+            <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-foreground">伏笔 / 写作指令 (@Entries.Count)</span>
+                <Button Size="ButtonSize.Xs" OnClick="StartCreateEntry">+ 添加条目</Button>
+            </div>
+
+            @if (EditingEntryMode is not null)
+            {
+                <div class="rounded-xl border border-primary bg-card p-3.5 flex flex-col gap-2.5">
+                    <span class="text-xs font-semibold text-foreground">@(EditingEntryMode == "create" ? "新建时间线条目" : $"编辑条目：{FormEntryTitle}")</span>
+                    @if (EditingEntryMode == "create")
+                    {
+                        <div class="flex items-center gap-1.5">
+                            <Button Variant="@(FormEntryCategory == TimelineCategories.Foreshadowing ? ButtonVariant.Secondary : ButtonVariant.Outline)" Size="ButtonSize.Xs" OnClick="@(_ => FormEntryCategory = TimelineCategories.Foreshadowing)">伏笔</Button>
+                            <Button Variant="@(FormEntryCategory == TimelineCategories.UserDirective ? ButtonVariant.Secondary : ButtonVariant.Outline)" Size="ButtonSize.Xs" OnClick="@(_ => FormEntryCategory = TimelineCategories.UserDirective)">写作指令</Button>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="flex items-center gap-1.5">
+                            <span class="text-xs text-muted-foreground">状态：</span>
+                            @foreach (var st in TimelineStatusOptions)
+                            {
+                                <Button @key="@($"tst-{st}")" Variant="@(FormEntryStatus == st ? ButtonVariant.Secondary : ButtonVariant.Outline)" Size="ButtonSize.Xs" OnClick="@(_ => FormEntryStatus = st)">@NovelistDisplayLabels.TimelineStatus(st)</Button>
+                            }
+                        </div>
+                    }
+                    <div class="grid grid-cols-3 gap-2">
+                        <AwAUI.Shadcn.Input Class="col-span-2" Placeholder="条目标题" Value="@FormEntryTitle" ValueChanged="@(v => FormEntryTitle = v)" />
+                        <AwAUI.Shadcn.Input Placeholder="目标章号" Value="@FormEntryChapter" ValueChanged="@(v => FormEntryChapter = v)" />
+                    </div>
+                    <AwAUI.Shadcn.Textarea Placeholder="内容与触发条件..." Value="@FormEntryContent" ValueChanged="@(v => FormEntryContent = v)" Class="min-h-16" />
+                    <div class="flex justify-end gap-1.5">
+                        <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" OnClick="@(_ => EditingEntryMode = null)">取消</Button>
+                        <Button Size="ButtonSize.Xs" Disabled="@string.IsNullOrWhiteSpace(FormEntryTitle)" OnClick="SubmitEntry">保存条目</Button>
+                    </div>
+                </div>
+            }
+
+            @foreach (var entry in Entries)
+            {
+                var isFocused = HighlightedEntryId == entry.Id;
+                <div
+                    @key="@($"tl-{entry.Id}")"
+                    class="@(isFocused ? "rounded-lg border-2 border-primary bg-tool-blue px-4 py-3 flex items-start justify-between gap-3" : "rounded-lg border border-border bg-card px-4 py-3 flex items-start justify-between gap-3")">
+                    <div class="flex flex-col gap-1 min-w-0 flex-1">
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <span class="px-1.5 py-0.5 rounded bg-tag-amber text-tag-amber-foreground" style="font-size: 10px;">@NovelistDisplayLabels.TimelineCategory(entry.Category)</span>
+                            <span class="text-xs font-medium text-foreground">@entry.Title</span>
+                            @if (entry.TargetChapter > 0)
+                            {
+                                <span class="text-xs text-primary">第@(entry.TargetChapter)章</span>
+                            }
+                            <span class="px-1.5 py-0.5 rounded bg-muted text-muted-foreground" style="font-size: 10px;">@NovelistDisplayLabels.TimelineStatus(entry.Status)</span>
+                        </div>
+                        @if (!string.IsNullOrWhiteSpace(entry.Content))
+                        {
+                            <span class="text-xs text-muted-foreground">@entry.Content</span>
+                        }
+                    </div>
+                    <div class="flex items-center gap-1 shrink-0">
+                        @if (entry.Status != "resolved")
+                        {
+                            <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" OnClick="@(_ => SetEntryStatus(entry, "resolved"))">标记回收</Button>
+                        }
+                        @if (entry.Status != "abandoned")
+                        {
+                            <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" OnClick="@(_ => SetEntryStatus(entry, "abandoned"))">废弃</Button>
+                        }
+                        <div class="novelist-btn-ghost p-1 cursor-pointer" @onclick="@(_ => StartEditEntry(entry))">
+                            <IconView Document="ArcIcons.Pencil" Size="13" />
+                        </div>
+                        <div class="novelist-btn-ghost p-1 text-destructive cursor-pointer" @onclick="@(_ => RequestDeleteEntry(entry))">
+                            <IconView Document="ArcIcons.Trash2" Size="13" />
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private static readonly string[] TimelineStatusOptions = ["active", "resolved", "abandoned"];
+
+    private AppState App => Use<AppState>();
+
+    [State] private string _activeScope = "next";
+    [State] private string _activePlanContent = string.Empty;
+    [State] private bool _savingPlan;
+    [State] private string _errorMessage = string.Empty;
+    [State] private Dictionary<string, string> _plansByScope = new(StringComparer.Ordinal);
+    [State] private IReadOnlyList<TimelineEntryPayload> _entries = Array.Empty<TimelineEntryPayload>();
+    [State] private long _highlightedEntryId;
+
+    [State] private string? _editingEntryMode;
+    [State] private long _editingEntryId;
+    [State] private string _formEntryCategory = TimelineCategories.Foreshadowing;
+    [State] private string _formEntryStatus = "active";
+    [State] private string _formEntryTitle = string.Empty;
+    [State] private string _formEntryContent = string.Empty;
+    [State] private string _formEntryChapter = "1";
+
+    private long _lastNovelId = -1;
+    private readonly List<IDisposable> _subs = [];
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        _subs.Add(App.ActiveNovelIdCell.Subscribe(id => { if (id != _lastNovelId) Refresh(); }));
+        _subs.Add(App.TimelineFocusIdCell.Subscribe(id => { if (id > 0) App.PostUi(() => HighlightedEntryId = id); }));
+        _subs.Add(App.NavigationIntentCell.Subscribe(intent =>
+        {
+            if (intent is { Panel: "timeline" })
+            {
+                App.PostUi(() => HighlightedEntryId = intent.EntityId);
+                App.NavigationIntentCell.Value = null;
+            }
+        }));
+        if (App.TimelineFocusIdCell.Peek() > 0) HighlightedEntryId = App.TimelineFocusIdCell.Peek();
+        if (App.NavigationIntentCell.Peek() is { Panel: "timeline" } init)
+        {
+            HighlightedEntryId = init.EntityId;
+            App.NavigationIntentCell.Value = null;
+        }
+        Refresh();
+    }
+
+    protected override void OnUnmount()
+    {
+        foreach (var s in _subs) s.Dispose();
+        _subs.Clear();
+        base.OnUnmount();
+    }
+
+    private void Refresh() { _lastNovelId = App.ActiveNovelIdCell.Peek(); _ = LoadAsync(_lastNovelId); }
+
+    private async Task LoadAsync(long novelId)
+    {
+        if (novelId <= 0) return;
+        try
+        {
+            var plans = await App.Runtime.Planning.GetChapterPlansAsync(novelId, CancellationToken.None);
+            var entries = await App.Runtime.Planning.GetTimelineEntriesAsync(novelId, 0, 10000, CancellationToken.None);
+            var map = plans.ToDictionary(p => p.Scope, p => p.Content, StringComparer.Ordinal);
+            App.PostUi(() =>
+            {
+                PlansByScope = map;
+                ActivePlanContent = map.GetValueOrDefault(ActiveScope, string.Empty);
+                Entries = entries;
+            });
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+    }
+
+    private void SwitchScope(string scope)
+    {
+        ActiveScope = scope;
+        ActivePlanContent = PlansByScope.GetValueOrDefault(scope, string.Empty);
+    }
+
+    private async void SaveActivePlan(PointerEvent _)
+    {
+        var novelId = App.ActiveNovelIdCell.Value;
+        if (novelId <= 0 || SavingPlan) return;
+        SavingPlan = true;
+        try
+        {
+            await App.Runtime.Planning.UpdateChapterPlanAsync(novelId, new UpdateChapterPlanPayload(ActiveScope, ActivePlanContent), CancellationToken.None);
+            var nextMap = new Dictionary<string, string>(PlansByScope, StringComparer.Ordinal) { [ActiveScope] = ActivePlanContent };
+            App.PostUi(() =>
+            {
+                PlansByScope = nextMap;
+                App.BumpPlanVersion();
+                App.Toasts.Success("章节计划已保存");
+            });
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+        finally { App.PostUi(() => SavingPlan = false); }
+    }
+
+    private async void AdvancePlan(PointerEvent _)
+    {
+        var novelId = App.ActiveNovelIdCell.Value;
+        if (novelId <= 0) return;
+        try
+        {
+            await App.Runtime.Planning.AdvanceChapterPlanAsync(new AdvanceChapterPlanPayload(novelId), CancellationToken.None);
+            App.PostUi(() =>
+            {
+                App.BumpPlanVersion();
+                App.Toasts.Success("已推进章节滚动计划");
+            });
+            await LoadAsync(novelId);
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+    }
+
+    private void StartCreateEntry(PointerEvent _)
+    {
+        EditingEntryMode = "create";
+        EditingEntryId = 0;
+        FormEntryCategory = TimelineCategories.Foreshadowing;
+        FormEntryStatus = "active";
+        FormEntryTitle = "";
+        FormEntryContent = "";
+        FormEntryChapter = (App.ActiveChapterNumber ?? 1).ToString();
+    }
+
+    private void StartEditEntry(TimelineEntryPayload entry)
+    {
+        EditingEntryMode = "edit";
+        EditingEntryId = entry.Id;
+        FormEntryCategory = entry.Category;
+        FormEntryStatus = string.IsNullOrWhiteSpace(entry.Status) ? "active" : entry.Status;
+        FormEntryTitle = entry.Title;
+        FormEntryContent = entry.Content;
+        FormEntryChapter = entry.TargetChapter.ToString();
+    }
+
+    private async void SubmitEntry(PointerEvent _)
+    {
+        var novelId = App.ActiveNovelIdCell.Value;
+        if (novelId <= 0 || string.IsNullOrWhiteSpace(FormEntryTitle)) return;
+        var ch = int.TryParse(FormEntryChapter, out var n) && n >= 0 ? n : 0;
+        try
+        {
+            if (EditingEntryMode == "create")
+            {
+                var category = TimelineCategories.All.Contains(FormEntryCategory, StringComparer.Ordinal)
+                    ? FormEntryCategory
+                    : TimelineCategories.Foreshadowing;
+                await App.Runtime.Planning.CreateTimelineEntryAsync(
+                    novelId,
+                    new CreateTimelineEntryPayload(category, FormEntryTitle.Trim(), FormEntryContent.Trim(), null, ch, 3),
+                    CancellationToken.None);
+            }
+            else if (EditingEntryMode == "edit" && EditingEntryId > 0)
+            {
+                await App.Runtime.Planning.UpdateTimelineEntryAsync(
+                    novelId,
+                    EditingEntryId,
+                    new UpdateTimelineEntryPayload(FormEntryTitle.Trim(), FormEntryContent.Trim(), null, ch, null, FormEntryStatus),
+                    CancellationToken.None);
+            }
+            App.PostUi(() => EditingEntryMode = null);
+            await LoadAsync(novelId);
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+    }
+
+    private async void SetEntryStatus(TimelineEntryPayload entry, string status)
+    {
+        var novelId = App.ActiveNovelIdCell.Value;
+        if (novelId <= 0) return;
+        try
+        {
+            await App.Runtime.Planning.UpdateTimelineEntryAsync(
+                novelId,
+                entry.Id,
+                new UpdateTimelineEntryPayload(Status: status),
+                CancellationToken.None);
+            await LoadAsync(novelId);
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+    }
+
+    private void RequestDeleteEntry(TimelineEntryPayload entry)
+    {
+        var novelId = App.ActiveNovelIdCell.Value;
+        if (novelId <= 0) return;
+        App.RequestConfirm(
+            "删除时间线条目",
+            $"确定要删除「{entry.Title}」吗？",
+            async () =>
+            {
+                await App.Runtime.Planning.DeleteTimelineEntryAsync(novelId, entry.Id, CancellationToken.None);
+                await LoadAsync(novelId);
+            });
+    }
+}

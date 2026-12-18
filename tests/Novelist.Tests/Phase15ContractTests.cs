@@ -192,46 +192,6 @@ public sealed class Phase15ContractTests
             CreatedAt: DateTimeOffset.Parse("2026-07-07T00:00:00Z"),
             UpdatedAt: DateTimeOffset.Parse("2026-07-07T00:00:01Z"),
             CompletedAt: DateTimeOffset.Parse("2026-07-07T00:00:01Z"));
-        var pattern = new StartNarrativePatternExtractionPayload(
-            TaskId: "pattern-task-1",
-            NovelId: 42,
-            ChapterRanges: [new ChapterRangePayload(1, 3)],
-            ProviderName: "fake",
-            ModelId: "fake-model",
-            ReasoningEffort: "low",
-            SkillName: "悬疑推进",
-            SelectedChapterIds: [101, 102, 103]);
-        var patternRun = new NarrativePatternRunPayload(
-            TaskId: "pattern-task-1",
-            NovelId: 42,
-            Status: "running",
-            Stage: "phase_compression",
-            ProgressCompleted: 2,
-            ProgressTotal: 5,
-            ChapterRanges: [new ChapterRangePayload(1, 3)],
-            SelectedChapterIds: [101, 102, 103],
-            SkillName: "悬疑推进",
-            SkillPreview: "",
-            Diagnostics: [],
-            CreatedAt: DateTimeOffset.Parse("2026-07-07T00:00:00Z"),
-            UpdatedAt: DateTimeOffset.Parse("2026-07-07T00:00:01Z"),
-            CompletedAt: null);
-        var patternProgress = new NarrativePatternProgressPayload(
-            TaskId: "pattern-task-1",
-            Status: "running",
-            Stage: "phase_compression",
-            ProgressCompleted: 2,
-            ProgressTotal: 5,
-            Message: "Compressing narrative phases",
-            UpdatedAt: DateTimeOffset.Parse("2026-07-07T00:00:01Z"),
-            LlmStatus: "calling",
-            Round: 2,
-            BatchIndex: 1,
-            BatchTotal: 3,
-            TokenEstimate: 4096,
-            BoundaryCount: 2,
-            SummaryCount: 3,
-            PhaseCount: 2);
         var commit = new GitCommitSummaryPayload(
             CommitId: "abcdef",
             ShortCommitId: "abcdef",
@@ -278,19 +238,6 @@ public sealed class Phase15ContractTests
         using var extractionRunJson = JsonDocument.Parse(JsonSerializer.Serialize(extractionRun, BridgeJson.SerializerOptions));
         Assert.Equal("skills/雨夜克制.md", extractionRunJson.RootElement.GetProperty("skill_file_path").GetString());
         Assert.False(extractionRunJson.RootElement.TryGetProperty("skillFilePath", out _));
-
-        using var patternJson = JsonDocument.Parse(JsonSerializer.Serialize(pattern, BridgeJson.SerializerOptions));
-        Assert.Equal("pattern-task-1", patternJson.RootElement.GetProperty("task_id").GetString());
-        Assert.Equal(1, patternJson.RootElement.GetProperty("chapter_ranges")[0].GetProperty("start_chapter").GetInt32());
-        Assert.Equal(101, patternJson.RootElement.GetProperty("selected_chapter_ids")[0].GetInt64());
-        using var patternRunJson = JsonDocument.Parse(JsonSerializer.Serialize(patternRun, BridgeJson.SerializerOptions));
-        Assert.Equal(103, patternRunJson.RootElement.GetProperty("selected_chapter_ids")[2].GetInt64());
-        using var patternProgressJson = JsonDocument.Parse(JsonSerializer.Serialize(patternProgress, BridgeJson.SerializerOptions));
-        Assert.Equal("calling", patternProgressJson.RootElement.GetProperty("llm_status").GetString());
-        Assert.Equal(2, patternProgressJson.RootElement.GetProperty("round").GetInt32());
-        Assert.Equal(1, patternProgressJson.RootElement.GetProperty("batch_index").GetInt32());
-        Assert.Equal(4096, patternProgressJson.RootElement.GetProperty("token_estimate").GetInt32());
-        Assert.False(patternProgressJson.RootElement.TryGetProperty("llmStatus", out _));
 
         using var commitJson = JsonDocument.Parse(JsonSerializer.Serialize(commit, BridgeJson.SerializerOptions));
         Assert.Equal(2, commitJson.RootElement.GetProperty("changed_file_count").GetInt32());

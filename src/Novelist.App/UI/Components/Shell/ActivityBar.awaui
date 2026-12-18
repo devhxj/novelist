@@ -1,0 +1,45 @@
+@using AwA.Arc
+@using AwAUI.Svg
+@using Novelist.App.UI.Components.Common
+
+<div class="w-12 shrink-0 flex flex-col items-center justify-between py-2 border-r border-sidebar-border bg-sidebar">
+    <div class="flex flex-col items-center gap-1.5 w-full px-1">
+        <div
+            @key="@("nav-books")"
+            class="@ItemClass(IsBooksZoneActive)"
+            @onclick="@(_ => OnSelect?.Invoke("books"))">
+            <IconView Document="ArcIcons.BookOpen" Size="18" />
+            <span style="font-size: 9px; line-height: 11px;">书籍</span>
+        </div>
+        <div
+            @key="@("nav-reference")"
+            class="@ItemClass(ActiveId == "reference")"
+            @onclick="@(_ => OnSelect?.Invoke("reference"))">
+            <IconView Document="ArcIcons.Layers" Size="18" />
+            <span style="font-size: 9px; line-height: 11px;">语料</span>
+        </div>
+    </div>
+
+    <div class="flex flex-col items-center gap-1 w-full px-1">
+        <div
+            @key="@("nav-settings")"
+            class="@ItemClass(SettingsOpen)"
+            @onclick="@(_ => OnSelect?.Invoke("settings"))">
+            <IconView Document="ArcIcons.Settings" Size="18" />
+            <span style="font-size: 9px; line-height: 11px;">设置</span>
+        </div>
+    </div>
+</div>
+
+@code {
+    public string ActiveId { get; set; } = "novels";
+    public bool SettingsOpen { get; set; }
+    public Action<string>? OnSelect { get; set; }
+
+    private bool IsBooksZoneActive => !SettingsOpen && ActiveId is not ("reference" or "profile");
+
+    private static string ItemClass(bool active)
+        => active
+            ? "w-10 py-1.5 rounded-md flex flex-col items-center justify-center gap-0.5 bg-sidebar-accent text-sidebar-primary font-medium cursor-pointer"
+            : "w-10 py-1.5 rounded-md flex flex-col items-center justify-center gap-0.5 text-muted-foreground hover:text-foreground hover:bg-sidebar-accent cursor-pointer";
+}

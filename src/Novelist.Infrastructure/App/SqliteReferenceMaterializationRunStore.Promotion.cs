@@ -88,6 +88,70 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
         return true;
     }
 
+    public async ValueTask<MaterializationRunProgressSnapshot?> ReadRunProgressSnapshotAsync(
+        string runId,
+        CancellationToken cancellationToken)
+    {
+        var normalizedRunId = NormalizeRunId(runId);
+        var databasePath = await EnsureSchemaAsync(cancellationToken);
+        await using var connection = await OpenConnectionAsync(databasePath, cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT COALESCE(a.novel_id, 0), r.anchor_id, r.run_id, r.status,
+                   r.processed_chapters, r.total_chapters,
+                   r.accepted_count, r.review_count, r.vector_count,
+                   r.last_error_message
+            FROM reference_materialization_runs r
+            LEFT JOIN reference_anchors a ON a.anchor_id = r.anchor_id
+            WHERE r.run_id = $run_id;
+            """;
+        command.Parameters.AddWithValue("$run_id", normalizedRunId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            return null;
+        }
+
+        return new MaterializationRunProgressSnapshot(
+            reader.GetInt64(0),
+            reader.GetInt64(1),
+            reader.GetString(2),
+            reader.GetString(3),
+            reader.GetInt32(4),
+            reader.GetInt32(5),
+            reader.GetInt32(6),
+            reader.GetInt32(7),
+            reader.GetInt32(8),
+            reader.IsDBNull(9) ? null : reader.GetString(9));
+    }
+
+    public async ValueTask<int> CountActiveRunsAsync(CancellationToken cancellationToken)
+    {
+        var databasePath = await EnsureSchemaAsync(cancellationToken);
+        await using var connection = await OpenConnectionAsync(databasePath, cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT COUNT(*)
+            FROM reference_materialization_runs
+            WHERE status IN ($queued, $running);
+            """;
+        command.Parameters.AddWithValue("$queued", ReferenceMaterializationRunStates.Queued);
+        command.Parameters.AddWithValue("$running", ReferenceMaterializationRunStates.Running);
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
+    }
+
+    internal sealed record MaterializationRunProgressSnapshot(
+        long NovelId,
+        long AnchorId,
+        string RunId,
+        string Status,
+        int ProcessedChapters,
+        int TotalChapters,
+        int AcceptedCount,
+        int ReviewCount,
+        int VectorCount,
+        string? LastErrorMessage);
+
     // 晋升守卫统一落库：running -> failed，并写回错误码与用户可见的重做指引。
     private static async ValueTask MarkPromotionRunFailedAsync(
         SqliteConnection connection,

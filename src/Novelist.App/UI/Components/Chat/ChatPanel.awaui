@@ -1,0 +1,1281 @@
+@using System.Text.Json
+@using ArcIcons = AwA.Arc.ArcIcons
+@using AwAUI.Platform
+@using AwAUI.Shadcn
+@using ArcMarkdown = AwA.Arc.Markdown
+@using Novelist.App.Desktop
+@using Novelist.App.UI.Components.Common
+@using Novelist.App.UI.State
+@using Novelist.Contracts.App
+
+<div class="shrink-0 border-l border-border bg-card flex flex-col overflow-hidden" style="@($"width: {Width}px;")">
+    <!-- 顶栏：会话标题 + Token 摘要 + 新建 + 历史 + 压缩 -->
+    <div class="h-10 shrink-0 px-3 border-b border-border flex items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5 min-w-0 flex-1">
+            <IconView Document="ArcIcons.MessageSquare" Size="15" Class="text-primary" />
+            <span class="text-xs font-semibold text-foreground truncate">@SessionTitle</span>
+            @if (!string.IsNullOrWhiteSpace(TokenUsageText))
+            {
+                <span class="px-1.5 py-0.5 rounded bg-muted text-muted-foreground shrink-0" style="font-size: 10px;">@TokenUsageText</span>
+            }
+        </div>
+        <div class="flex items-center gap-1 shrink-0">
+            <div class="novelist-btn-ghost p-1" @onclick="StartNewSession">
+                <IconView Document="ArcIcons.SquarePen" Size="14" />
+            </div>
+            <div class="novelist-btn-ghost p-1" @onclick="ToggleHistory">
+                <IconView Document="ArcIcons.Clock" Size="14" />
+            </div>
+            <div class="novelist-btn-ghost p-1" @onclick="CompressContext">
+                <IconView Document="ArcIcons.Shrink" Size="14" />
+            </div>
+        </div>
+    </div>
+
+    <!-- 章节语境与语料覆盖度信号条（W1-07：支持展开查看缺失 beat 与补书建议 + 手动刷新） -->
+    @if (App.ActiveNovelIdCell.Value > 0 && App.ActiveChapterNumber is { } activeChNum)
+    {
+        <div class="px-3 py-2 border-b border-border bg-sidebar flex flex-col gap-1.5 shrink-0">
+            <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-1.5 min-w-0">
+                    <span class="px-1.5 py-0.5 rounded bg-tag-green text-tag-green-foreground font-medium shrink-0" style="font-size: 11px;">
+                        第@(activeChNum)章
+                    </span>
+                    @if (Coverage is not null && Coverage.TotalCount > 0)
+                    {
+                        var pct = (int)Math.Round(Coverage.CoverageRatio * 100);
+                        <div
+                            class="flex items-center gap-1 cursor-pointer min-w-0"
+                            @onclick="@(_ => ShowCoverageDetail = !ShowCoverageDetail)">
+                            <span class="@(Coverage.Sufficient ? "text-tag-green-foreground" : "text-tag-amber-foreground")" style="font-size: 11px;">
+                                语料覆盖 @(pct)% (@Coverage.CoveredCount/@Coverage.TotalCount)
+                            </span>
+                            <IconView Document="@(ShowCoverageDetail ? ArcIcons.ChevronDown : ArcIcons.ChevronRight)" Size="11" Class="text-muted-foreground" />
+                        </div>
+                    }
+                    else
+                    {
+                        <span class="text-muted-foreground truncate" style="font-size: 11px;">自动语料注入已开启</span>
+                    }
+                </div>
+                <div class="flex items-center gap-1 shrink-0">
+                    <div class="novelist-btn-ghost p-1" @onclick="RefreshCoverageNow">
+                        <IconView Document="ArcIcons.RefreshCw" Size="12" />
+                    </div>
+                    <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" OnClick="AdvanceChapterPlan">完成本章</Button>
+                    <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" OnClick="QuickStartWrite">直接开写</Button>
+                </div>
+            </div>
+
+            @if (Coverage is not null && Coverage.TotalCount > 0 && !Coverage.Sufficient)
+            {
+                <div class="rounded bg-tool-amber px-2 py-1 flex items-center justify-between gap-2">
+                    <span class="text-tag-amber-foreground" style="font-size: 11px;">当前细纲语料不足（&lt;50%），可先补参考书或直接开写。</span>
+                    <div class="text-xs text-primary font-medium cursor-pointer shrink-0" @onclick="OpenCorpusArea">去补书</div>
+                </div>
+            }
+
+            @if (ShowCoverageDetail && Coverage is not null && Coverage.Beats.Count > 0)
+            {
+                <div class="rounded-lg border border-border bg-background p-2 flex flex-col gap-1.5">
+                    <div class="flex items-center justify-between">
+                        <span class="text-muted-foreground font-medium" style="font-size: 10px;">细纲 Beat 覆盖明细（来源：@Coverage.Scope）</span>
+                        @if (Coverage.SourceBooks is { Count: > 0 })
+                        {
+                            <span class="text-muted-foreground truncate" style="font-size: 10px;">可用参考：@string.Join("、", Coverage.SourceBooks)</span>
+                        }
+                    </div>
+                    @for (var bi = 0; bi < Coverage.Beats.Count; bi++)
+                    {
+                        var beat = Coverage.Beats[bi];
+                        <div @key="@($"beat-{bi}")" class="flex items-start gap-1.5">
+                            <span class="@(beat.Covered ? "text-tag-green-foreground" : "text-tag-amber-foreground")" style="font-size: 10px;">
+                                @(beat.Covered ? "✓" : "○")
+                            </span>
+                            <span class="text-foreground flex-1" style="font-size: 11px;">@beat.Beat</span>
+                            @if (!string.IsNullOrWhiteSpace(beat.AnchorTitle))
+                            {
+                                <span class="text-muted-foreground shrink-0" style="font-size: 10px;">《@beat.AnchorTitle》</span>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    }
+
+    <!-- 上下文压缩进度条 -->
+    @if (!string.IsNullOrWhiteSpace(CompressionStatus))
+    {
+        <div class="px-3 py-1.5 border-b border-border bg-tool-blue text-xs text-foreground shrink-0">
+            @CompressionStatus
+        </div>
+    }
+
+    <!-- 历史会话抽屉 -->
+    @if (ShowHistory)
+    {
+        <div class="border-b border-border bg-background p-2.5 flex flex-col gap-2 shrink-0" style="max-height: 240px;">
+            <div class="flex items-center gap-1.5">
+                <AwAUI.Shadcn.Input
+                    Class="flex-1"
+                    Placeholder="搜索历史会话..."
+                    Value="@HistorySearch"
+                    ValueChanged="OnHistorySearchChanged" />
+                <div class="novelist-btn-ghost p-1" @onclick="@(_ => ShowHistory = false)">
+                    <IconView Document="ArcIcons.X" Size="13" />
+                </div>
+            </div>
+            <div class="novelist-scroll flex flex-col gap-1" style="max-height: 170px;">
+                @if (Sessions.Count == 0)
+                {
+                    <span class="text-xs text-muted-foreground text-center py-3">暂无历史会话</span>
+                }
+                @foreach (var s in Sessions)
+                {
+                    <div
+                        @key="s.SessionId"
+                        class="@(s.SessionId == SessionId ? "w-full px-2 py-1.5 rounded bg-accent text-foreground text-left text-xs truncate cursor-pointer" : "w-full px-2 py-1.5 rounded text-muted-foreground hover:bg-accent hover:text-foreground text-left text-xs truncate cursor-pointer")"
+                        @onclick="@(_ => LoadSession(s.SessionId))">
+                        @(string.IsNullOrWhiteSpace(s.Title) ? s.SessionId : s.Title)
+                    </div>
+                }
+            </div>
+        </div>
+    }
+
+    <!-- 消息流区域 -->
+    <div class="flex-1 min-h-0 novelist-scroll px-3 py-3 flex flex-col gap-3">
+        @if (Messages.Count == 0 && !IsStreaming)
+        {
+            <div class="flex-1 flex flex-col items-center justify-center text-center gap-2 py-12">
+                <IconView Document="ArcIcons.Sparkles" Size="28" Class="text-primary" />
+                <span class="text-sm font-medium text-foreground">AI 写作闭环助手</span>
+                <span class="text-xs text-muted-foreground" style="max-width: 260px;">
+                    说出本章想法，AI 会结合角色状态与参考语料逐项访谈、提供选项并细化扩写，正文写入遵循你的审批边界。
+                </span>
+            </div>
+        }
+
+        @for (var msgIdx = 0; msgIdx < Messages.Count; msgIdx++)
+        {
+            var msg = Messages[msgIdx];
+            var isLatestMessage = msgIdx == Messages.Count - 1;
+
+            @if (msg.Role == "user")
+            {
+                <div @key="msg.Id" class="flex justify-end">
+                    <div class="rounded-xl px-3 py-2 bg-bubble-user text-bubble-user-foreground text-xs" style="max-width: 88%;">
+                        <span>@msg.Content</span>
+                    </div>
+                </div>
+            }
+            else if (msg.Role == "system")
+            {
+                <div @key="msg.Id" class="flex items-center justify-center py-1">
+                    <span class="px-2.5 py-0.5 rounded-full bg-muted text-muted-foreground" style="font-size: 11px;">
+                        @msg.Content
+                    </span>
+                </div>
+            }
+            else
+            {
+                var parsedChoices = ChoiceBlockParser.Parse(msg.Content);
+                <div @key="msg.Id" class="flex flex-col gap-2">
+                    @if (!string.IsNullOrWhiteSpace(msg.Thinking))
+                    {
+                        <div class="rounded-lg border border-border bg-muted px-2.5 py-2 flex flex-col gap-1">
+                            <div
+                                class="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer"
+                                @onclick="@(_ => ToggleThinking(msg.Id))">
+                                <IconView Document="@(ExpandedThinking.Contains(msg.Id) ? ArcIcons.ChevronDown : ArcIcons.ChevronRight)" Size="13" />
+                                <span>思考过程（@msg.Thinking.Length 字）</span>
+                            </div>
+                            @if (ExpandedThinking.Contains(msg.Id))
+                            {
+                                <span class="text-xs text-muted-foreground" style="white-space: pre-wrap;">@msg.Thinking</span>
+                            }
+                        </div>
+                    }
+
+                    <!-- W1-05：独立折叠的子 Agent 卡片（记忆检索员 / 章节审稿人），不污染主回复 -->
+                    @if (msg.Subagents.Count > 0)
+                    {
+                        <div class="flex flex-col gap-1.5">
+                            @foreach (var sub in msg.Subagents)
+                            {
+                                var subKey = $"{msg.Id}:{sub.SubTaskId}";
+                                var subExpanded = ExpandedSubagents.Contains(subKey);
+                                <div @key="subKey" class="rounded-lg border border-border bg-tool-blue px-2.5 py-2 flex flex-col gap-1.5">
+                                    <div
+                                        class="flex items-center justify-between gap-2 cursor-pointer"
+                                        @onclick="@(_ => ToggleSubagent(subKey))">
+                                        <div class="flex items-center gap-1.5 min-w-0">
+                                            <IconView Document="@(subExpanded ? ArcIcons.ChevronDown : ArcIcons.ChevronRight)" Size="12" />
+                                            <IconView Document="ArcIcons.Sparkles" Size="12" Class="text-primary" />
+                                            <span class="text-xs font-medium text-foreground truncate">@sub.DisplayTitle</span>
+                                        </div>
+                                        <span class="text-muted-foreground shrink-0" style="font-size: 10px;">
+                                            @(!string.IsNullOrWhiteSpace(sub.Error) ? "失败" : sub.Completed ? "已完成" : "推演中")
+                                        </span>
+                                    </div>
+                                    @if (subExpanded)
+                                    {
+                                        @if (!string.IsNullOrWhiteSpace(sub.Thinking))
+                                        {
+                                            <span class="text-muted-foreground" style="font-size: 11px; white-space: pre-wrap;">[思考] @sub.Thinking</span>
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(sub.Content))
+                                        {
+                                            <div class="rounded border border-border bg-background p-2">
+                                                <ArcMarkdown Text="@sub.Content" Services="@NovelistAwApplication.MarkdownServices" FontSize="12.5" LineHeight="1.6" />
+                                            </div>
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(sub.Error))
+                                        {
+                                            <span class="text-xs text-destructive">@sub.Error</span>
+                                        }
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+
+                    @if (msg.ToolCalls.Count > 0)
+                    {
+                        <div class="flex flex-col gap-1.5">
+                            @foreach (var tc in msg.ToolCalls)
+                            {
+                                <div @key="tc.ToolId" class="@ToolCardClass(tc)">
+                                    <div class="flex items-center justify-between gap-2">
+                                        <div class="flex items-center gap-1.5 min-w-0">
+                                            <IconView Document="ArcIcons.Wrench" Size="13" />
+                                            <span class="text-xs font-medium text-foreground truncate">@(string.IsNullOrWhiteSpace(tc.DisplayText) ? tc.ToolName : tc.DisplayText)</span>
+                                        </div>
+                                        <span class="text-muted-foreground shrink-0" style="font-size: 10px;">@ToolPhaseLabel(tc.Phase, tc.Success)</span>
+                                    </div>
+
+                                    @if (tc.Phase == "awaiting_approval" && !tc.ApprovalResolved)
+                                    {
+                                        <div class="mt-2 pt-2 border-t border-border flex flex-col gap-2">
+                                            <span class="text-xs text-tag-amber-foreground">
+                                                @(tc.ApprovalType == "delete"
+                                                    ? "此操作将删除设定记录（不可自动审批），请人工确认："
+                                                    : "此操作将写入文件（已同步打开差异预览），请作者确认：")
+                                            </span>
+                                            @if (!string.IsNullOrWhiteSpace(tc.ApprovalDetail))
+                                            {
+                                                <span class="text-xs text-foreground">@tc.ApprovalDetail</span>
+                                            }
+                                            <AwAUI.Shadcn.Input
+                                                Placeholder="可选：附带修订意见或拒绝原因..."
+                                                Value="@tc.FeedbackInput"
+                                                ValueChanged="@(v => UpdateToolFeedback(tc, v))" />
+                                            <div class="flex items-center justify-end gap-1.5">
+                                                <Button Variant="ButtonVariant.Destructive" Size="ButtonSize.Xs" OnClick="@(_ => SubmitToolApproval(tc, false))">拒绝</Button>
+                                                <Button Size="ButtonSize.Xs" OnClick="@(_ => SubmitToolApproval(tc, true))">批准执行</Button>
+                                            </div>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+
+                    @if (msg.CorpusUsage.Count > 0)
+                    {
+                        <div class="rounded-lg border border-border bg-tool-green px-2.5 py-2 flex flex-col gap-1">
+                            <span class="text-xs font-medium text-tag-green-foreground">已注入参考语料（@msg.CorpusUsage.Count 条）</span>
+                            @foreach (var item in msg.CorpusUsage)
+                            {
+                                <span @key="item.MaterialId" class="text-xs text-foreground truncate">· 《@item.AnchorTitle》 @item.TextPreview</span>
+                            }
+                        </div>
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(parsedChoices.CleanMarkdown))
+                    {
+                        <div class="rounded-xl border border-border bg-background px-3 py-2.5">
+                            <ArcMarkdown Text="@parsedChoices.CleanMarkdown" Services="@NovelistAwApplication.MarkdownServices" FontSize="13.5" LineHeight="1.65" />
+                        </div>
+                    }
+
+                    <!-- W1-01：AI 访谈选择题交互卡片 -->
+                    @if (parsedChoices.Options.Count > 0)
+                    {
+                        var canChoose = isLatestMessage && !IsStreaming;
+                        <div class="rounded-xl border border-border bg-sidebar p-2.5 flex flex-col gap-1.5">
+                            <span class="text-muted-foreground font-medium" style="font-size: 11px;">
+                                @(canChoose ? "请选择下一步方向：" : "本轮选项（已归档）")
+                            </span>
+                            @for (var oi = 0; oi < parsedChoices.Options.Count; oi++)
+                            {
+                                var opt = parsedChoices.Options[oi];
+                                <Button
+                                    @key="@($"{msg.Id}-opt-{oi}")"
+                                    Variant="ButtonVariant.Outline"
+                                    Size="ButtonSize.Sm"
+                                    Class="w-full justify-start text-left"
+                                    Disabled="@(!canChoose)"
+                                    OnClick="@(_ => SelectChoiceOption(opt))">
+                                    @(oi + 1). @opt
+                                </Button>
+                            }
+                        </div>
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(msg.Error))
+                    {
+                        <ErrorCallout Title="对话出错" Message="@msg.Error" />
+                    }
+                </div>
+            }
+        }
+
+        @if (IsStreaming)
+        {
+            <div class="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <IconView Document="ArcIcons.LoaderCircle" Size="13" />
+                <span>AI 正在推演与生成...</span>
+            </div>
+        }
+    </div>
+
+    <!-- Slash 命令弹窗 -->
+    @if (ShowSlashMenu && SlashCommands.Count > 0)
+    {
+        <div class="mx-3 mb-1 rounded-lg border border-border bg-popover p-1.5 flex flex-col gap-0.5 novelist-scroll" style="max-height: 150px;">
+            @foreach (var cmd in FilteredSlashCommands)
+            {
+                <div
+                    @key="cmd.Name"
+                    class="w-full px-2 py-1 rounded hover:bg-accent text-left flex items-center justify-between gap-2 cursor-pointer"
+                    @onclick="@(_ => ApplySlashCommand(cmd.Name))">
+                    <span class="text-xs font-medium text-foreground">/@cmd.Name</span>
+                    <span class="text-muted-foreground truncate" style="font-size: 11px;">@cmd.Description</span>
+                </div>
+            }
+        </div>
+    }
+
+    <!-- 底部输入与控制区 -->
+    <div class="shrink-0 border-t border-border p-2.5 bg-sidebar flex flex-col gap-2">
+        <AwAUI.Shadcn.Textarea
+            Placeholder="输入创作指令，输入 / 调用技能..."
+            Value="@DraftInput"
+            ValueChanged="OnDraftChanged"
+            Class="min-h-16 max-h-36 bg-background" />
+
+        <div class="flex items-center justify-between gap-1.5">
+            <div class="flex items-center gap-1.5 min-w-0 flex-1 flex-wrap">
+                <div
+                    class="px-2 py-1 rounded border border-border bg-background text-xs text-foreground truncate cursor-pointer"
+                    style="max-width: 145px;"
+                    @onclick="CycleModel">
+                    @SelectedModelLabel
+                </div>
+                <div
+                    class="px-1.5 py-1 rounded border border-border bg-background text-xs text-muted-foreground cursor-pointer"
+                    @onclick="CycleReasoningEffort">
+                    推理:@ReasoningEffort
+                </div>
+                <div
+                    class="px-1.5 py-1 rounded border border-border bg-background text-xs text-muted-foreground cursor-pointer"
+                    @onclick="ToggleApprovalMode">
+                    @(ApprovalMode == "auto" ? "自动审批" : "手动审批")
+                </div>
+            </div>
+
+            @if (IsStreaming)
+            {
+                <Button Variant="ButtonVariant.Destructive" Size="ButtonSize.Sm" OnClick="CancelCurrentChat">
+                    <IconView Document="ArcIcons.Square" Size="12" Class="mr-1" />
+                    <span>停止</span>
+                </Button>
+            }
+            else
+            {
+                <Button Size="ButtonSize.Sm" Disabled="@string.IsNullOrWhiteSpace(DraftInput)" OnClick="SendDraft">
+                    <IconView Document="ArcIcons.Send" Size="12" Class="mr-1" />
+                    <span>发送</span>
+                </Button>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private AppState App => Use<AppState>();
+
+    public int Width { get; set; } = 380;
+
+    [State] private string _sessionId = string.Empty;
+    [State] private string _sessionTitle = "新对话";
+    [State] private string _tokenUsageText = string.Empty;
+    [State] private string _compressionStatus = string.Empty;
+    [State] private string _draftInput = string.Empty;
+    [State] private bool _isStreaming;
+    [State] private bool _showHistory;
+    [State] private bool _showCoverageDetail;
+    [State] private string _historySearch = string.Empty;
+    [State] private IReadOnlyList<SessionMetaPayload> _sessions = Array.Empty<SessionMetaPayload>();
+    [State] private List<ChatUiMessage> _messages = [];
+    [State] private HashSet<string> _expandedThinking = [];
+    [State] private HashSet<string> _expandedSubagents = [];
+
+    [State] private IReadOnlyList<AvailableModelPayload> _models = Array.Empty<AvailableModelPayload>();
+    [State] private string _selectedModelKey = string.Empty;
+    [State] private string _reasoningEffort = "medium";
+    [State] private string _approvalMode = "manual";
+    [State] private IReadOnlyList<SlashCommandPayload> _slashCommands = Array.Empty<SlashCommandPayload>();
+    [State] private bool _showSlashMenu;
+    [State] private ChapterCorpusCoveragePayload? _coverage;
+
+    private IDisposable? _chatStartedSub;
+    private IDisposable? _sessionCreatedSub;
+    private IDisposable? _titleUpdatedSub;
+    private IDisposable? _activeTurnSub;
+    private readonly List<IDisposable> _signalSubs = [];
+    private CancellationTokenSource? _activeRequestCts;
+    private ChatUiMessage? _streamingAssistant;
+    private long _lastNovelId;
+    private int? _lastChapterNumber;
+    private string _persistedLastSessionId = string.Empty;
+
+    private string SelectedModelLabel
+    {
+        get
+        {
+            var m = Models.FirstOrDefault(x => x.Key == SelectedModelKey) ?? Models.FirstOrDefault();
+            return m is null ? "未配置模型" : m.ModelName;
+        }
+    }
+
+    private IReadOnlyList<SlashCommandPayload> FilteredSlashCommands
+    {
+        get
+        {
+            if (!DraftInput.StartsWith('/')) return Array.Empty<SlashCommandPayload>();
+            var q = DraftInput[1..].Trim();
+            if (string.IsNullOrEmpty(q)) return SlashCommands;
+            return SlashCommands.Where(c => c.Name.Contains(q, StringComparison.OrdinalIgnoreCase)).ToArray();
+        }
+    }
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        _chatStartedSub = App.Runtime.Events.Subscribe("chat:started", HandleChatStarted);
+        _sessionCreatedSub = App.Runtime.Events.Subscribe<SessionDetailPayload>("chat:session_created", detail =>
+        {
+            App.PostUi(() =>
+            {
+                SessionId = detail.SessionId;
+                SessionTitle = string.IsNullOrWhiteSpace(detail.Title) ? "新对话" : detail.Title;
+            });
+        });
+        _titleUpdatedSub = App.Runtime.Events.Subscribe("chat:title_updated", HandleTitleUpdated);
+        App.ToolApprovalResolved += HandleExternalToolApprovalResolved;
+
+        _signalSubs.Add(App.ActiveNovelIdCell.Subscribe(novelId =>
+        {
+            if (novelId != _lastNovelId)
+            {
+                _lastNovelId = novelId;
+                _lastChapterNumber = App.ActiveChapterNumber;
+                ResetSessionForNovelSwitch();
+                _ = LoadNovelContextAsync(novelId);
+            }
+        }));
+        _signalSubs.Add(App.ActiveTabIdCell.Subscribe(tabId =>
+        {
+            var novelId = App.ActiveNovelIdCell.Peek();
+            var chNum = App.ActiveChapterNumber;
+            if (chNum != _lastChapterNumber)
+            {
+                _lastChapterNumber = chNum;
+                _ = LoadChapterCoverageAsync(novelId, chNum, refresh: false);
+            }
+        }));
+        _signalSubs.Add(App.ReferenceRefreshKeyCell.Subscribe(rev =>
+        {
+            _ = LoadChapterCoverageAsync(App.ActiveNovelIdCell.Peek(), App.ActiveChapterNumber, refresh: true);
+        }));
+        _signalSubs.Add(App.PlanVersionCell.Subscribe(rev =>
+        {
+            _ = LoadChapterCoverageAsync(App.ActiveNovelIdCell.Peek(), App.ActiveChapterNumber, refresh: true);
+        }));
+        _signalSubs.Add(App.LlmModelsVersionCell.Subscribe(rev =>
+        {
+            _ = ReloadModelsAsync();
+        }));
+
+        _ = InitializeChatMetaAsync();
+    }
+
+    protected override void OnUnmount()
+    {
+        _chatStartedSub?.Dispose();
+        _sessionCreatedSub?.Dispose();
+        _titleUpdatedSub?.Dispose();
+        _activeTurnSub?.Dispose();
+        _activeRequestCts?.Cancel();
+        _activeRequestCts?.Dispose();
+        App.ToolApprovalResolved -= HandleExternalToolApprovalResolved;
+        foreach (var sub in _signalSubs)
+        {
+            sub.Dispose();
+        }
+        _signalSubs.Clear();
+        base.OnUnmount();
+    }
+
+    protected override void AdoptProps(Component other)
+    {
+        base.AdoptProps(other);
+        if (other is ChatPanel next)
+        {
+            Width = next.Width;
+        }
+    }
+
+    private void ResetSessionForNovelSwitch()
+    {
+        _activeRequestCts?.Cancel();
+        _activeTurnSub?.Dispose();
+        _activeTurnSub = null;
+        _streamingAssistant = null;
+        App.PostUi(() =>
+        {
+            SessionId = string.Empty;
+            SessionTitle = "新对话";
+            TokenUsageText = string.Empty;
+            CompressionStatus = string.Empty;
+            Messages = [];
+            ShowHistory = false;
+            IsStreaming = false;
+        });
+    }
+
+    private void HandleExternalToolApprovalResolved(string toolId, bool approved)
+    {
+        var changed = false;
+        foreach (var msg in Messages)
+        {
+            var tc = msg.ToolCalls.FirstOrDefault(t => t.ToolId == toolId);
+            if (tc is not null && !tc.ApprovalResolved)
+            {
+                tc.ApprovalResolved = true;
+                tc.Phase = approved ? "completed" : "rejected";
+                tc.Success = approved;
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            Messages = Messages.ToList();
+        }
+    }
+
+    private void HandleTitleUpdated(object? payload)
+    {
+        if (payload is null) return;
+        try
+        {
+            var json = JsonSerializer.SerializeToElement(payload);
+            var sid = json.TryGetProperty("session_id", out var sp) ? sp.GetString() : null;
+            var title = json.TryGetProperty("title", out var tp) ? tp.GetString() : null;
+            if (!string.IsNullOrWhiteSpace(title) &&
+                (string.IsNullOrWhiteSpace(sid) || string.Equals(sid, SessionId, StringComparison.Ordinal)))
+            {
+                App.PostUi(() => SessionTitle = title);
+            }
+        }
+        catch (Exception ex)
+        {
+            DesktopLaunchLog.Write("HandleTitleUpdated parse error.", ex);
+        }
+    }
+
+    private async Task ReloadModelsAsync()
+    {
+        try
+        {
+            var models = await App.Runtime.Llm.GetModelsAsync(CancellationToken.None);
+            App.PostUi(() =>
+            {
+                Models = models;
+                if (string.IsNullOrWhiteSpace(SelectedModelKey) || !models.Any(m => m.Key == SelectedModelKey))
+                {
+                    SelectedModelKey = models.FirstOrDefault()?.Key ?? string.Empty;
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            DesktopLaunchLog.Write("ReloadModelsAsync failed.", ex);
+        }
+    }
+
+    private async Task InitializeChatMetaAsync()
+    {
+        try
+        {
+            var settings = await App.Runtime.Settings.GetSettingsAsync(CancellationToken.None);
+            var models = await App.Runtime.Llm.GetModelsAsync(CancellationToken.None);
+            _persistedLastSessionId = settings.LastSessionId ?? string.Empty;
+
+            App.PostUi(() =>
+            {
+                Models = models;
+                SelectedModelKey = !string.IsNullOrWhiteSpace(settings.SelectedModelKey)
+                    ? settings.SelectedModelKey
+                    : models.FirstOrDefault()?.Key ?? string.Empty;
+                ReasoningEffort = string.IsNullOrWhiteSpace(settings.ReasoningEffort) ? "medium" : settings.ReasoningEffort;
+                ApprovalMode = string.IsNullOrWhiteSpace(settings.ApprovalMode) ? "manual" : settings.ApprovalMode;
+            });
+
+            _lastNovelId = App.ActiveNovelIdCell.Peek();
+            await LoadNovelContextAsync(_lastNovelId);
+        }
+        catch (Exception ex)
+        {
+            DesktopLaunchLog.Write("InitializeChatMetaAsync failed.", ex);
+        }
+    }
+
+    private async Task LoadNovelContextAsync(long novelId)
+    {
+        if (novelId <= 0)
+        {
+            App.PostUi(() =>
+            {
+                SlashCommands = Array.Empty<SlashCommandPayload>();
+                Sessions = Array.Empty<SessionMetaPayload>();
+                Coverage = null;
+            });
+            return;
+        }
+
+        try
+        {
+            var cmds = await App.Runtime.Skills.ListSlashCommandsAsync(new ListSlashCommandsPayload(novelId), CancellationToken.None);
+            var sessions = await App.Runtime.Chat.GetSessionsAsync(new GetSessionsPayload(novelId, 1, 20, string.Empty), CancellationToken.None);
+            App.PostUi(() =>
+            {
+                SlashCommands = cmds;
+                Sessions = sessions.Items;
+            });
+
+            // W1-06：若目标作品存在匹配的上次会话则自动恢复（不串书）
+            if (string.IsNullOrWhiteSpace(SessionId) && !string.IsNullOrWhiteSpace(_persistedLastSessionId))
+            {
+                if (sessions.Items.Any(s => string.Equals(s.SessionId, _persistedLastSessionId, StringComparison.Ordinal)))
+                {
+                    await LoadSessionCoreAsync(_persistedLastSessionId);
+                }
+            }
+
+            await LoadChapterCoverageAsync(novelId, App.ActiveChapterNumber, refresh: false);
+        }
+        catch (Exception ex)
+        {
+            DesktopLaunchLog.Write("LoadNovelContextAsync failed.", ex);
+        }
+    }
+
+    private async Task LoadChapterCoverageAsync(long novelId, int? chapterNumber, bool refresh)
+    {
+        if (novelId <= 0 || chapterNumber is null)
+        {
+            App.PostUi(() => Coverage = null);
+            return;
+        }
+
+        try
+        {
+            var cov = await App.Runtime.ChapterCorpusCoverage.ComputeCoverageAsync(
+                new GetChapterCorpusCoveragePayload(novelId, chapterNumber, refresh),
+                CancellationToken.None);
+            App.PostUi(() => Coverage = cov);
+        }
+        catch (Exception ex)
+        {
+            DesktopLaunchLog.Write("LoadChapterCoverageAsync failed.", ex);
+            App.PostUi(() => Coverage = null);
+        }
+    }
+
+    private void RefreshCoverageNow(PointerEvent e)
+    {
+        _ = LoadChapterCoverageAsync(App.ActiveNovelIdCell.Peek(), App.ActiveChapterNumber, refresh: true);
+    }
+
+    private void OnDraftChanged(string value)
+    {
+        DraftInput = value;
+        ShowSlashMenu = value.StartsWith('/') && !value.Contains(' ') && !value.Contains('\n');
+    }
+
+    private void ApplySlashCommand(string name)
+    {
+        DraftInput = $"/{name} ";
+        ShowSlashMenu = false;
+    }
+
+    private void StartNewSession(PointerEvent _)
+    {
+        SessionId = string.Empty;
+        SessionTitle = "新对话";
+        TokenUsageText = string.Empty;
+        CompressionStatus = string.Empty;
+        Messages = [];
+        ShowHistory = false;
+    }
+
+    private async void ToggleHistory(PointerEvent _)
+    {
+        ShowHistory = !ShowHistory;
+        if (ShowHistory && App.ActiveNovelIdCell.Peek() > 0)
+        {
+            await RefreshSessionsAsync(HistorySearch);
+        }
+    }
+
+    private void OnHistorySearchChanged(string q)
+    {
+        HistorySearch = q;
+        _ = RefreshSessionsAsync(q);
+    }
+
+    private async Task RefreshSessionsAsync(string q)
+    {
+        var novelId = App.ActiveNovelIdCell.Peek();
+        if (novelId <= 0) return;
+        try
+        {
+            var page = await App.Runtime.Chat.GetSessionsAsync(new GetSessionsPayload(novelId, 1, 30, q), CancellationToken.None);
+            App.PostUi(() => Sessions = page.Items);
+        }
+        catch (Exception ex)
+        {
+            DesktopLaunchLog.Write("RefreshSessionsAsync failed.", ex);
+        }
+    }
+
+    private void LoadSession(string sessionId) => _ = LoadSessionCoreAsync(sessionId);
+
+    private async Task LoadSessionCoreAsync(string sessionId)
+    {
+        try
+        {
+            var detail = await App.Runtime.Chat.GetSessionAsync(sessionId, CancellationToken.None);
+            var rawMsgs = await App.Runtime.Chat.GetSessionMessagesAsync(sessionId, CancellationToken.None);
+            await App.Runtime.Settings.SetLastSessionAsync(sessionId, CancellationToken.None);
+            _persistedLastSessionId = sessionId;
+
+            var uiMsgs = ChatHistoryReplayer.Replay(rawMsgs);
+            App.PostUi(() =>
+            {
+                SessionId = detail.SessionId;
+                SessionTitle = string.IsNullOrWhiteSpace(detail.Title) ? "历史会话" : detail.Title;
+                TokenUsageText = FormatUsageSummary(detail.Usage);
+                Messages = uiMsgs;
+                ShowHistory = false;
+            });
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => App.Toasts.Error("加载历史会话失败", ex.Message));
+        }
+    }
+
+    private void QuickStartWrite(PointerEvent e)
+    {
+        _ = SendMessageTextAsync("按当前细纲直接开写本章正文。");
+    }
+
+    private void SelectChoiceOption(string optionText)
+    {
+        if (IsStreaming || string.IsNullOrWhiteSpace(optionText))
+        {
+            return;
+        }
+
+        _ = SendMessageTextAsync(optionText);
+    }
+
+    private async void AdvanceChapterPlan(PointerEvent _)
+    {
+        var novelId = App.ActiveNovelIdCell.Peek();
+        if (novelId <= 0) return;
+        try
+        {
+            await App.Runtime.Planning.AdvanceChapterPlanAsync(new AdvanceChapterPlanPayload(novelId), CancellationToken.None);
+            App.BumpPlanVersion();
+            App.PostUi(() => App.Toasts.Success("已推进本章计划"));
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => App.Toasts.Error("推进计划失败", ex.Message));
+        }
+    }
+
+    private void OpenCorpusArea(PointerEvent _)
+    {
+        App.SidebarPanelCell.Value = null;
+        App.ActivePanelCell.Value = "reference";
+    }
+
+    private void SendDraft(PointerEvent e)
+    {
+        var text = DraftInput.Trim();
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            DraftInput = string.Empty;
+            _ = SendMessageTextAsync(text);
+        }
+    }
+
+    private async Task SendMessageTextAsync(string text)
+    {
+        var novelId = App.ActiveNovelIdCell.Peek();
+        if (string.IsNullOrWhiteSpace(text) || IsStreaming)
+        {
+            return;
+        }
+
+        if (novelId <= 0)
+        {
+            App.Toasts.Warning("请先选择或创建一部小说");
+            return;
+        }
+
+        var model = Models.FirstOrDefault(m => m.Key == SelectedModelKey) ?? Models.FirstOrDefault();
+        if (model is null)
+        {
+            App.Toasts.Warning("尚未配置可用大模型", "请在「设置 → 大模型服务商」中填写 API Key。");
+            App.ShowSettingsCell.Value = true;
+            return;
+        }
+
+        var (providerName, modelId) = SplitModelKey(model);
+        var assistantMsg = new ChatUiMessage { Role = "assistant" };
+        _streamingAssistant = assistantMsg;
+
+        var nextList = Messages.ToList();
+        nextList.Add(new ChatUiMessage { Role = "user", Content = text });
+        nextList.Add(assistantMsg);
+        Messages = nextList;
+        ShowSlashMenu = false;
+        IsStreaming = true;
+
+        _activeRequestCts?.Dispose();
+        var requestCts = new CancellationTokenSource();
+        _activeRequestCts = requestCts;
+
+        try
+        {
+            var result = await App.Runtime.Chat.ChatAsync(
+                new ChatInputPayload(
+                    SessionId: SessionId,
+                    NovelId: novelId,
+                    Message: text,
+                    ProviderName: providerName,
+                    ModelId: modelId,
+                    ReasoningEffort: ReasoningEffort,
+                    ChapterNumber: App.ActiveChapterNumber),
+                requestCts.Token);
+
+            App.PostUi(() =>
+            {
+                SessionId = result.SessionId;
+                _persistedLastSessionId = result.SessionId;
+                if (string.IsNullOrWhiteSpace(assistantMsg.Content) && !string.IsNullOrWhiteSpace(result.FinalText))
+                {
+                    assistantMsg.Content = result.FinalText;
+                }
+
+                if (result.CorpusUsage is { Count: > 0 })
+                {
+                    assistantMsg.CorpusUsage.Clear();
+                    assistantMsg.CorpusUsage.AddRange(result.CorpusUsage);
+                }
+
+                Messages = Messages.ToList();
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            App.PostUi(() => App.Toasts.Info("已停止本轮生成"));
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() =>
+            {
+                assistantMsg.Error = ex.Message;
+                Messages = Messages.ToList();
+            });
+        }
+        finally
+        {
+            _activeTurnSub?.Dispose();
+            _activeTurnSub = null;
+            _streamingAssistant = null;
+            App.PostUi(() =>
+            {
+                IsStreaming = false;
+                CompressionStatus = string.Empty;
+            });
+        }
+    }
+
+    private void HandleChatStarted(object? payload)
+    {
+        if (payload is null) return;
+        var json = JsonSerializer.SerializeToElement(payload);
+        var turnId = json.TryGetProperty("turn_id", out var tProp) && tProp.TryGetInt32(out var tid) ? tid : 0;
+        var sid = json.TryGetProperty("session_id", out var sProp) ? sProp.GetString() : null;
+        if (!string.IsNullOrWhiteSpace(sid))
+        {
+            SessionId = sid;
+        }
+
+        if (turnId <= 0) return;
+        _activeTurnSub?.Dispose();
+        _activeTurnSub = App.Runtime.Events.Subscribe<AgentEventPayload>($"agent:{turnId}", HandleAgentEvent);
+    }
+
+    private void HandleAgentEvent(AgentEventPayload ev)
+    {
+        var msg = _streamingAssistant;
+        if (msg is null) return;
+
+        // W1-05：严格按 SubTaskId 隔离主回复与子 Agent 流
+        if (!string.IsNullOrWhiteSpace(ev.SubTaskId))
+        {
+            HandleSubagentEvent(msg, ev);
+            Messages = Messages.ToList();
+            return;
+        }
+
+        switch (ev.Type)
+        {
+            case 0: // Thinking
+                if (!string.IsNullOrEmpty(ev.Data))
+                {
+                    msg.Thinking += ev.Data;
+                }
+                break;
+            case 2: // Content
+                if (!string.IsNullOrEmpty(ev.Data))
+                {
+                    msg.Content += ev.Data;
+                }
+                break;
+            case 3: // ToolCall / Approval
+                UpsertToolCall(msg.ToolCalls, ev, openDiffIfEdit: true);
+                break;
+            case 4: // Token Usage
+                var usageSummary = FormatUsageSummary(ev.Usage);
+                if (!string.IsNullOrWhiteSpace(usageSummary))
+                {
+                    TokenUsageText = usageSummary;
+                }
+                break;
+            case 5: // Error
+                msg.Error = ev.Error ?? ev.Data ?? "生成发生错误";
+                break;
+            case 6: // Compression
+                CompressionStatus = ev.CompressionPhase switch
+                {
+                    "started" or "running" => "正在压缩上下文...",
+                    "completed" or "done" => string.Empty,
+                    _ => ev.Summary ?? string.Empty
+                };
+                break;
+        }
+
+        Messages = Messages.ToList();
+    }
+
+    private void HandleSubagentEvent(ChatUiMessage parentMsg, AgentEventPayload ev)
+    {
+        var subId = ev.SubTaskId!;
+        var sub = parentMsg.Subagents.FirstOrDefault(s => s.SubTaskId == subId);
+        if (sub is null)
+        {
+            var inferredType = subId.Contains("review", StringComparison.OrdinalIgnoreCase)
+                ? "review"
+                : subId.Contains("memory", StringComparison.OrdinalIgnoreCase)
+                    ? "memory"
+                    : "subagent";
+            sub = new ChatSubagentItem
+            {
+                SubTaskId = subId,
+                AgentType = inferredType
+            };
+            parentMsg.Subagents.Add(sub);
+        }
+
+        switch (ev.Type)
+        {
+            case 0:
+                if (!string.IsNullOrEmpty(ev.Data)) sub.Thinking += ev.Data;
+                break;
+            case 2:
+                if (!string.IsNullOrEmpty(ev.Data)) sub.Content += ev.Data;
+                break;
+            case 3:
+                UpsertToolCall(sub.ToolCalls, ev, openDiffIfEdit: false);
+                break;
+            case 5:
+                sub.Error = ev.Error ?? ev.Data ?? "子任务执行失败";
+                sub.Completed = true;
+                break;
+            case 1:
+                sub.Completed = true;
+                break;
+        }
+    }
+
+    private void UpsertToolCall(List<ChatToolItem> list, AgentEventPayload ev, bool openDiffIfEdit)
+    {
+        var toolId = ev.ToolId ?? ev.ToolName ?? Guid.NewGuid().ToString("N");
+        var existing = list.FirstOrDefault(t => t.ToolId == toolId);
+        var (approvalType, approvalDetail) = ChatHistoryReplayer.ExtractApprovalSummary(ev.Metadata);
+
+        if (existing is null)
+        {
+            existing = new ChatToolItem
+            {
+                ToolId = toolId,
+                ToolName = ev.ToolName ?? "tool",
+                Phase = ev.Phase ?? "executing",
+                DisplayText = ev.DisplayText ?? ev.ToolName ?? "工具调用",
+                Success = ev.Success,
+                ApprovalType = approvalType,
+                ApprovalDetail = approvalDetail,
+                ApprovalResolved = ev.Phase == "auto_approved"
+            };
+            list.Add(existing);
+        }
+        else
+        {
+            if (!string.IsNullOrWhiteSpace(ev.Phase)) existing.Phase = ev.Phase;
+            if (!string.IsNullOrWhiteSpace(ev.DisplayText)) existing.DisplayText = ev.DisplayText;
+            if (ev.Success.HasValue) existing.Success = ev.Success;
+            if (!string.IsNullOrWhiteSpace(approvalType)) existing.ApprovalType = approvalType;
+            if (!string.IsNullOrWhiteSpace(approvalDetail)) existing.ApprovalDetail = approvalDetail;
+            if (ev.Phase == "auto_approved") existing.ApprovalResolved = true;
+        }
+
+        // 文件写入手动审批：自动在主编辑器区打开内联 DiffEditor 标签页
+        if (openDiffIfEdit && ev.Phase == "awaiting_approval" && ev.Metadata is not null)
+        {
+            TryOpenApprovalDiffTab(toolId, ev.Metadata);
+        }
+    }
+
+    private void TryOpenApprovalDiffTab(string toolId, IReadOnlyDictionary<string, object?> metadata)
+    {
+        try
+        {
+            var json = JsonSerializer.SerializeToElement(metadata);
+            if (!json.TryGetProperty("approval_type", out var typeProp) ||
+                typeProp.GetString() != "file_edit")
+            {
+                return;
+            }
+
+            if (!json.TryGetProperty("payload", out var payload))
+            {
+                return;
+            }
+
+            var path = payload.TryGetProperty("path", out var p) ? p.GetString() ?? string.Empty : string.Empty;
+            var title = payload.TryGetProperty("title", out var t) ? t.GetString() ?? path : path;
+            var original = payload.TryGetProperty("original", out var o) ? o.GetString() ?? string.Empty : string.Empty;
+            var modified = payload.TryGetProperty("modified", out var m) ? m.GetString() ?? string.Empty : string.Empty;
+            var reason = payload.TryGetProperty("reason", out var r) ? r.GetString() ?? string.Empty : string.Empty;
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                App.OpenDiffTab(path, title, original, modified, toolId, reason);
+            }
+        }
+        catch (Exception ex)
+        {
+            DesktopLaunchLog.Write("TryOpenApprovalDiffTab failed.", ex);
+        }
+    }
+
+    private void UpdateToolFeedback(ChatToolItem tc, string value)
+    {
+        tc.FeedbackInput = value;
+        Messages = Messages.ToList();
+    }
+
+    private async void SubmitToolApproval(ChatToolItem tc, bool approved)
+    {
+        try
+        {
+            await App.Runtime.Approvals.CompleteAsync(
+                new ToolApprovalDecisionPayload(tc.ToolId, approved, tc.FeedbackInput.Trim()),
+                CancellationToken.None);
+            App.PostUi(() =>
+            {
+                tc.ApprovalResolved = true;
+                tc.Phase = approved ? "completed" : "rejected";
+                tc.Success = approved;
+                tc.FeedbackInput = string.Empty;
+                App.CloseTab("diff:" + tc.ToolId);
+                Messages = Messages.ToList();
+            });
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => App.Toasts.Error("审批提交失败", ex.Message));
+        }
+    }
+
+    private async void CancelCurrentChat(PointerEvent _)
+    {
+        _activeRequestCts?.Cancel();
+        if (string.IsNullOrWhiteSpace(SessionId)) return;
+        try
+        {
+            await App.Runtime.Chat.CancelChatAsync(SessionId, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => App.Toasts.Warning("停止请求提示", ex.Message));
+        }
+    }
+
+    private async void CompressContext(PointerEvent _)
+    {
+        if (string.IsNullOrWhiteSpace(SessionId) || IsStreaming) return;
+        var model = Models.FirstOrDefault(m => m.Key == SelectedModelKey) ?? Models.FirstOrDefault();
+        if (model is null) return;
+        var (providerName, modelId) = SplitModelKey(model);
+        try
+        {
+            await App.Runtime.Chat.CompressContextAsync(
+                new CompressInputPayload(SessionId, providerName, modelId),
+                CancellationToken.None);
+            App.PostUi(() => App.Toasts.Success("已完成上下文压缩"));
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => App.Toasts.Error("压缩上下文失败", ex.Message));
+        }
+    }
+
+    private async void CycleModel(PointerEvent _)
+    {
+        if (Models.Count == 0) return;
+        var idx = -1;
+        for (var i = 0; i < Models.Count; i++)
+        {
+            if (Models[i].Key == SelectedModelKey) { idx = i; break; }
+        }
+
+        var next = Models[(idx + 1) % Models.Count];
+        SelectedModelKey = next.Key;
+        try
+        {
+            await App.Runtime.Settings.SetSelectedModelAsync(next.Key, ReasoningEffort, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => App.Toasts.Error("保存模型选择失败", ex.Message));
+        }
+    }
+
+    private async void CycleReasoningEffort(PointerEvent _)
+    {
+        string[] levels = ["none", "low", "medium", "high"];
+        var idx = Array.IndexOf(levels, ReasoningEffort);
+        ReasoningEffort = levels[(idx + 1) % levels.Length];
+        try
+        {
+            await App.Runtime.Settings.SetReasoningEffortAsync(ReasoningEffort, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => App.Toasts.Error("保存推理强度失败", ex.Message));
+        }
+    }
+
+    private async void ToggleApprovalMode(PointerEvent _)
+    {
+        var previous = ApprovalMode;
+        var next = ApprovalMode == "auto" ? "manual" : "auto";
+        ApprovalMode = next;
+        try
+        {
+            await App.Runtime.Settings.SetApprovalModeAsync(next, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() =>
+            {
+                ApprovalMode = previous;
+                App.Toasts.Error("切换审批模式失败（已恢复原模式）", ex.Message);
+            });
+        }
+    }
+
+    private void ToggleThinking(string id)
+    {
+        var copy = new HashSet<string>(ExpandedThinking);
+        if (!copy.Add(id)) copy.Remove(id);
+        ExpandedThinking = copy;
+    }
+
+    private void ToggleSubagent(string key)
+    {
+        var copy = new HashSet<string>(ExpandedSubagents);
+        if (!copy.Add(key)) copy.Remove(key);
+        ExpandedSubagents = copy;
+    }
+
+    private static (string ProviderName, string ModelId) SplitModelKey(AvailableModelPayload model)
+        => LlmModelKey.Split(model);
+
+    private static string FormatUsageSummary(JsonElement? usage)
+    {
+        if (usage is not { ValueKind: JsonValueKind.Object } el)
+        {
+            return string.Empty;
+        }
+
+        var total = el.TryGetProperty("total_tokens", out var t) && t.TryGetInt32(out var tv) ? tv : 0;
+        var pct = el.TryGetProperty("context_percent", out var p) && p.TryGetDouble(out var pv) ? pv : 0;
+        if (total <= 0)
+        {
+            return string.Empty;
+        }
+
+        return pct > 0 ? $"{total / 1000.0:F1}k ({Math.Round(pct)}%)" : $"{total / 1000.0:F1}k tok";
+    }
+
+    private static string ToolCardClass(ChatToolItem tc) => tc.Phase switch
+    {
+        "awaiting_approval" => "rounded-lg border border-tool-amber-border bg-tool-amber px-2.5 py-2",
+        "failed" or "rejected" => "rounded-lg border border-tool-red-border bg-tool-red px-2.5 py-2",
+        "completed" or "auto_approved" => "rounded-lg border border-tool-green-border bg-tool-green px-2.5 py-2",
+        _ => "rounded-lg border border-tool-blue-border bg-tool-blue px-2.5 py-2"
+    };
+
+    private static string ToolPhaseLabel(string phase, bool? success) => phase switch
+    {
+        "awaiting_approval" => "等待确认",
+        "auto_approved" => "已自动批准",
+        "completed" => success == false ? "失败" : "完成",
+        "failed" => "失败",
+        "rejected" => "已拒绝",
+        _ => "执行中"
+    };
+}

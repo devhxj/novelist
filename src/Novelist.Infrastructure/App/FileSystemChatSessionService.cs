@@ -359,7 +359,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
         // 语料注入是增强能力而非回合前置条件：检索失败时降级为无语料模式继续回合，绝不吞掉用户输入。
         ChapterCorpusInjection? corpusInjection = null;
         string? corpusInjectionError = null;
-        if (normalized.ChapterNumber is not null && _referenceAnchors is not null && _planning is not null)
+        if (normalized.ChapterNumber is not null && _referenceAnchors is not null && (_planning is not null || _chapterContent is not null))
         {
             try
             {
@@ -2098,9 +2098,37 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
         int chapterNumber,
         CancellationToken cancellationToken)
     {
-        var plans = await _planning!.GetChapterPlansAsync(novelId, cancellationToken);
-        var plan = plans.FirstOrDefault(candidate => string.Equals(candidate.Scope, "next", StringComparison.Ordinal));
-        if (plan is null || string.IsNullOrWhiteSpace(plan.Content))
+        // W1-02：优先读取当前章唯一细纲真值 outlines/{chapterNumber:D3}.md，缺失或为空时降级读取滚动 next 计划。
+        string? planContent = null;
+        if (chapterNumber > 0 && _chapterContent is not null)
+        {
+            var outlinePath = $"outlines/{chapterNumber:D3}.md";
+            try
+            {
+                var outline = await _chapterContent.GetContentAsync(novelId, outlinePath, cancellationToken);
+                if (!string.IsNullOrWhiteSpace(outline))
+                {
+                    planContent = outline;
+                }
+            }
+            catch (InvalidContentPathException)
+            {
+                // 降级读取 next 计划。
+            }
+            catch (FileNotFoundException)
+            {
+                // 降级读取 next 计划。
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(planContent) && _planning is not null)
+        {
+            var plans = await _planning.GetChapterPlansAsync(novelId, cancellationToken);
+            var plan = plans.FirstOrDefault(candidate => string.Equals(candidate.Scope, "next", StringComparison.Ordinal));
+            planContent = plan?.Content;
+        }
+
+        if (string.IsNullOrWhiteSpace(planContent))
         {
             return null;
         }
@@ -2115,7 +2143,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
         }
 
         // T9：结构化需求代替"截断 160 字文本"当 query（duty 词表见 CorpusNeedBuilder）。
-        var need = CorpusNeedBuilder.FromPlanText(plan.Content);
+        var need = CorpusNeedBuilder.FromPlanText(planContent);
         var page = await _referenceAnchors.SearchMaterialsAsync(
             new SearchReferenceMaterialsPayload(
                 novelId,

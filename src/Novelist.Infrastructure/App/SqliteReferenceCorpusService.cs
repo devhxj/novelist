@@ -35,6 +35,7 @@ private const int TextSemanticRouteScanLimit = 2048;
     private readonly IEmbeddingClient _embeddings;
     private readonly ISqliteVecTableProvisioner? _techniqueVectorProvisioner;
     private readonly ISqliteVecQueryProvider? _techniqueVectorQueryProvider;
+    private readonly Action? _onMaintenanceScheduled;
     private readonly SemaphoreSlim _mutex = new(1, 1);
 
     public SqliteReferenceCorpusService(
@@ -42,13 +43,15 @@ private const int TextSemanticRouteScanLimit = 2048;
         IEmbeddingConfigurationService? embeddingConfiguration = null,
         IEmbeddingClient? embeddings = null,
         ISqliteVecTableProvisioner? techniqueVectorProvisioner = null,
-        ISqliteVecQueryProvider? techniqueVectorQueryProvider = null)
+        ISqliteVecQueryProvider? techniqueVectorQueryProvider = null,
+        Action? onMaintenanceScheduled = null)
     {
         _options = options ?? new AppInitializationOptions();
         _embeddingConfiguration = embeddingConfiguration ?? new NullEmbeddingConfigurationService();
         _embeddings = embeddings ?? new HybridEmbeddingClient();
         _techniqueVectorProvisioner = techniqueVectorProvisioner;
         _techniqueVectorQueryProvider = techniqueVectorQueryProvider;
+        _onMaintenanceScheduled = onMaintenanceScheduled;
     }
 
 public async ValueTask<PageResultPayload<ReferenceCorpusCandidatePayload>> SearchCandidatesAsync(
@@ -441,13 +444,15 @@ public async ValueTask<ReferenceCorpusTechniqueVectorIndexBackfillPayload> Backf
  // 之后不会再有第二次机会纠正。未声明时必须在这里实测，付一次探测费用换任务身份可信。
  var dimensions = await EmbeddingWidth.ResolveAsync(_embeddings, embeddingOptions, cancellationToken);
  var scheduler = new SqliteReferenceCorpusTechniqueVectorMaintenanceScheduler(databasePath);
- return await scheduler.EnqueueAsync(
+ var job = await scheduler.EnqueueAsync(
  input,
  embeddingOptions.ProviderKey,
  embeddingOptions.ModelId,
  dimensions,
  DateTimeOffset.UtcNow,
  cancellationToken);
+ _onMaintenanceScheduled?.Invoke();
+ return job;
  }
 
  public async ValueTask<ReferenceCorpusTechniqueVectorMaintenancePumpResultPayload> PumpTechniqueVectorMaintenanceAsync(

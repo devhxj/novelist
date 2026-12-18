@@ -2,23 +2,31 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using Novelist.Contracts.App;
 using Novelist.Core.App;
+using Novelist.Core.Bridge;
+using Novelist.Core.Diagnostics;
 
 namespace Novelist.Infrastructure.App;
 
 public sealed class ReferenceMaterializationWorker : IAsyncDisposable
 {
     private static readonly TimeSpan DefaultLeaseDuration = TimeSpan.FromMinutes(10);
-    private static readonly TimeSpan DefaultIdleDelay = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan DefaultIdleDelay = TimeSpan.FromSeconds(30);
     private readonly IReferenceCorpusDatabasePathResolver _databasePathResolver;
     private readonly IReferenceMaterializationQualifier _qualifier;
     private readonly IReferenceChapterMaterialExtractor? _chapterMaterialExtractor;
     private readonly IReferenceMaterializationEmbedder _embedder;
     private readonly ReferenceMaterializationVectorIndexer _indexer;
+    private readonly IBridgeEventSink? _events;
+    private readonly IReferenceCorpusAnalysisScheduler? _analysisScheduler;
+    private readonly Action? _wakeAnalysisWorker;
     private readonly string _workerId;
     private readonly TimeSpan _leaseDuration;
     private readonly TimeSpan _idleDelay;
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly SemaphoreSlim _pumpGate = new(1, 1);
+    private readonly SemaphoreSlim _wakeup = new(0, 1);
+    private string? _lastLoopErrorKey;
+    private DateTimeOffset _lastLoopErrorLoggedAt;
 
     // 受控并发（M1）：起步 2，连续无故障推进则 +1，上限 4；任一章失败立即 -1
     //（下限 1）并进入冷却，避免在限流边缘来回抖动。
@@ -54,13 +62,19 @@ public sealed class ReferenceMaterializationWorker : IAsyncDisposable
         string? workerId = null,
         TimeSpan? leaseDuration = null,
         TimeSpan? idleDelay = null,
-        IReferenceChapterMaterialExtractor? chapterMaterialExtractor = null)
+        IReferenceChapterMaterialExtractor? chapterMaterialExtractor = null,
+        IBridgeEventSink? events = null,
+        IReferenceCorpusAnalysisScheduler? analysisScheduler = null,
+        Action? wakeAnalysisWorker = null)
     {
         _databasePathResolver = databasePathResolver ?? throw new ArgumentNullException(nameof(databasePathResolver));
         _qualifier = qualifier ?? throw new ArgumentNullException(nameof(qualifier));
         _embedder = embedder ?? throw new ArgumentNullException(nameof(embedder));
         _indexer = indexer ?? throw new ArgumentNullException(nameof(indexer));
         _chapterMaterialExtractor = chapterMaterialExtractor;
+        _events = events;
+        _analysisScheduler = analysisScheduler;
+        _wakeAnalysisWorker = wakeAnalysisWorker;
         _workerId = string.IsNullOrWhiteSpace(workerId)
             ? $"materialization-worker:{Environment.ProcessId}:{Guid.NewGuid():N}"
             : workerId;
@@ -78,6 +92,28 @@ public sealed class ReferenceMaterializationWorker : IAsyncDisposable
     }
 
     public bool IsRunning => _loopTask is { IsCompleted: false };
+
+    public void NotifyWorkAvailable()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            if (_wakeup.CurrentCount == 0)
+            {
+                _wakeup.Release();
+            }
+        }
+        catch (SemaphoreFullException)
+        {
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
 
     public async ValueTask StartAsync(CancellationToken cancellationToken = default)
     {
@@ -218,8 +254,15 @@ public sealed class ReferenceMaterializationWorker : IAsyncDisposable
         var claim = await store.ClaimCurrentBatchAsync(runId, _workerId, _leaseDuration, cancellationToken);
         if (claim is null)
         {
-            return await store.PromoteIfReadyAsync(runId, cancellationToken);
+            var promotedWithoutClaim = await store.PromoteIfReadyAsync(runId, cancellationToken);
+            if (promotedWithoutClaim)
+            {
+                await OnRunPromotedAsync(store, runId, cancellationToken);
+            }
+            return promotedWithoutClaim;
         }
+
+        await EmitProgressAsync(store, claim.RunId, "batch_running", cancellationToken);
 
         using var leaseLost = new CancellationTokenSource();
         using var heartbeatStop = new CancellationTokenSource();
@@ -290,7 +333,19 @@ public sealed class ReferenceMaterializationWorker : IAsyncDisposable
             await store.ReleaseBatchLeaseAsync(claim, cancellationToken);
             if (indexed.NextBatchIndex is null)
             {
-                await store.PromoteIfReadyAsync(claim.RunId, cancellationToken);
+                var promoted = await store.PromoteIfReadyAsync(claim.RunId, cancellationToken);
+                if (promoted)
+                {
+                    await OnRunPromotedAsync(store, claim.RunId, cancellationToken);
+                }
+                else
+                {
+                    await EmitProgressAsync(store, claim.RunId, "batch_completed", cancellationToken);
+                }
+            }
+            else
+            {
+                await EmitProgressAsync(store, claim.RunId, "batch_completed", cancellationToken);
             }
             return true;
         }
@@ -310,6 +365,7 @@ public sealed class ReferenceMaterializationWorker : IAsyncDisposable
                 return false;
             }
             await store.FailCurrentBatchAsync(claim, exception.ErrorCode, Sanitize(exception.Message), CancellationToken.None);
+            await EmitProgressAsync(store, claim.RunId, "batch_failed", CancellationToken.None);
             return true;
         }
         catch (Exception exception)
@@ -323,6 +379,7 @@ public sealed class ReferenceMaterializationWorker : IAsyncDisposable
                 ReferenceMaterializationErrorCodes.LlmRequestFailed,
                 Sanitize(exception.Message),
                 CancellationToken.None);
+            await EmitProgressAsync(store, claim.RunId, "batch_failed", CancellationToken.None);
             return true;
         }
         finally
@@ -357,24 +414,34 @@ public sealed class ReferenceMaterializationWorker : IAsyncDisposable
 
     private async Task RunLoopAsync(CancellationToken cancellationToken)
     {
+        var consecutiveErrors = 0;
         while (!cancellationToken.IsCancellationRequested)
         {
             try
             {
-                if (!await PumpOnceAsync(cancellationToken))
+                if (await PumpOnceAsync(cancellationToken))
                 {
-                    await Task.Delay(_idleDelay, cancellationToken);
+                    consecutiveErrors = 0;
+                }
+                else
+                {
+                    consecutiveErrors = 0;
+                    await _wakeup.WaitAsync(_idleDelay, cancellationToken);
                 }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 break;
             }
-            catch
+            catch (Exception ex)
             {
+                consecutiveErrors++;
+                LogLoopFailure(ex);
+                var backoffMs = Math.Min(60_000, 1_000 * (1 << Math.Min(consecutiveErrors - 1, 6)));
+                var delay = TimeSpan.FromMilliseconds(Math.Max(backoffMs, Math.Min(_idleDelay.TotalMilliseconds, 5_000)));
                 try
                 {
-                    await Task.Delay(_idleDelay, cancellationToken);
+                    await _wakeup.WaitAsync(delay, cancellationToken);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -382,6 +449,100 @@ public sealed class ReferenceMaterializationWorker : IAsyncDisposable
                 }
             }
         }
+    }
+
+    private async ValueTask OnRunPromotedAsync(
+        SqliteReferenceMaterializationRunStore store,
+        string runId,
+        CancellationToken cancellationToken)
+    {
+        var l2Queued = false;
+        if (_analysisScheduler is not null)
+        {
+            try
+            {
+                var snapshot = await store.ReadRunProgressSnapshotAsync(runId, cancellationToken);
+                if (snapshot is not null)
+                {
+                    await _analysisScheduler.EnqueueAsync(
+                        new EnqueueReferenceCorpusAnalysisJobPayload(
+                            RunId: $"mat-l2-feature:{runId}",
+                            NovelId: snapshot.NovelId,
+                            AnchorId: snapshot.AnchorId,
+                            JobKind: ReferenceCorpusAnalysisJobKinds.FeatureAnalysis,
+                            Scope: ReferenceCorpusNodeTypes.Sentence,
+                            PriorityClass: ReferenceCorpusAnalysisPriorityClasses.Normal,
+                            PriorityValue: 100),
+                        cancellationToken);
+                    l2Queued = true;
+                    _wakeAnalysisWorker?.Invoke();
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // L2 特征/标本分析属于增强联动：失败仅记录告警，绝不回滚或污染已晋升的 L1 材料化结果。
+                AppLog.Warning($"Auto-enqueue L2 feature analysis after materialization run '{runId}' skipped: {ex.Message}", ex);
+            }
+        }
+
+        await EmitProgressAsync(store, runId, l2Queued ? "l1_promoted_l2_queued" : "l1_promoted", cancellationToken);
+    }
+
+    private async ValueTask EmitProgressAsync(
+        SqliteReferenceMaterializationRunStore store,
+        string runId,
+        string stage,
+        CancellationToken cancellationToken)
+    {
+        if (_events is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var snapshot = await store.ReadRunProgressSnapshotAsync(runId, cancellationToken);
+            if (snapshot is null)
+            {
+                return;
+            }
+
+            var activeCount = await store.CountActiveRunsAsync(cancellationToken);
+            await _events.EmitAsync(
+                "corpus:materialization_progress",
+                new ReferenceMaterializationProgressEventPayload(
+                    snapshot.NovelId,
+                    snapshot.AnchorId,
+                    snapshot.RunId,
+                    snapshot.Status,
+                    stage,
+                    snapshot.ProcessedChapters,
+                    snapshot.TotalChapters,
+                    snapshot.AcceptedCount,
+                    snapshot.ReviewCount,
+                    snapshot.VectorCount,
+                    activeCount,
+                    snapshot.LastErrorMessage),
+                cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            AppLog.Warning($"Failed to emit corpus:materialization_progress for run '{runId}': {ex.Message}", ex);
+        }
+    }
+
+    private void LogLoopFailure(Exception exception)
+    {
+        var key = $"{exception.GetType().FullName}:{exception.Message}";
+        var now = DateTimeOffset.UtcNow;
+        if (string.Equals(_lastLoopErrorKey, key, StringComparison.Ordinal) && now - _lastLoopErrorLoggedAt < TimeSpan.FromMinutes(10))
+        {
+            return;
+        }
+
+        _lastLoopErrorKey = key;
+        _lastLoopErrorLoggedAt = now;
+        AppLog.Error($"Materialization worker loop failed (worker '{_workerId}').", exception);
     }
 
     private int CurrentConcurrency()

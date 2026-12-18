@@ -1,0 +1,831 @@
+using System.Text.Json;
+using AwAUI.Shadcn;
+using AwAUI.UI;
+using Novelist.App.Desktop;
+using Novelist.App.UI.Theme;
+using Novelist.Contracts.App;
+
+namespace Novelist.App.UI.State;
+
+public enum RootViewMode
+{
+    Loading,
+    Init,
+    Workspace,
+    Error
+}
+
+public sealed record StartupErrorInfo(string Title, string Message, string? Detail);
+
+public sealed record EditorTabState(
+    string Id,
+    string Kind, // "file" | "diff"
+    string Path,
+    string Title,
+    string Content,
+    bool IsDirty,
+    string? SavedHash = null,
+    string ViewMode = "content", // "content" | "outline" | "preview" | "edit"
+    bool ReadOnly = false,
+    string? OutlineContent = null,
+    string? OutlineSavedHash = null,
+    bool IsOutlineDirty = false,
+    string? DiffOriginal = null,
+    string? DiffModified = null,
+    string? DiffToolId = null,
+    string? DiffReason = null,
+    string? ConflictIncoming = null,
+    string? ConflictTarget = null);
+
+public sealed record PendingSearchHighlight(string Path, int MatchPos, int MatchLen);
+
+public sealed record EntityNavigationIntent(string Panel, long EntityId, string Query = "");
+
+public sealed record ConfirmDialogRequest(
+    string Title,
+    string Message,
+    Func<Task> OnConfirm,
+    string ConfirmLabel = "确认删除",
+    string CancelLabel = "取消",
+    bool IsDestructive = true);
+
+public sealed record DeletedChapterSnapshot(
+    long NovelId,
+    int ChapterNumber,
+    string Title,
+    string Content,
+    string OutlineContent);
+
+/// <summary>
+/// 兼具 AwAUI <see cref="State{T}"/> 细粒度渲染追踪与显式事件订阅的信号单元，
+/// 彻底替代依赖父组件重渲染才能触发的 <c>AdoptProps</c> 反模式。
+/// </summary>
+public sealed class AppSignal<T>(T initial)
+{
+    private readonly State<T> _cell = new(initial);
+
+    public event Action<T>? Changed;
+
+    public T Value
+    {
+        get => _cell.Value;
+        set
+        {
+            if (EqualityComparer<T>.Default.Equals(_cell.Peek(), value))
+            {
+                return;
+            }
+
+            _cell.Value = value;
+            Changed?.Invoke(value);
+        }
+    }
+
+    public T Peek() => _cell.Peek();
+
+    public IDisposable Subscribe(Action<T> listener, bool fireImmediately = false)
+    {
+        ArgumentNullException.ThrowIfNull(listener);
+        Changed += listener;
+        if (fireImmediately)
+        {
+            listener(_cell.Peek());
+        }
+
+        return new Subscription(this, listener);
+    }
+
+    private sealed class Subscription(AppSignal<T> owner, Action<T> listener) : IDisposable
+    {
+        private Action<T>? _listener = listener;
+
+        public void Dispose()
+        {
+            var current = Interlocked.Exchange(ref _listener, null);
+            if (current is not null)
+            {
+                owner.Changed -= current;
+            }
+        }
+    }
+}
+
+/// <summary>
+/// Novelist 根应用状态（基于 AwAUI 细粒度 <see cref="AppSignal{T}"/> 响应式单元）。
+/// </summary>
+public sealed class AppState
+{
+    private readonly DesktopAppRuntime _runtime;
+    private readonly IDisposable _corpusProgressSub;
+    private Window? _window;
+    private UIHost? _host;
+
+    public AppState(DesktopAppRuntime runtime)
+    {
+        _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
+        LoadLocalThemePreference();
+        _corpusProgressSub = _runtime.Events.Subscribe("corpus:materialization_progress", HandleCorpusProgressEvent);
+    }
+
+    private void HandleCorpusProgressEvent(object? payload)
+    {
+        if (payload is not ReferenceMaterializationProgressEventPayload ev)
+        {
+            return;
+        }
+
+        PostUi(() =>
+        {
+            MaterializationActiveCountCell.Value = Math.Max(0, ev.ActiveJobCount);
+            if (ev.Stage is "l1_promoted" or "l1_promoted_l2_queued" or "l2_feature_completed" or "l2_completed" ||
+                ev.Status == ReferenceMaterializationRunStates.Completed)
+            {
+                BumpReferenceRefresh();
+            }
+        });
+    }
+
+    public DesktopAppRuntime Runtime => _runtime;
+    public ToastStore Toasts { get; } = new();
+
+    public AppSignal<RootViewMode> ViewModeCell { get; } = new(RootViewMode.Loading);
+    public AppSignal<StartupErrorInfo?> StartupErrorCell { get; } = new((StartupErrorInfo?)null);
+    public AppSignal<bool> IsDarkCell { get; } = new(false);
+    public AppSignal<bool> IsMaximizedCell { get; } = new(false);
+    public AppSignal<bool> FromInitCell { get; } = new(false);
+    public AppSignal<NovelImportReconciliationResultPayload?> StartupRecoveryCell { get; } = new((NovelImportReconciliationResultPayload?)null);
+
+    public AppSignal<IReadOnlyList<NovelPayload>> NovelsCell { get; } = new(Array.Empty<NovelPayload>());
+    public AppSignal<long> ActiveNovelIdCell { get; } = new(0L);
+    public AppSignal<string> ActivePanelCell { get; } = new("novels");
+    public AppSignal<string?> SidebarPanelCell { get; } = new((string?)null);
+    public AppSignal<int> SidebarWidthCell { get; } = new(248);
+    public AppSignal<int> ChatPanelWidthCell { get; } = new(380);
+
+    // 编辑器多标签与状态栏同步
+    public AppSignal<IReadOnlyList<EditorTabState>> EditorTabsCell { get; } = new(Array.Empty<EditorTabState>());
+    public AppSignal<string?> ActiveTabIdCell { get; } = new((string?)null);
+    public AppSignal<string> ActiveContentCell { get; } = new(string.Empty);
+    public AppSignal<bool> IsDirtyCell { get; } = new(false);
+    public AppSignal<PendingSearchHighlight?> PendingHighlightCell { get; } = new((PendingSearchHighlight?)null);
+    public AppSignal<int> ChapterListRefreshVersionCell { get; } = new(0);
+    public AppSignal<int> LlmModelsVersionCell { get; } = new(0);
+    public AppSignal<int> PlanVersionCell { get; } = new(0);
+
+    public event Action<string, bool>? ToolApprovalResolved;
+
+    // 实体聚焦导航（全局搜索跳转）
+    public AppSignal<EntityNavigationIntent?> NavigationIntentCell { get; } = new((EntityNavigationIntent?)null);
+    public AppSignal<long> CharacterFocusIdCell { get; } = new(0L);
+    public AppSignal<long> LocationFocusIdCell { get; } = new(0L);
+    public AppSignal<long> TimelineFocusIdCell { get; } = new(0L);
+    public AppSignal<long> ArcFocusIdCell { get; } = new(0L);
+    public AppSignal<long> ReaderFocusIdCell { get; } = new(0L);
+    public AppSignal<long> PreferenceFocusIdCell { get; } = new(0L);
+
+    // 语料库联动状态
+    public AppSignal<IReadOnlyList<ReferenceAnchorPayload>> ReferenceAnchorsCell { get; } = new(Array.Empty<ReferenceAnchorPayload>());
+    public AppSignal<long?> ActiveReferenceAnchorIdCell { get; } = new((long?)null);
+    public AppSignal<int> ReferenceRefreshKeyCell { get; } = new(0);
+    public AppSignal<int> MaterializationActiveCountCell { get; } = new(0);
+
+    // 弹窗开关
+    public AppSignal<bool> ShowSettingsCell { get; } = new(false);
+    public AppSignal<bool> ShowHelpCell { get; } = new(false);
+    public AppSignal<bool> ShowCreateNovelCell { get; } = new(false);
+    public AppSignal<NovelPayload?> EditingNovelCell { get; } = new((NovelPayload?)null);
+    public AppSignal<NovelPayload?> DeletingNovelCell { get; } = new((NovelPayload?)null);
+    public AppSignal<long?> ExportNovelIdCell { get; } = new((long?)null);
+    public AppSignal<UpdateCheckResultPayload?> UpdateResultCell { get; } = new((UpdateCheckResultPayload?)null);
+    public AppSignal<bool> ShowUpdateDialogCell { get; } = new(false);
+    public AppSignal<string> UpdateDismissedVersionCell { get; } = new(string.Empty);
+    public AppSignal<NovelImportRunPayload?> ActiveImportRunCell { get; } = new((NovelImportRunPayload?)null);
+    public AppSignal<bool> ShowImportDialogCell { get; } = new(false);
+    public AppSignal<ConfirmDialogRequest?> ConfirmRequestCell { get; } = new((ConfirmDialogRequest?)null);
+    public AppSignal<DeletedChapterSnapshot?> UndoDeletedChapterCell { get; } = new((DeletedChapterSnapshot?)null);
+    public AppSignal<int> BookshelfRefreshVersionCell { get; } = new(0);
+
+    // 全局快捷键版本信号
+    public AppSignal<int> SaveShortcutCounterCell { get; } = new(0);
+    public AppSignal<int> TogglePreviewShortcutCounterCell { get; } = new(0);
+
+    public bool IsDark => IsDarkCell.Value;
+    public Window? MainWindow => _window;
+    public UIHost? Host => _host;
+
+    public NovelPayload? ActiveNovel => NovelsCell.Value.FirstOrDefault(n => n.Id == ActiveNovelIdCell.Value);
+
+    public EditorTabState? ActiveTab => EditorTabsCell.Value.FirstOrDefault(t => t.Id == ActiveTabIdCell.Value);
+
+    public int? ActiveChapterNumber
+    {
+        get
+        {
+            var tab = ActiveTab;
+            if (tab is null || tab.Kind != "file" || !tab.Path.StartsWith("chapters/", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            var raw = tab.Path["chapters/".Length..];
+            if (raw.EndsWith(".md", StringComparison.Ordinal))
+            {
+                raw = raw[..^3];
+            }
+
+            return int.TryParse(raw, out var n) ? n : null;
+        }
+    }
+
+    public void AttachHost(Window window, UIHost host)
+    {
+        _window = window;
+        _host = host;
+        IsMaximizedCell.Value = window.IsMaximized;
+        window.StateChanged += _ => PostUi(() => IsMaximizedCell.Value = window.IsMaximized);
+        NovelistTheme.Apply(host.Root, IsDarkCell.Value);
+    }
+
+    public void PostUi(Action action)
+    {
+        var dispatcher = _host?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(action);
+        }
+        else
+        {
+            action();
+        }
+    }
+
+    public void SetDark(bool isDark)
+    {
+        IsDarkCell.Value = isDark;
+        NovelistTheme.Apply(_host?.Root, isDark);
+        SaveLocalThemePreference(isDark);
+    }
+
+    public void ToggleTheme() => SetDark(!IsDarkCell.Value);
+
+    public void MinimizeWindow() => _window?.Minimize();
+    public void ToggleMaximizeWindow() => _window?.ToggleMaximize();
+    public void BeginDragMoveWindow() => _window?.BeginDragMove();
+    public void CloseWindow() => _window?.Close();
+
+    public async Task CopyToClipboardAsync(string text)
+    {
+        var clipboard = _host?.Window?.Clipboard;
+        if (clipboard is not null)
+        {
+            await clipboard.SetTextAsync(text);
+        }
+    }
+
+    public void OpenExternalUrl(string url)
+    {
+        try
+        {
+            if (Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+                string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            {
+                _ = _runtime.ExternalUrlOpener.OpenAsync(uri, CancellationToken.None);
+            }
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error("无法打开链接", ex.Message);
+        }
+    }
+
+    public async Task CheckStartupAsync()
+    {
+        PostUi(() =>
+        {
+            StartupErrorCell.Value = null;
+            ViewModeCell.Value = RootViewMode.Loading;
+        });
+
+        try
+        {
+            var initialized = await _runtime.Initialization.IsInitializedAsync(CancellationToken.None);
+            if (!initialized)
+            {
+                PostUi(() =>
+                {
+                    StartupRecoveryCell.Value = null;
+                    ViewModeCell.Value = RootViewMode.Init;
+                });
+                return;
+            }
+
+            await EnterWorkspaceAsync(fromInit: false);
+        }
+        catch (Exception ex)
+        {
+            PostUi(() =>
+            {
+                StartupErrorCell.Value = new StartupErrorInfo(
+                    "启动检查失败",
+                    "Novelist 无法读取当前初始化状态。请重试，若仍失败请检查本地数据目录。",
+                    ex.Message);
+                ViewModeCell.Value = RootViewMode.Error;
+            });
+        }
+    }
+
+    public async Task EnterWorkspaceAsync(bool fromInit)
+    {
+        var config = await _runtime.Initialization.GetAppConfigAsync(CancellationToken.None);
+        var settings = await _runtime.Settings.GetSettingsAsync(CancellationToken.None);
+        var layout = await _runtime.Phase15Settings.GetLayoutSettingsAsync(CancellationToken.None);
+        var novels = await _runtime.Novels.GetNovelsAsync(CancellationToken.None);
+
+        var activeId = settings.LastNovelId;
+        if (novels.Count > 0 && novels.All(n => n.Id != activeId))
+        {
+            activeId = novels[0].Id;
+            await _runtime.Novels.SetActiveNovelAsync(activeId, CancellationToken.None);
+        }
+
+        PostUi(() =>
+        {
+            StartupRecoveryCell.Value = config.ImportRecovery;
+            SidebarWidthCell.Value = Math.Clamp(layout.SidebarWidth, 180, 460);
+            ChatPanelWidthCell.Value = Math.Clamp(layout.ChatPanelWidth, 280, 680);
+            NovelsCell.Value = novels;
+            ActiveNovelIdCell.Value = activeId;
+            ActivePanelCell.Value = activeId > 0 ? "chapters" : "novels";
+            FromInitCell.Value = fromInit;
+            if (fromInit)
+            {
+                ShowHelpCell.Value = true;
+            }
+
+            ViewModeCell.Value = RootViewMode.Workspace;
+        });
+
+        _ = CheckAutoUpdateAsync();
+    }
+
+    public async Task ReloadAfterDataDirMigrationAsync()
+    {
+        var config = await _runtime.Initialization.GetAppConfigAsync(CancellationToken.None);
+        var settings = await _runtime.Settings.GetSettingsAsync(CancellationToken.None);
+        var layout = await _runtime.Phase15Settings.GetLayoutSettingsAsync(CancellationToken.None);
+        var novels = await _runtime.Novels.GetNovelsAsync(CancellationToken.None);
+
+        var activeId = settings.LastNovelId;
+        if (novels.Count == 0)
+        {
+            activeId = 0;
+        }
+        else if (novels.All(n => n.Id != activeId))
+        {
+            activeId = novels[0].Id;
+            await _runtime.Novels.SetActiveNovelAsync(activeId, CancellationToken.None);
+        }
+
+        PostUi(() =>
+        {
+            StartupRecoveryCell.Value = config.ImportRecovery;
+            SidebarWidthCell.Value = Math.Clamp(layout.SidebarWidth, 180, 460);
+            ChatPanelWidthCell.Value = Math.Clamp(layout.ChatPanelWidth, 280, 680);
+            EditorTabsCell.Value = Array.Empty<EditorTabState>();
+            ActiveTabIdCell.Value = null;
+            ActiveContentCell.Value = string.Empty;
+            IsDirtyCell.Value = false;
+            PendingHighlightCell.Value = null;
+            NavigationIntentCell.Value = null;
+            UndoDeletedChapterCell.Value = null;
+            ReferenceAnchorsCell.Value = Array.Empty<ReferenceAnchorPayload>();
+            ActiveReferenceAnchorIdCell.Value = null;
+            SidebarPanelCell.Value = null;
+
+            NovelsCell.Value = novels;
+            ActiveNovelIdCell.Value = activeId;
+            ActivePanelCell.Value = activeId > 0 ? "chapters" : "novels";
+
+            ChapterListRefreshVersionCell.Value++;
+            LlmModelsVersionCell.Value++;
+            ReferenceRefreshKeyCell.Value++;
+            PlanVersionCell.Value++;
+            BookshelfRefreshVersionCell.Value++;
+        });
+
+        await _runtime.StartAsync(CancellationToken.None);
+    }
+
+    public async Task ReloadNovelsAsync()
+    {
+        var novels = await _runtime.Novels.GetNovelsAsync(CancellationToken.None);
+        PostUi(() =>
+        {
+            NovelsCell.Value = novels;
+            if (novels.Count == 0)
+            {
+                ActiveNovelIdCell.Value = 0;
+                ActivePanelCell.Value = "novels";
+            }
+            else if (novels.All(n => n.Id != ActiveNovelIdCell.Value))
+            {
+                ActiveNovelIdCell.Value = novels[0].Id;
+                ActivePanelCell.Value = "chapters";
+                _ = _runtime.Novels.SetActiveNovelAsync(novels[0].Id, CancellationToken.None);
+            }
+        });
+    }
+
+    public async Task SelectNovelAsync(long novelId)
+    {
+        PostUi(() =>
+        {
+            ActiveNovelIdCell.Value = novelId;
+            ReferenceAnchorsCell.Value = Array.Empty<ReferenceAnchorPayload>();
+            ActiveReferenceAnchorIdCell.Value = null;
+            EditorTabsCell.Value = Array.Empty<EditorTabState>();
+            ActiveTabIdCell.Value = null;
+            ActiveContentCell.Value = string.Empty;
+            IsDirtyCell.Value = false;
+            ActivePanelCell.Value = "chapters";
+            SidebarPanelCell.Value = null;
+        });
+        await _runtime.Novels.SetActiveNovelAsync(novelId, CancellationToken.None);
+    }
+
+    public async Task OpenFileTabAsync(string path, string? title = null, bool? readOnly = null, string? initialViewMode = null)
+    {
+        var novelId = ActiveNovelIdCell.Value;
+        if (novelId <= 0 || string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        var existing = EditorTabsCell.Value.FirstOrDefault(t => t.Kind == "file" && t.Path == path);
+        if (existing is not null)
+        {
+            PostUi(() =>
+            {
+                if (!string.IsNullOrWhiteSpace(initialViewMode))
+                {
+                    UpdateTab(existing.Id, t => t with { ViewMode = initialViewMode });
+                }
+
+                ActiveTabIdCell.Value = existing.Id;
+                ActiveContentCell.Value = existing.Content;
+                IsDirtyCell.Value = existing.IsDirty;
+                if (ActivePanelCell.Value != "chapters" && ActivePanelCell.Value != "skills")
+                {
+                    ActivePanelCell.Value = "chapters";
+                }
+            });
+            return;
+        }
+
+        var isReadOnly = readOnly ?? SkillPathConventions.IsReadOnly(path);
+        var isSkill = SkillPathConventions.IsSkillPath(path);
+        var mode = initialViewMode ?? (isReadOnly || isSkill ? "preview" : "content");
+        var displayTitle = string.IsNullOrWhiteSpace(title) ? DeriveTitleFromPath(path) : title;
+
+        string content;
+        try
+        {
+            content = await _runtime.Chapters.GetContentAsync(novelId, path, CancellationToken.None) ?? string.Empty;
+        }
+        catch (Exception ex)
+        {
+            Novelist.Core.Diagnostics.AppLog.Warning($"OpenFileTabAsync failed for {path}: {ex}", ex);
+            Toasts.Error("打开文件失败", ex.Message);
+            return;
+        }
+
+        var tab = new EditorTabState(
+            Id: "file:" + path,
+            Kind: "file",
+            Path: path,
+            Title: displayTitle,
+            Content: content,
+            IsDirty: false,
+            SavedHash: Novelist.Core.App.ChapterContentBaselineHash.Compute(content),
+            ViewMode: mode,
+            ReadOnly: isReadOnly);
+
+        PostUi(() =>
+        {
+            var next = EditorTabsCell.Value.ToList();
+            next.Add(tab);
+            EditorTabsCell.Value = next;
+            ActiveTabIdCell.Value = tab.Id;
+            ActiveContentCell.Value = content;
+            IsDirtyCell.Value = false;
+            if (ActivePanelCell.Value != "chapters" && ActivePanelCell.Value != "skills")
+            {
+                ActivePanelCell.Value = "chapters";
+            }
+        });
+    }
+
+    public void OpenDiffTab(string path, string title, string original, string modified, string toolId, string reason)
+    {
+        PostUi(() =>
+        {
+            var id = "diff:" + toolId;
+            var existing = EditorTabsCell.Value.FirstOrDefault(t => t.Id == id);
+            if (existing is not null)
+            {
+                ActiveTabIdCell.Value = existing.Id;
+                ActivePanelCell.Value = "chapters";
+                return;
+            }
+
+            var tab = new EditorTabState(
+                Id: id,
+                Kind: "diff",
+                Path: path,
+                Title: string.IsNullOrWhiteSpace(title) ? $"{DeriveTitleFromPath(path)} · 差异审批" : title,
+                Content: modified,
+                IsDirty: false,
+                ReadOnly: true,
+                DiffOriginal: original,
+                DiffModified: modified,
+                DiffToolId: toolId,
+                DiffReason: reason);
+
+            var next = EditorTabsCell.Value.ToList();
+            next.Add(tab);
+            EditorTabsCell.Value = next;
+            ActiveTabIdCell.Value = tab.Id;
+            ActivePanelCell.Value = "chapters";
+        });
+    }
+
+    public void UpdateTab(string tabId, Func<EditorTabState, EditorTabState> updater)
+    {
+        var list = EditorTabsCell.Value;
+        var idx = -1;
+        for (var i = 0; i < list.Count; i++)
+        {
+            if (list[i].Id == tabId)
+            {
+                idx = i;
+                break;
+            }
+        }
+
+        if (idx < 0)
+        {
+            return;
+        }
+
+        var updated = updater(list[idx]);
+        var copy = list.ToList();
+        copy[idx] = updated;
+        EditorTabsCell.Value = copy;
+        if (ActiveTabIdCell.Value == tabId)
+        {
+            ActiveContentCell.Value = updated.Content;
+            IsDirtyCell.Value = updated.IsDirty;
+        }
+    }
+
+    public void CloseTab(string tabId)
+    {
+        var list = EditorTabsCell.Value.ToList();
+        var idx = list.FindIndex(t => t.Id == tabId);
+        if (idx < 0)
+        {
+            return;
+        }
+
+        list.RemoveAt(idx);
+        EditorTabsCell.Value = list;
+        if (ActiveTabIdCell.Value == tabId)
+        {
+            var next = list.Count > 0 ? list[Math.Min(idx, list.Count - 1)] : null;
+            ActiveTabIdCell.Value = next?.Id;
+            ActiveContentCell.Value = next?.Content ?? string.Empty;
+            IsDirtyCell.Value = next?.IsDirty ?? false;
+        }
+    }
+
+    public void CloseTabsByPaths(IEnumerable<string> paths)
+    {
+        var set = new HashSet<string>(paths, StringComparer.Ordinal);
+        var toClose = EditorTabsCell.Value
+            .Where(t => t.Kind == "file" && set.Contains(t.Path))
+            .Select(t => t.Id)
+            .ToArray();
+        foreach (var id in toClose)
+        {
+            CloseTab(id);
+        }
+    }
+
+    public void NavigateToEntity(string panelId, long entityId)
+    {
+        PostUi(() =>
+        {
+            SidebarPanelCell.Value = null;
+            NavigationIntentCell.Value = new EntityNavigationIntent(panelId, entityId);
+            CharacterFocusIdCell.Value = panelId == "characters" ? entityId : 0;
+            LocationFocusIdCell.Value = panelId == "locations" ? entityId : 0;
+            TimelineFocusIdCell.Value = panelId == "timeline" ? entityId : 0;
+            ArcFocusIdCell.Value = panelId == "storyarcs" ? entityId : 0;
+            ReaderFocusIdCell.Value = panelId == "reader" ? entityId : 0;
+            PreferenceFocusIdCell.Value = panelId == "preferences" ? entityId : 0;
+            ActivePanelCell.Value = panelId;
+        });
+    }
+
+    public async Task NavigateToChapterMatchAsync(string filePath, string title, int matchPos, int matchLen)
+    {
+        PostUi(() =>
+        {
+            SidebarPanelCell.Value = null;
+            ActivePanelCell.Value = "chapters";
+        });
+        await OpenFileTabAsync(filePath, title, initialViewMode: "content");
+        PostUi(() =>
+        {
+            PendingHighlightCell.Value = matchPos >= 0 && matchLen > 0
+                ? new PendingSearchHighlight(filePath, matchPos, matchLen)
+                : null;
+        });
+    }
+
+    public void BumpReferenceRefresh() => PostUi(() => ReferenceRefreshKeyCell.Value++);
+    public void BumpChapterListRefresh() => PostUi(() => ChapterListRefreshVersionCell.Value++);
+    public void NotifyLlmModelsChanged() => PostUi(() => LlmModelsVersionCell.Value++);
+    public void BumpPlanVersion() => PostUi(() => PlanVersionCell.Value++);
+    public void NotifyToolApprovalResolved(string toolId, bool approved) => PostUi(() => ToolApprovalResolved?.Invoke(toolId, approved));
+
+    private async Task CheckAutoUpdateAsync()
+    {
+        try
+        {
+            var updateSettings = await _runtime.Phase15Settings.GetUpdateCheckSettingsAsync(CancellationToken.None);
+            if (!updateSettings.Enabled || string.IsNullOrWhiteSpace(updateSettings.EndpointUrl))
+            {
+                return;
+            }
+
+            var result = await _runtime.UpdateCheck.CheckForUpdatesAsync(
+                new CheckForUpdatesPayload("update-auto-" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), false),
+                CancellationToken.None);
+            if (string.Equals(result.Status, "update_available", StringComparison.OrdinalIgnoreCase))
+            {
+                PostUi(() =>
+                {
+                    UpdateResultCell.Value = result;
+                    ShowUpdateDialogCell.Value = true;
+                });
+            }
+        }
+        catch
+        {
+            // 启动自动更新检查不得干扰写作。
+        }
+    }
+
+    public void RequestConfirm(
+        string title,
+        string message,
+        Func<Task> onConfirm,
+        string confirmLabel = "确认删除",
+        string cancelLabel = "取消",
+        bool isDestructive = true)
+    {
+        PostUi(() => ConfirmRequestCell.Value = new ConfirmDialogRequest(title, message, onConfirm, confirmLabel, cancelLabel, isDestructive));
+    }
+
+    public void BumpBookshelfRefresh() => PostUi(() => BookshelfRefreshVersionCell.Value++);
+
+    public async Task SaveLayoutWidthsAsync(int sidebarWidth, int chatPanelWidth)
+    {
+        var clampedSidebar = Math.Clamp(sidebarWidth, 180, 460);
+        var clampedChat = Math.Clamp(chatPanelWidth, 280, 680);
+        PostUi(() =>
+        {
+            SidebarWidthCell.Value = clampedSidebar;
+            ChatPanelWidthCell.Value = clampedChat;
+        });
+
+        try
+        {
+            var current = await _runtime.Phase15Settings.GetLayoutSettingsAsync(CancellationToken.None);
+            await _runtime.Phase15Settings.SaveLayoutSettingsAsync(
+                new SaveLayoutSettingsPayload(clampedSidebar, clampedChat, current.MetadataPanelWidth),
+                CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            Novelist.Core.Diagnostics.AppLog.Warning($"Failed to persist layout widths: {ex.Message}", ex);
+        }
+    }
+
+    public async Task RestoreDeletedChapterAsync()
+    {
+        var snapshot = UndoDeletedChapterCell.Value;
+        if (snapshot is null)
+        {
+            return;
+        }
+
+        PostUi(() => UndoDeletedChapterCell.Value = null);
+        try
+        {
+            var recreated = await _runtime.Chapters.CreateChapterAsync(
+                new CreateChapterPayload(snapshot.NovelId, snapshot.Title),
+                CancellationToken.None);
+            if (!string.IsNullOrEmpty(snapshot.Content))
+            {
+                await _runtime.Chapters.SaveContentAsync(
+                    new SaveContentPayload(snapshot.NovelId, recreated.FilePath, snapshot.Content),
+                    CancellationToken.None);
+            }
+
+            var outlinePath = $"outlines/{recreated.ChapterNumber:D3}.md";
+            if (!string.IsNullOrEmpty(snapshot.OutlineContent))
+            {
+                await _runtime.Chapters.SaveContentAsync(
+                    new SaveContentPayload(snapshot.NovelId, outlinePath, snapshot.OutlineContent),
+                    CancellationToken.None);
+            }
+
+            PostUi(() =>
+            {
+                ChapterListRefreshVersionCell.Value++;
+                Toasts.Success($"已撤销删除，恢复章节「{recreated.Title}」");
+            });
+            await OpenFileTabAsync(recreated.FilePath, $"第{recreated.ChapterNumber}章 {recreated.Title}");
+        }
+        catch (Exception ex)
+        {
+            Novelist.Core.Diagnostics.AppLog.Warning($"RestoreDeletedChapterAsync failed: {ex}", ex);
+            PostUi(() => Toasts.Error("撤销删除失败", ex.Message));
+        }
+    }
+
+    private static string DeriveTitleFromPath(string path)
+    {
+        if (path.StartsWith("chapters/", StringComparison.Ordinal))
+        {
+            var numText = path["chapters/".Length..].Replace(".md", string.Empty, StringComparison.Ordinal);
+            return int.TryParse(numText, out var n) ? $"第{n}章" : path;
+        }
+
+        if (path == "novelist.md")
+        {
+            return "故事状态";
+        }
+
+        if (path.Contains("skills/", StringComparison.Ordinal))
+        {
+            return "技能: " + Path.GetFileNameWithoutExtension(path);
+        }
+
+        return path;
+    }
+
+    private static string ThemePrefPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Novelist",
+        "ui-theme.json");
+
+    private void LoadLocalThemePreference()
+    {
+        try
+        {
+            if (File.Exists(ThemePrefPath))
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(ThemePrefPath));
+                if (doc.RootElement.TryGetProperty("dark", out var prop))
+                {
+                    IsDarkCell.Value = prop.GetBoolean();
+                }
+            }
+        }
+        catch
+        {
+            // 使用默认浅色主题。
+        }
+    }
+
+    private static void SaveLocalThemePreference(bool isDark)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(ThemePrefPath);
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            File.WriteAllText(ThemePrefPath, JsonSerializer.Serialize(new { dark = isDark }));
+        }
+        catch
+        {
+            // 主题持久化失败不阻断使用。
+        }
+    }
+}

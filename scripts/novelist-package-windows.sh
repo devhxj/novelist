@@ -20,9 +20,6 @@ if [ -z "$version" ]; then
     exit 1
 fi
 
-npm --prefix frontend ci
-npm --prefix frontend run build
-
 VERSION="$version" bash scripts/novelist-publish.sh win-x64
 
 if ! command -v iscc >/dev/null 2>&1; then

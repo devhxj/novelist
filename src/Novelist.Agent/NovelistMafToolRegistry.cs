@@ -32,7 +32,6 @@ public sealed partial class NovelistMafToolRegistry
     private readonly IWebFetchService? _webFetch;
     private readonly IWebSearchService? _webSearch;
     private readonly IReferenceAnchorService? _referenceAnchors;
-    private readonly IReferenceStyleProfileService? _referenceStyleProfiles;
     private readonly JsonSerializerOptions _serializerOptions;
 
     public NovelistMafToolRegistry(
@@ -81,7 +80,7 @@ public sealed partial class NovelistMafToolRegistry
         _webFetch = webFetch;
         _webSearch = webSearch;
         _referenceAnchors = referenceAnchors;
-        _referenceStyleProfiles = referenceStyleProfiles;
+        _ = referenceStyleProfiles;
         _serializerOptions = EnsureTypeInfoResolver(serializerOptions ?? DefaultSerializerOptions);
     }
 

@@ -1,0 +1,51 @@
+@using ArcIcons = AwA.Arc.ArcIcons
+@using AwAUI.Shadcn
+@using ArcMarkdown = AwA.Arc.Markdown
+@using Novelist.App.UI.Components.Common
+@using Novelist.App.UI.State
+
+@if (App.ShowHelpCell.Value)
+{
+    <div class="fixed inset-0 flex items-center justify-center p-6" style="background: rgba(0, 0, 0, 0.45); z-index: 65;">
+        <div class="w-full max-w-2xl rounded-xl border border-border bg-card flex flex-col overflow-hidden" style="max-height: 540px;">
+            <div class="px-5 py-3.5 border-b border-border flex items-center justify-between shrink-0">
+                <div class="flex items-center gap-2">
+                    <IconView Document="ArcIcons.CircleHelp" Size="16" Class="text-primary" />
+                    <span class="text-sm font-semibold text-foreground">Novelist 使用指南</span>
+                </div>
+                <div class="novelist-btn-ghost p-1" @onclick="@(_ => App.ShowHelpCell.Value = false)">
+                    <IconView Document="ArcIcons.X" Size="15" />
+                </div>
+            </div>
+            <div class="flex-1 novelist-scroll p-5">
+                <ArcMarkdown Text="@HelpGuideMarkdown" FontSize="13.5" LineHeight="1.7" />
+            </div>
+            <div class="px-5 py-3 border-t border-border flex justify-end shrink-0">
+                <Button Size="ButtonSize.Sm" OnClick="@(_ => App.ShowHelpCell.Value = false)">知道了</Button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private AppState App => Use<AppState>();
+
+    private const string HelpGuideMarkdown = """
+        ## 快速上手（三主区导航）
+
+        左侧活动栏收敛为 **书籍 / 语料 / 设置** 三个主区：
+
+        1. **设置**：点击左下角「设置 → 大模型服务商」，填写 DeepSeek / GLM / OpenAI 兼容接口的 API Key 并测试连接。
+        2. **书籍**：在书架新建作品或导入 `.epub` / `.txt` / `.md` 文件。打开作品后，左侧上下文栏提供 **章节 / 计划 / 设定（角色·地点·弧线·读者·偏好·技能）/ 搜索 / 历史** 五组功能；侧栏与聊天栏边界均支持拖拽调宽。
+        3. **语料**：无需先打开小说即可导入全局参考书，完成切分确认与 L1 材料化后自动衔接 L2 特征观察与技法标本分析，并支持 JSONL 语料包导入/导出。
+        4. **对话写作与审批边界**：
+           - 仅在书籍工作区内展示右侧 AI 写作助手，支持访谈选项卡片与细纲 Beat 覆盖度提示。
+           - 每次文件写入均由审批边界保护（手动模式内联 Diff 对比确认；删除记录在任何模式下均强制人工确认）。
+
+        ## 常用快捷键
+
+        - `Ctrl + S`：立即保存当前正文或章节细纲
+        - `Ctrl + Shift + V`：切换预览 / 编辑模式
+        - `F12`（开启 `--devtools` 时）：打开 AwAUI 内置开发者工具
+        """;
+}

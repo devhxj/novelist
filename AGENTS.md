@@ -2,37 +2,38 @@
 
 ## Project Structure & Module Organization
 
-Novelist is a .NET 10 + Photino.NET desktop app with a React/Vite frontend. The primary backend lives under `src/`: `Novelist.App` hosts the desktop window and local frontend asset resolution, `Novelist.Contracts` owns bridge DTOs, `Novelist.Core` owns app interfaces and bridge dispatch, `Novelist.Infrastructure` owns filesystem/storage/RAG implementations, and `Novelist.Agent` owns Microsoft Agent Framework tool adapters. Tests live under `tests/Novelist.Tests` and `tests/Novelist.IntegrationTests`. React/TypeScript source is in `frontend/src/`; `frontend/src/lib/novelist/` is the owned bridge adapter.
+Novelist is a pure C# **.NET 11 + AwAUI** cross-platform self-drawn desktop app (`.awaui` components, Tailwind CSS v4 compiled at build time, Skia/GPU/software rendering, and built-in F12 DevTools). The primary codebase lives under `src/`: `Novelist.App` hosts the AwAUI desktop window, in-process composition root (`DesktopAppRuntime`), `InProcessAppEventBus`, `Styles/app.css`, and all `.awaui` UI views/components under `src/Novelist.App/UI/`; `Novelist.Contracts` owns cross-layer DTOs; `Novelist.Core` owns domain interfaces and event/bridge boundaries; `Novelist.Infrastructure` owns filesystem/SQLite/Git/RAG/corpus implementations; and `Novelist.Agent` owns Microsoft Agent Framework tool adapters. Tests live under `tests/Novelist.Tests` and `tests/Novelist.IntegrationTests` (including `AwAUI.Headless` UI rendering tests).
 
 ## Build, Test, and Development Commands
 
-- `dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop`: run the .NET Photino desktop app after frontend assets are built.
-- `npm --prefix frontend run build`: run TypeScript and Vite production build.
-- `bash scripts/novelist-publish.sh win-x64`: publish a self-contained Windows app output to `build/bin/novelist/`.
+- `dotnet restore Novelist.slnx`: restore all .NET 11 and AwAUI packages.
+- `dotnet build Novelist.slnx --no-restore`: compile all projects, `.awaui` source generators, and Tailwind CSS stylesheets.
+- `dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop`: run the .NET 11 + AwAUI desktop app.
+- `dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop --devtools`: run the desktop app with built-in AwAUI F12 DevTools enabled.
+- `dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop --software`: run the desktop app with software rendering.
+- `dotnet test Novelist.slnx --no-restore -v minimal`: run all .NET unit, integration, and `AwAUI.Headless` UI tests used by CI.
+- `bash scripts/novelist-publish.sh win-x64`: publish a pure .NET self-contained Windows app output to `build/bin/novelist/`.
 - `VERSION=1.2.3 bash scripts/novelist-package-windows.sh`: build the Windows installer into `build/dist/`.
-- `npm --prefix frontend run dev`: run only the Vite frontend; backend bridge APIs are unavailable unless the desktop host is launched with `--start-url=http://localhost:5173/`.
-- `dotnet test Novelist.slnx --no-restore -v minimal`: run the .NET test suite used by CI.
-- `cd frontend && npm ci && npm run build`: install frontend dependencies, then run TypeScript and Vite build.
-- `cd frontend && npm run lint`: run ESLint for TypeScript/React files.
-- `npm --prefix frontend run verify`: run frontend build, lint, the standalone node unit tests, corpus/chapter/reference workflows, and the app smoke suite.
-- `npm --prefix frontend run test:node`: run the standalone `frontend/tests/*.test.mjs` unit tests only.
-- `npm --prefix frontend run test:reference-workspace`: run the focused reference-book management and transient blueprint-preview browser workflow.
+
+## Authoritative Architecture & Roadmap Docs
+
+`docs/architecture/` is the single source of truth for current product design, module boundaries, UX workflows, data/enum contracts, AwAUI coding rules, and phased development execution (`Wave 0`–`Wave 4`). Read `docs/architecture/README.md` and `docs/architecture/05-development-roadmap-and-acceptance-gates.md` before starting feature or refactor work; do not follow retired Photino/React or assembly-line specifications from historical docs.
 
 ## Coding Style & Naming Conventions
 
-Use idiomatic C# with nullable annotations and keep contracts in `Novelist.Contracts`, interfaces in `Novelist.Core`, and filesystem/runtime implementations in `Novelist.Infrastructure`. Run .NET commands from the repository root. Frontend work uses TypeScript, React 19, Tailwind CSS 4, shadcn/ui patterns, and ESLint flat config. Run npm commands from `frontend/`. Add owned frontend DTOs or bridge methods under `frontend/src/lib/novelist/` and `src/Novelist.Contracts/`.
+Use idiomatic C# with nullable annotations and keep contracts in `Novelist.Contracts`, interfaces in `Novelist.Core`, and filesystem/runtime implementations in `Novelist.Infrastructure`. UI lives in `src/Novelist.App/UI/` using `.awaui` components, `AwAUI.Shadcn`, `AwAUI.Arc` (`CodeEditor`, `DiffEditor`, `Markdown` + Mermaid), `Sugiyama` + `DrawingSurface`, and semantic CSS variables in `src/Novelist.App/Styles/app.css`. Run .NET commands from the repository root.
 
-Do not revive retired legacy implementations: do not add new code under legacy `goink-master/`, `app/`, `internal/`, or `python-master/`, do not run Go/Wails or old Python build commands, and do not recreate `frontend/src/lib/wailsjs/`. Compatibility behavior belongs in the Photino bridge, .NET contracts, and owned TypeScript adapter.
+Do not revive retired legacy implementations: do not add new code under legacy `goink-master/`, `app/`, `internal/`, `python-master/`, `frontend/`, or Photino/WebView layers. UI calls strongly typed domain services directly via `DesktopAppRuntime` and subscribes to `InProcessAppEventBus`.
 
 ## Testing Guidelines
 
-Prefer focused unit tests in `tests/Novelist.Tests` for pure bridge/tool behavior and integration tests in `tests/Novelist.IntegrationTests` for filesystem, SQLite, Git, migration, and app-host behavior. Add tests for storage, path safety, migrations, version history, bridge contracts, and user-facing workflow changes. UI changes require build, lint, the focused browser workflow, and screenshots for changed states; verify keyboard/focus, narrow desktop layouts, long-task recovery, and error recovery when relevant.
+Prefer focused unit tests in `tests/Novelist.Tests` for pure domain/contract behavior and integration tests in `tests/Novelist.IntegrationTests` for filesystem, SQLite, Git, migration, desktop runtime, and `AwAUI.Headless` UI rendering/theme/layout behavior. Add tests for storage, path safety, migrations, version history, and user-facing workflow changes.
 
-For corpus-driven writing, follow `docs/corpus-driven-writing/development-plan.md`: keep the 1,000-item job-store micro-benchmark, use 50K as the required full scheduler/builder/worker/fake-analyzer gate, and reserve 2M for explicit non-blocking long runs. The formal 50K gate has passed; future changes must preserve it. M9 chapter-default, accessibility, and recovery evidence is complete; the Corpus Library reference-book workflow has focused browser acceptance, and real-user validation remains open. Do not expand the expert control surface.
+For corpus-driven writing, follow `docs/corpus-driven-writing/development-plan.md`: keep the 1,000-item job-store micro-benchmark, use 50K as the required full scheduler/builder/worker/fake-analyzer gate, and reserve 2M for explicit non-blocking long runs. The formal 50K gate has passed; future changes must preserve it. Do not expand the retired corpus assembly-line control surface.
 
 ## Commit & Pull Request Guidelines
 
-Recent history uses concise English subjects with typed prefixes: `feat: ...`, `fix: ...`, `test: ...`, `docs: ...`, and occasional `assets:`. Keep subjects specific; avoid emoji and `Co-Authored-By` trailers. PRs should describe behavior changes, list verification commands, link issues when available, and include screenshots or recordings for UI changes. Release workflow lives in `docs/releases/release-process.md`.
+Recent history uses concise English subjects with typed prefixes: `feat: ...`, `fix: ...`, `test: ...`, `docs: ...`, and occasional `assets:`. Keep subjects specific; avoid emoji and `Co-Authored-By` trailers. PRs should describe behavior changes, list verification commands, link issues when available, and include headless snapshots or recordings for UI changes. Release workflow lives in `docs/releases/release-process.md`.
 
 ## Security & Configuration Tips
 

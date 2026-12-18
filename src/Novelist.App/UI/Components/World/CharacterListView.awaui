@@ -1,0 +1,499 @@
+@using System.Text.Json
+@using ArcIcons = AwA.Arc.ArcIcons
+@using AwAUI.Shadcn
+@using Novelist.App.UI.Components.Common
+@using Novelist.App.UI.Components.Graphs
+@using Novelist.App.UI.State
+@using Novelist.Contracts.App
+
+<div class="flex-1 min-w-0 flex flex-col overflow-hidden bg-background">
+    <div class="px-5 pt-4 pb-2 border-b border-border flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-1.5">
+            <Button Variant="@(ViewTab == "list" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => ViewTab = "list")">列表 (@Characters.Count)</Button>
+            <Button Variant="@(ViewTab == "relations" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => ViewTab = "relations")">关系边 (@Relations.Count)</Button>
+            <Button Variant="@(ViewTab == "graph" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => ViewTab = "graph")">关系图</Button>
+        </div>
+        <div class="flex items-center gap-2">
+            <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Sm" OnClick="@(_ => Refresh())">刷新</Button>
+            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="@(Characters.Count < 2)" OnClick="StartCreateRelation">
+                <span>+ 关系</span>
+            </Button>
+            <Button Size="ButtonSize.Sm" OnClick="StartCreate">
+                <IconView Document="ArcIcons.Plus" Size="13" Class="mr-1" />
+                <span>新建角色</span>
+            </Button>
+        </div>
+    </div>
+
+    @if (ViewTab == "graph")
+    {
+        <RelationGraphView
+            Title="角色关系图"
+            EmptyText="暂无角色数据"
+            Nodes="@GraphNodes"
+            Edges="@GraphEdges"
+            FocusNodeId="@(HighlightedCharacterId > 0 ? $"char-{HighlightedCharacterId}" : null)"
+            OnRefresh="Refresh" />
+    }
+    else
+    {
+        <div class="flex-1 novelist-scroll p-5 flex flex-col gap-4">
+            @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+            {
+                <ErrorCallout Title="角色操作失败" Message="@ErrorMessage" OnClose="@(() => ErrorMessage = string.Empty)" />
+            }
+
+            @if (EditingMode is not null)
+            {
+                <div class="rounded-xl border border-primary bg-card p-4 flex flex-col gap-3">
+                    <span class="text-xs font-semibold text-foreground">@(EditingMode == "create" ? "新建角色" : $"编辑角色：{FormName}")</span>
+                    <AwAUI.Shadcn.Input Placeholder="角色名称" Value="@FormName" ValueChanged="@(v => FormName = v)" />
+                    <AwAUI.Shadcn.Textarea Placeholder="外貌、身份与背景简介..." Value="@FormDescription" ValueChanged="@(v => FormDescription = v)" Class="min-h-16" />
+                    <AwAUI.Shadcn.Textarea Placeholder="性格特征、动机与行为底线..." Value="@FormPersonality" ValueChanged="@(v => FormPersonality = v)" Class="min-h-16" />
+                    <AwAUI.Shadcn.Input Placeholder="能力标签（逗号分隔，如：剑术, 推理）" Value="@FormAbilitiesText" ValueChanged="@(v => FormAbilitiesText = v)" />
+                    <div class="flex justify-end gap-2">
+                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" OnClick="@(_ => EditingMode = null)">取消</Button>
+                        <Button Size="ButtonSize.Sm" Disabled="@(Saving || string.IsNullOrWhiteSpace(FormName))" OnClick="SubmitForm">
+                            @(Saving ? "保存中..." : "保存")
+                        </Button>
+                    </div>
+                </div>
+            }
+
+            @if (EditingRelationMode is not null)
+            {
+                <div class="rounded-xl border border-primary bg-card p-4 flex flex-col gap-3">
+                    <span class="text-xs font-semibold text-foreground">@(EditingRelationMode == "create" ? "新增角色关系边" : "编辑角色关系边")</span>
+                    <div class="flex flex-col gap-1">
+                        <span class="text-muted-foreground" style="font-size: 11px;">起始角色</span>
+                        <div class="flex flex-wrap gap-1">
+                            @foreach (var c in Characters)
+                            {
+                                <Button
+                                    @key="@($"rel-src-{c.Id}")"
+                                    Variant="@(RelSourceId == c.Id ? ButtonVariant.Secondary : ButtonVariant.Outline)"
+                                    Size="ButtonSize.Xs"
+                                    OnClick="@(_ => RelSourceId = c.Id)">@c.Name</Button>
+                            }
+                        </div>
+                    </div>
+                    <div class="flex flex-col gap-1">
+                        <span class="text-muted-foreground" style="font-size: 11px;">目标角色</span>
+                        <div class="flex flex-wrap gap-1">
+                            @foreach (var c in Characters)
+                            {
+                                <Button
+                                    @key="@($"rel-dst-{c.Id}")"
+                                    Variant="@(RelTargetId == c.Id ? ButtonVariant.Secondary : ButtonVariant.Outline)"
+                                    Size="ButtonSize.Xs"
+                                    OnClick="@(_ => RelTargetId = c.Id)">@c.Name</Button>
+                            }
+                        </div>
+                    </div>
+                    <AwAUI.Shadcn.Input Placeholder="关系标签（如：师徒、宿敌、暗中试探）" Value="@RelDescribe" ValueChanged="@(v => RelDescribe = v)" />
+                    <AwAUI.Shadcn.Input Placeholder="关系补充说明（可选）" Value="@RelDescription" ValueChanged="@(v => RelDescription = v)" />
+                    <div class="flex justify-end gap-2">
+                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" OnClick="@(_ => EditingRelationMode = null)">取消</Button>
+                        <Button
+                            Size="ButtonSize.Sm"
+                            Disabled="@(Saving || RelSourceId <= 0 || RelTargetId <= 0 || RelSourceId == RelTargetId || string.IsNullOrWhiteSpace(RelDescribe))"
+                            OnClick="SubmitRelation">保存关系</Button>
+                    </div>
+                </div>
+            }
+
+            @if (ViewTab == "relations")
+            {
+                @if (Relations.Count == 0)
+                {
+                    <div class="py-12 text-center text-xs text-muted-foreground">暂无角色关系边，点击右上角「+ 关系」建立。</div>
+                }
+                <div class="flex flex-col gap-2">
+                    @foreach (var rel in Relations)
+                    {
+                        <div @key="@($"crel-{rel.Id}")" class="rounded-lg border border-border bg-card px-4 py-3 flex items-center justify-between gap-3">
+                            <div class="flex flex-col gap-1 min-w-0 flex-1">
+                                <div class="flex items-center gap-2 text-xs">
+                                    <span class="font-medium text-foreground">@CharacterName(rel.SourceCharacterId)</span>
+                                    <span class="px-1.5 py-0.5 rounded bg-tag-blue text-tag-blue-foreground">@rel.RelationDescribe</span>
+                                    <span class="font-medium text-foreground">@CharacterName(rel.TargetCharacterId)</span>
+                                </div>
+                                @if (!string.IsNullOrWhiteSpace(rel.Description))
+                                {
+                                    <span class="text-xs text-muted-foreground">@rel.Description</span>
+                                }
+                            </div>
+                            <div class="flex items-center gap-1 shrink-0">
+                                <div class="novelist-btn-ghost p-1 cursor-pointer" @onclick="@(_ => StartEditRelation(rel))">
+                                    <IconView Document="ArcIcons.Pencil" Size="13" />
+                                </div>
+                                <div class="novelist-btn-ghost p-1 text-destructive cursor-pointer" @onclick="@(_ => RequestDeleteRelation(rel))">
+                                    <IconView Document="ArcIcons.Trash2" Size="13" />
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+            else
+            {
+                @if (Characters.Count == 0 && !Loading)
+                {
+                    <div class="py-12 text-center text-xs text-muted-foreground">暂无角色，点击右上角「新建角色」添加。</div>
+                }
+
+                <div class="flex flex-col gap-2">
+                    @foreach (var c in Characters)
+                    {
+                        var abilities = ParseStringArray(c.Abilities);
+                        var isFocused = HighlightedCharacterId == c.Id;
+                        var personalityText = FormatPersonalityDisplay(c.Personality);
+                        <div
+                            @key="@($"char-{c.Id}")"
+                            class="@(isFocused ? "rounded-lg border-2 border-primary bg-tool-blue px-4 py-3 flex items-start justify-between gap-3" : "rounded-lg border border-border bg-card px-4 py-3 flex items-start justify-between gap-3")">
+                            <div class="flex items-start gap-3 min-w-0 flex-1">
+                                <div class="w-8 h-8 rounded-full bg-tag-blue text-tag-blue-foreground text-xs font-semibold flex items-center justify-center shrink-0">
+                                    @(string.IsNullOrEmpty(c.Name) ? "?" : c.Name[..1])
+                                </div>
+                                <div class="flex flex-col gap-1 min-w-0 flex-1">
+                                    <span class="text-sm font-medium text-foreground">@c.Name</span>
+                                    @if (!string.IsNullOrWhiteSpace(c.Description))
+                                    {
+                                        <span class="text-xs text-muted-foreground">@c.Description</span>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(personalityText))
+                                    {
+                                        <span class="text-xs text-foreground">性格：@personalityText</span>
+                                    }
+                                    @if (abilities.Count > 0)
+                                    {
+                                        <div class="flex flex-wrap gap-1 mt-1">
+                                            @for (var ai = 0; ai < abilities.Count; ai++)
+                                            {
+                                                var a = abilities[ai];
+                                                <span @key="@($"char-{c.Id}-ab-{ai}")" class="px-1.5 py-0.5 rounded bg-tag-amber text-tag-amber-foreground" style="font-size: 11px;">@a</span>
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-1 shrink-0">
+                                <div class="novelist-btn-ghost p-1.5 cursor-pointer" @onclick="@(_ => StartEdit(c))">
+                                    <IconView Document="ArcIcons.Pencil" Size="14" />
+                                </div>
+                                <div class="novelist-btn-ghost p-1.5 text-destructive cursor-pointer" @onclick="@(_ => RequestDeleteChar(c))">
+                                    <IconView Document="ArcIcons.Trash2" Size="14" />
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private AppState App => Use<AppState>();
+
+    [State] private string _viewTab = "list";
+    [State] private bool _loading;
+    [State] private bool _saving;
+    [State] private string _errorMessage = string.Empty;
+    [State] private IReadOnlyList<CharacterPayload> _characters = Array.Empty<CharacterPayload>();
+    [State] private IReadOnlyList<CharacterRelationPayload> _relations = Array.Empty<CharacterRelationPayload>();
+    [State] private long _highlightedCharacterId;
+
+    [State] private string? _editingMode;
+    [State] private long _editingId;
+    [State] private string _formName = string.Empty;
+    [State] private string _formDescription = string.Empty;
+    [State] private string _formPersonality = string.Empty;
+    [State] private string _formAbilitiesText = string.Empty;
+
+    [State] private string? _editingRelationMode;
+    [State] private long _editingRelationId;
+    [State] private long _relSourceId;
+    [State] private long _relTargetId;
+    [State] private string _relDescribe = string.Empty;
+    [State] private string _relDescription = string.Empty;
+
+    private long _lastNovelId = -1;
+    private readonly List<IDisposable> _subs = [];
+
+    private IReadOnlyList<RelationGraphView.GraphNodeItem> GraphNodes =>
+        Characters.Select(c => new RelationGraphView.GraphNodeItem(
+            $"char-{c.Id}",
+            c.Name,
+            Description: c.Description,
+            Tags: ParseStringArray(c.Abilities))).ToArray();
+
+    private IReadOnlyList<RelationGraphView.GraphEdgeItem> GraphEdges =>
+        Relations.Select(r => new RelationGraphView.GraphEdgeItem(
+            $"char-{r.SourceCharacterId}",
+            $"char-{r.TargetCharacterId}",
+            r.RelationDescribe,
+            r.IsCurrent)).ToArray();
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        _subs.Add(App.ActiveNovelIdCell.Subscribe(id => { if (id != _lastNovelId) Refresh(); }));
+        _subs.Add(App.CharacterFocusIdCell.Subscribe(id => ConsumeFocus(id)));
+        _subs.Add(App.NavigationIntentCell.Subscribe(intent =>
+        {
+            if (intent is { Panel: "characters" })
+            {
+                ConsumeFocus(intent.EntityId);
+                App.NavigationIntentCell.Value = null;
+            }
+        }));
+        ConsumeFocus(App.CharacterFocusIdCell.Peek());
+        if (App.NavigationIntentCell.Peek() is { Panel: "characters" } initial)
+        {
+            ConsumeFocus(initial.EntityId);
+            App.NavigationIntentCell.Value = null;
+        }
+        Refresh();
+    }
+
+    protected override void OnUnmount()
+    {
+        foreach (var s in _subs) s.Dispose();
+        _subs.Clear();
+        base.OnUnmount();
+    }
+
+    private void ConsumeFocus(long id)
+    {
+        if (id > 0)
+        {
+            App.PostUi(() => HighlightedCharacterId = id);
+        }
+    }
+
+    private void Refresh()
+    {
+        _lastNovelId = App.ActiveNovelIdCell.Peek();
+        _ = LoadAsync(_lastNovelId);
+    }
+
+    private async Task LoadAsync(long novelId)
+    {
+        if (novelId <= 0)
+        {
+            App.PostUi(() => { Characters = Array.Empty<CharacterPayload>(); Relations = Array.Empty<CharacterRelationPayload>(); });
+            return;
+        }
+
+        App.PostUi(() => { Loading = true; ErrorMessage = string.Empty; });
+        try
+        {
+            var chars = await App.Runtime.World.GetCharactersAsync(novelId, CancellationToken.None);
+            var rels = await App.Runtime.World.GetCharacterRelationsAsync(novelId, CancellationToken.None);
+            App.PostUi(() => { Characters = chars; Relations = rels; });
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => ErrorMessage = ex.Message);
+        }
+        finally
+        {
+            App.PostUi(() => Loading = false);
+        }
+    }
+
+    private string CharacterName(long id)
+        => Characters.FirstOrDefault(c => c.Id == id)?.Name ?? $"角色#{id}";
+
+    private void StartCreate(PointerEvent _)
+    {
+        EditingMode = "create";
+        EditingId = 0;
+        FormName = string.Empty;
+        FormDescription = string.Empty;
+        FormPersonality = string.Empty;
+        FormAbilitiesText = string.Empty;
+        ViewTab = "list";
+    }
+
+    private void StartEdit(CharacterPayload c)
+    {
+        EditingMode = "edit";
+        EditingId = c.Id;
+        FormName = c.Name;
+        FormDescription = c.Description;
+        FormPersonality = FormatPersonalityDisplay(c.Personality);
+        FormAbilitiesText = string.Join(", ", ParseStringArray(c.Abilities));
+    }
+
+    private void StartCreateRelation(PointerEvent _)
+    {
+        if (Characters.Count < 2) return;
+        EditingRelationMode = "create";
+        EditingRelationId = 0;
+        RelSourceId = Characters[0].Id;
+        RelTargetId = Characters[1].Id;
+        RelDescribe = string.Empty;
+        RelDescription = string.Empty;
+        ViewTab = "relations";
+    }
+
+    private void StartEditRelation(CharacterRelationPayload rel)
+    {
+        EditingRelationMode = "edit";
+        EditingRelationId = rel.Id;
+        RelSourceId = rel.SourceCharacterId;
+        RelTargetId = rel.TargetCharacterId;
+        RelDescribe = rel.RelationDescribe;
+        RelDescription = rel.Description;
+    }
+
+    private async void SubmitForm(PointerEvent _)
+    {
+        var novelId = App.ActiveNovelIdCell.Value;
+        if (novelId <= 0 || string.IsNullOrWhiteSpace(FormName) || Saving) return;
+
+        var abilities = FormAbilitiesText
+            .Split([',', '，', ';', '；'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var abilitiesJson = JsonSerializer.Serialize(abilities);
+        var personalityJson = string.IsNullOrWhiteSpace(FormPersonality)
+            ? "{}"
+            : JsonSerializer.Serialize(new { summary = FormPersonality.Trim() });
+
+        Saving = true;
+        try
+        {
+            if (EditingMode == "create")
+            {
+                await App.Runtime.World.CreateCharacterAsync(
+                    novelId,
+                    new CreateCharacterPayload(FormName.Trim(), FormDescription.Trim(), personalityJson, abilitiesJson),
+                    CancellationToken.None);
+            }
+            else if (EditingMode == "edit" && EditingId > 0)
+            {
+                await App.Runtime.World.UpdateCharacterAsync(
+                    novelId,
+                    EditingId,
+                    new UpdateCharacterPayload(FormName.Trim(), FormDescription.Trim(), personalityJson, abilitiesJson),
+                    CancellationToken.None);
+            }
+
+            App.PostUi(() => EditingMode = null);
+            await LoadAsync(novelId);
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => ErrorMessage = ex.Message);
+        }
+        finally
+        {
+            App.PostUi(() => Saving = false);
+        }
+    }
+
+    private async void SubmitRelation(PointerEvent _)
+    {
+        var novelId = App.ActiveNovelIdCell.Value;
+        if (novelId <= 0 || RelSourceId <= 0 || RelTargetId <= 0 || RelSourceId == RelTargetId || string.IsNullOrWhiteSpace(RelDescribe) || Saving)
+        {
+            return;
+        }
+
+        Saving = true;
+        try
+        {
+            await App.Runtime.World.UpdateCharacterRelationshipAsync(
+                novelId,
+                new UpdateCharacterRelationshipPayload(
+                    RelationId: EditingRelationMode == "edit" ? EditingRelationId : 0,
+                    SourceCharacterId: RelSourceId,
+                    TargetCharacterId: RelTargetId,
+                    RelationDescribe: RelDescribe.Trim(),
+                    Description: RelDescription.Trim()),
+                CancellationToken.None);
+            App.PostUi(() => EditingRelationMode = null);
+            await LoadAsync(novelId);
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => ErrorMessage = ex.Message);
+        }
+        finally
+        {
+            App.PostUi(() => Saving = false);
+        }
+    }
+
+    private void RequestDeleteChar(CharacterPayload c)
+    {
+        var novelId = App.ActiveNovelIdCell.Value;
+        if (novelId <= 0) return;
+        App.RequestConfirm(
+            "删除角色",
+            $"确定要删除角色「{c.Name}」吗？其关联关系也将一并清理。",
+            async () =>
+            {
+                await App.Runtime.World.DeleteCharacterAsync(novelId, c.Id, CancellationToken.None);
+                await LoadAsync(novelId);
+            });
+    }
+
+    private void RequestDeleteRelation(CharacterRelationPayload rel)
+    {
+        var novelId = App.ActiveNovelIdCell.Value;
+        if (novelId <= 0) return;
+        App.RequestConfirm(
+            "删除角色关系",
+            $"确定要删除「{CharacterName(rel.SourceCharacterId)} — {rel.RelationDescribe} — {CharacterName(rel.TargetCharacterId)}」吗？",
+            async () =>
+            {
+                await App.Runtime.World.DeleteCharacterRelationAsync(novelId, rel.Id, CancellationToken.None);
+                await LoadAsync(novelId);
+            });
+    }
+
+    private static string FormatPersonalityDisplay(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || raw.Trim() == "{}") return string.Empty;
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                if (doc.RootElement.TryGetProperty("summary", out var summary) && summary.ValueKind == JsonValueKind.String)
+                {
+                    return summary.GetString() ?? string.Empty;
+                }
+
+                var pairs = doc.RootElement.EnumerateObject()
+                    .Select(p => $"{p.Name}: {p.Value}")
+                    .ToArray();
+                return string.Join("；", pairs);
+            }
+            if (doc.RootElement.ValueKind == JsonValueKind.String)
+            {
+                return doc.RootElement.GetString() ?? string.Empty;
+            }
+        }
+        catch
+        {
+            return raw.Trim();
+        }
+        return raw.Trim();
+    }
+
+    private static IReadOnlyList<string> ParseStringArray(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return Array.Empty<string>();
+        try
+        {
+            return JsonSerializer.Deserialize<string[]>(json) ?? Array.Empty<string>();
+        }
+        catch
+        {
+            return Array.Empty<string>();
+        }
+    }
+}

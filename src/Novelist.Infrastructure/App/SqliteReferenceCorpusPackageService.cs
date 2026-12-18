@@ -45,12 +45,12 @@ public sealed partial class SqliteReferenceCorpusAnalysisService
         var builder = new StringBuilder();
         foreach (var row in observations)
         {
-            builder.Append("{\"type\":\"observation\",\"data\":").Append(row).Append('\n');
+            builder.Append("{\"type\":\"observation\",\"data\":").Append(row).Append("}\n");
         }
 
         foreach (var row in specimens)
         {
-            builder.Append("{\"type\":\"specimen\",\"data\":").Append(row).Append('\n');
+            builder.Append("{\"type\":\"specimen\",\"data\":").Append(row).Append("}\n");
         }
 
         await File.WriteAllTextAsync(destination, builder.ToString(), new UTF8Encoding(false), cancellationToken);
@@ -147,14 +147,17 @@ public sealed partial class SqliteReferenceCorpusAnalysisService
 
         await using (var command = connection.CreateCommand())
         {
-            command.CommandText = """
+            command.CommandText = $"""
                 SELECT o.*, n.text AS evidence_text
                 FROM reference_feature_observations o
                 INNER JOIN reference_text_nodes n ON n.node_id = o.node_id AND n.anchor_id = o.anchor_id
-                WHERE n.novel_id = $novel_id AND o.anchor_id = $anchor_id
+                INNER JOIN reference_anchors a ON a.anchor_id = o.anchor_id
+                WHERE {AssetTotalsNovelPredicate} AND o.anchor_id = $anchor_id
                 ORDER BY o.observation_id;
                 """;
             command.Parameters.AddWithValue("$novel_id", novelId);
+            command.Parameters.AddWithValue("$workspace_corpus_novel_id", WorkspaceCorpusNovelId);
+            command.Parameters.AddWithValue("$workspace_corpus_visibility", ReferenceCorpusVisibilities.Workspace);
             command.Parameters.AddWithValue("$anchor_id", anchorId);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
@@ -165,14 +168,17 @@ public sealed partial class SqliteReferenceCorpusAnalysisService
 
         await using (var command = connection.CreateCommand())
         {
-            command.CommandText = """
+            command.CommandText = $"""
                 SELECT s.*, node.text AS evidence_text
                 FROM reference_technique_specimens s
                 INNER JOIN reference_text_nodes node ON node.node_id = s.source_node_id AND node.anchor_id = s.source_anchor_id
-                WHERE node.novel_id = $novel_id AND s.source_anchor_id = $anchor_id
+                INNER JOIN reference_anchors a ON a.anchor_id = s.source_anchor_id
+                WHERE {AssetTotalsNovelPredicate} AND s.source_anchor_id = $anchor_id
                 ORDER BY s.specimen_id;
                 """;
             command.Parameters.AddWithValue("$novel_id", novelId);
+            command.Parameters.AddWithValue("$workspace_corpus_novel_id", WorkspaceCorpusNovelId);
+            command.Parameters.AddWithValue("$workspace_corpus_visibility", ReferenceCorpusVisibilities.Workspace);
             command.Parameters.AddWithValue("$anchor_id", anchorId);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))

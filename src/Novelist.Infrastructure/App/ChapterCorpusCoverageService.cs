@@ -12,10 +12,10 @@ public sealed class ChapterCorpusCoverageService : IChapterCorpusCoverageService
 {
     private const string PlanScope = "next";
     private const int MaxBeats = 40;
-    // U9（未标定常量）：0.5 是 v1 未校准取值，单 beat 也按"任意命中即覆盖"（见 CorpusNeedBuilder）。
-    // 标定流程与数据要求见 docs/corpus-driven-writing/evaluations/coverage-threshold-calibration.md；
-    // 行为边界（恰好 0.5 判足）由 ComputeCoverageTreatsExactHalfAsSufficientUntilCalibrated 钉死。
-    private const double SufficientRatio = 0.5;
+    // W1-08：覆盖度判定阈值常量化公开，供覆盖度评估与边界测试单一真值引用。
+    public const double DefaultSufficientRatio = 0.5;
+    public const double DefaultMinBeatRelevanceScore = 0.0;
+    private const double SufficientRatio = DefaultSufficientRatio;
     private const int BeatTextMaxLength = 200;
     private const int PreviewMaxLength = 200;
     private const int TitleMaxLength = 200;
@@ -24,15 +24,18 @@ public sealed class ChapterCorpusCoverageService : IChapterCorpusCoverageService
 
     private readonly IReferenceAnchorService _referenceAnchors;
     private readonly IPlanningService _planning;
+    private readonly IChapterContentService? _chapterContent;
     private readonly object _cacheLock = new();
     private CacheEntry? _cache;
 
     public ChapterCorpusCoverageService(
         IReferenceAnchorService referenceAnchors,
-        IPlanningService planning)
+        IPlanningService planning,
+        IChapterContentService? chapterContent = null)
     {
         _referenceAnchors = referenceAnchors ?? throw new ArgumentNullException(nameof(referenceAnchors));
         _planning = planning ?? throw new ArgumentNullException(nameof(planning));
+        _chapterContent = chapterContent;
     }
 
     public async ValueTask<ChapterCorpusCoveragePayload> ComputeCoverageAsync(
@@ -45,26 +48,57 @@ public sealed class ChapterCorpusCoverageService : IChapterCorpusCoverageService
             throw new ArgumentException("Novel id must be positive.", nameof(input));
         }
 
-        var plans = await _planning.GetChapterPlansAsync(input.NovelId, cancellationToken);
-        var plan = plans.FirstOrDefault(candidate => string.Equals(candidate.Scope, PlanScope, StringComparison.Ordinal));
-        var planContent = plan?.Content ?? string.Empty;
+        // W1-02：章节细纲唯一真值优先读取 outlines/{chapterNumber:D3}.md，缺失或为空时降级读取滚动 next 计划。
+        var (planScope, planContent) = await ResolvePlanContentAsync(input.NovelId, input.ChapterNumber, cancellationToken);
 
         if (input.Refresh != true)
         {
-            var cached = ReadCache(input.NovelId, planContent);
+            var cached = ReadCache(input.NovelId, input.ChapterNumber, planScope, planContent);
             if (cached is not null)
             {
                 return cached;
             }
         }
 
-        var computed = await ComputeCoreAsync(input, planContent, cancellationToken);
-        WriteCache(input.NovelId, planContent, computed);
+        var computed = await ComputeCoreAsync(input, planScope, planContent, cancellationToken);
+        WriteCache(input.NovelId, input.ChapterNumber, planScope, planContent, computed);
         return computed;
+    }
+
+    private async ValueTask<(string Scope, string Content)> ResolvePlanContentAsync(
+        long novelId,
+        int? chapterNumber,
+        CancellationToken cancellationToken)
+    {
+        if (chapterNumber is > 0 && _chapterContent is not null)
+        {
+            var outlinePath = $"outlines/{chapterNumber.Value:D3}.md";
+            try
+            {
+                var outline = await _chapterContent.GetContentAsync(novelId, outlinePath, cancellationToken);
+                if (!string.IsNullOrWhiteSpace(outline))
+                {
+                    return (outlinePath, outline);
+                }
+            }
+            catch (InvalidContentPathException)
+            {
+                // 降级到 next 滚动计划。
+            }
+            catch (FileNotFoundException)
+            {
+                // 降级到 next 滚动计划。
+            }
+        }
+
+        var plans = await _planning.GetChapterPlansAsync(novelId, cancellationToken);
+        var plan = plans.FirstOrDefault(candidate => string.Equals(candidate.Scope, PlanScope, StringComparison.Ordinal));
+        return (PlanScope, plan?.Content ?? string.Empty);
     }
 
     private async ValueTask<ChapterCorpusCoveragePayload> ComputeCoreAsync(
         GetChapterCorpusCoveragePayload input,
+        string planScope,
         string planContent,
         CancellationToken cancellationToken)
     {
@@ -76,7 +110,7 @@ public sealed class ChapterCorpusCoverageService : IChapterCorpusCoverageService
             return new ChapterCorpusCoveragePayload(
                 input.NovelId,
                 input.ChapterNumber,
-                PlanScope,
+                planScope,
                 [],
                 CoveredCount: 0,
                 TotalCount: 0,
@@ -151,7 +185,7 @@ public sealed class ChapterCorpusCoverageService : IChapterCorpusCoverageService
         return new ChapterCorpusCoveragePayload(
             input.NovelId,
             input.ChapterNumber,
-            PlanScope,
+            planScope,
             beatResults,
             coveredCount,
             beats.Length,
@@ -198,12 +232,16 @@ public sealed class ChapterCorpusCoverageService : IChapterCorpusCoverageService
             .ToArray();
     }
 
-    private ChapterCorpusCoveragePayload? ReadCache(long novelId, string planContent)
+    private ChapterCorpusCoveragePayload? ReadCache(long novelId, int? chapterNumber, string planScope, string planContent)
     {
         lock (_cacheLock)
         {
             var cache = _cache;
-            if (cache is null || cache.NovelId != novelId || !string.Equals(cache.PlanContent, planContent, StringComparison.Ordinal))
+            if (cache is null ||
+                cache.NovelId != novelId ||
+                cache.ChapterNumber != chapterNumber ||
+                !string.Equals(cache.PlanScope, planScope, StringComparison.Ordinal) ||
+                !string.Equals(cache.PlanContent, planContent, StringComparison.Ordinal))
             {
                 return null;
             }
@@ -212,15 +250,21 @@ public sealed class ChapterCorpusCoverageService : IChapterCorpusCoverageService
         }
     }
 
-    private void WriteCache(long novelId, string planContent, ChapterCorpusCoveragePayload payload)
+    private void WriteCache(long novelId, int? chapterNumber, string planScope, string planContent, ChapterCorpusCoveragePayload payload)
     {
         lock (_cacheLock)
         {
-            _cache = new CacheEntry(novelId, planContent, payload, UtcNow());
+            _cache = new CacheEntry(novelId, chapterNumber, planScope, planContent, payload, UtcNow());
         }
     }
 
     private static DateTimeOffset UtcNow() => DateTimeOffset.UtcNow;
 
-    private sealed record CacheEntry(long NovelId, string PlanContent, ChapterCorpusCoveragePayload Payload, DateTimeOffset CreatedAt);
+    private sealed record CacheEntry(
+        long NovelId,
+        int? ChapterNumber,
+        string PlanScope,
+        string PlanContent,
+        ChapterCorpusCoveragePayload Payload,
+        DateTimeOffset CreatedAt);
 }

@@ -1,0 +1,371 @@
+@using System.Text.Json
+@using ArcIcons = AwA.Arc.ArcIcons
+@using AwAUI.Platform
+@using AwAUI.Shadcn
+@using Novelist.App.UI.Components.Chat
+@using Novelist.App.UI.Components.Common
+@using Novelist.App.UI.Components.Content
+@using Novelist.App.UI.Components.Git
+@using Novelist.App.UI.Components.Help
+@using Novelist.App.UI.Components.Novel
+@using Novelist.App.UI.Components.Profile
+@using Novelist.App.UI.Components.Reference
+@using Novelist.App.UI.Components.Search
+@using Novelist.App.UI.Components.Settings
+@using Novelist.App.UI.Components.Shell
+@using Novelist.App.UI.Components.Sidebar
+@using Novelist.App.UI.Components.Update
+@using Novelist.App.UI.Components.World
+@using Novelist.App.UI.State
+@using Novelist.Contracts.App
+
+<div
+    class="flex-1 min-h-0 flex flex-col overflow-hidden bg-background"
+    @onkeydown="HandleGlobalKeyDown"
+    @onpointermove="HandleSplitterMove"
+    @onpointerup="HandleSplitterUp">
+    <!-- 顶部自定义标题栏（已移除重复设置齿轮，仅保留个人/帮助/主题与窗口控制） -->
+    <div class="h-11 shrink-0 border-b border-border bg-sidebar flex items-center justify-between">
+        <div
+            class="flex-1 h-full flex items-center gap-2 pl-3 cursor-default"
+            @onpointerdown="HandleTitleBarDrag"
+            @ondoubletap="HandleTitleBarDoubleClick">
+            <LogoView Size="24" />
+            <span class="text-sm font-medium text-foreground truncate">@(App.ActiveNovel?.Title ?? "Novelist")</span>
+        </div>
+
+        <div class="flex items-center h-full">
+            <div class="novelist-btn-ghost w-8 h-8 flex items-center justify-center" @onclick="OpenGitHub">
+                <IconView Document="ArcIcons.Globe" Size="16" />
+            </div>
+            <div
+                class="@TopToolBtnClass(App.ActivePanelCell.Value == "profile")"
+                @onclick="@(_ => SelectPanel("profile"))">
+                <IconView Document="ArcIcons.User" Size="16" />
+            </div>
+            <div
+                class="novelist-btn-ghost w-8 h-8 flex items-center justify-center"
+                @onclick="@(_ => App.ShowHelpCell.Value = true)">
+                <IconView Document="ArcIcons.CircleHelp" Size="16" />
+            </div>
+            <div
+                class="novelist-btn-ghost w-8 h-8 flex items-center justify-center mr-1"
+                @onclick="@(_ => App.ToggleTheme())">
+                <IconView Document="@(App.IsDarkCell.Value ? ArcIcons.Sun : ArcIcons.Moon)" Size="16" />
+            </div>
+
+            @if (!OperatingSystem.IsMacOS())
+            {
+                <div class="novelist-win-btn" @onclick="@(_ => App.MinimizeWindow())">
+                    <IconView Document="ArcIcons.Minus" Size="14" />
+                </div>
+                <div class="novelist-win-btn" @onclick="@(_ => App.ToggleMaximizeWindow())">
+                    <IconView Document="@(App.IsMaximizedCell.Value ? ArcIcons.Minimize2 : ArcIcons.Maximize2)" Size="13" />
+                </div>
+                <div class="novelist-win-close" @onclick="@(_ => App.CloseWindow())">
+                    <IconView Document="ArcIcons.X" Size="14" />
+                </div>
+            }
+        </div>
+    </div>
+
+    <!-- 启动导入恢复提示横幅 -->
+    @if (HasRecoveryNotice && !RecoveryDismissed)
+    {
+        <div class="shrink-0 border-b border-border bg-tool-amber px-4 py-2 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-2 min-w-0">
+                <IconView Document="ArcIcons.TriangleAlert" Size="15" Class="text-tag-amber-foreground" />
+                <span class="text-xs text-foreground truncate">@RecoverySummary</span>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" OnClick="CopyRecoveryDiagnostic">
+                    @(RecoveryCopied ? "已复制" : "复制诊断")
+                </Button>
+                <div class="novelist-btn-ghost p-1" @onclick="@(_ => RecoveryDismissed = true)">
+                    <IconView Document="ArcIcons.X" Size="13" />
+                </div>
+            </div>
+        </div>
+    }
+
+    <!-- 中间主三栏区：ActivityBar(3主区) + 可拖拽 SidePanel + MainContent + 可拖拽 ChatPanel -->
+    <div class="flex-1 min-h-0 flex overflow-hidden">
+        <ActivityBar
+            ActiveId="@EffectiveSidebarPanel"
+            SettingsOpen="@App.ShowSettingsCell.Value"
+            OnSelect="HandleActivitySelect" />
+
+        @if (ShowSidePanel)
+        {
+            <SidePanel
+                Width="@App.SidebarWidthCell.Value"
+                ActivePanel="@EffectiveSidebarPanel" />
+
+            <!-- 左侧栏拖拽调宽条（W3-02） -->
+            <div
+                class="w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-primary"
+                style="opacity: 0.45;"
+                @onpointerdown="StartResizeSidebar" />
+        }
+
+        <div class="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-background">
+            @if (App.ActivePanelCell.Value == "novels")
+            {
+                <BookshelfView />
+            }
+            else if (App.ActivePanelCell.Value == "chapters" || App.ActivePanelCell.Value == "skills")
+            {
+                <ContentPanel />
+            }
+            else if (App.ActivePanelCell.Value == "search")
+            {
+                <SearchPanel />
+            }
+            else if (App.ActivePanelCell.Value == "characters")
+            {
+                <CharacterListView />
+            }
+            else if (App.ActivePanelCell.Value == "locations")
+            {
+                <LocationListView />
+            }
+            else if (App.ActivePanelCell.Value == "storyarcs")
+            {
+                <ArcListView />
+            }
+            else if (App.ActivePanelCell.Value == "timeline")
+            {
+                <TimelineView />
+            }
+            else if (App.ActivePanelCell.Value == "reader")
+            {
+                <ReaderView />
+            }
+            else if (App.ActivePanelCell.Value == "preferences")
+            {
+                <PreferenceView />
+            }
+            else if (App.ActivePanelCell.Value == "reference")
+            {
+                <CorpusAreaView />
+            }
+            else if (App.ActivePanelCell.Value == "git-history")
+            {
+                <GitHistoryView />
+            }
+            else if (App.ActivePanelCell.Value == "profile")
+            {
+                <ProfileView />
+            }
+            else
+            {
+                <BookshelfView />
+            }
+        </div>
+
+        @if (ShowChatPanel)
+        {
+            <!-- 聊天栏拖拽调宽条（W3-02） -->
+            <div
+                class="w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-primary"
+                style="opacity: 0.45;"
+                @onpointerdown="StartResizeChat" />
+
+            <ChatPanel Width="@App.ChatPanelWidthCell.Value" />
+        }
+    </div>
+
+    <!-- 章节删除撤销提示条（W3-06） -->
+    @if (App.UndoDeletedChapterCell.Value is { } undoChapter)
+    {
+        <div class="shrink-0 border-t border-border bg-tool-blue px-4 py-1.5 flex items-center justify-between gap-2 text-xs">
+            <span class="text-foreground">已删除「第@(undoChapter.ChapterNumber)章 @undoChapter.Title」</span>
+            <div class="flex items-center gap-2 shrink-0">
+                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" OnClick="UndoDeleteChapter">撤销删除</Button>
+                <div class="novelist-btn-ghost p-0.5 cursor-pointer" @onclick="@(_ => App.UndoDeletedChapterCell.Value = null)">
+                    <IconView Document="ArcIcons.X" Size="12" />
+                </div>
+            </div>
+        </div>
+    }
+
+    <!-- 底部状态栏 -->
+    <StatusBar />
+
+    <!-- 全局弹窗 -->
+    <NovelDialogs />
+    <SettingsDialog />
+    <HelpDialog />
+    <UpdateDialog />
+    <ConfirmDialog />
+</div>
+
+@code {
+    private AppState App => Use<AppState>();
+
+    [State] private bool _recoveryDismissed;
+    [State] private bool _recoveryCopied;
+
+    // 分栏拖拽状态（W3-02）
+    private string? _resizingPane; // "sidebar" | "chat"
+    private float _resizeStartX;
+    private int _resizeInitialWidth;
+
+    private string EffectiveSidebarPanel => App.SidebarPanelCell.Value ?? App.ActivePanelCell.Value;
+
+    // W3-01：书架与个人中心隐藏左侧冗余列表；语料区显示参考书侧栏；书籍内显示五组上下文侧栏
+    private bool ShowSidePanel => EffectiveSidebarPanel is not ("novels" or "profile");
+
+    // W3-01：书架 / 语料 / 个人中心自动隐藏 ChatPanel，仅在书籍写作与设定视图展示
+    private bool ShowChatPanel =>
+        App.ActiveNovel is not null &&
+        App.ActivePanelCell.Value is not ("novels" or "reference" or "profile");
+
+    private bool HasRecoveryNotice
+    {
+        get
+        {
+            var r = App.StartupRecoveryCell.Value;
+            return r is not null && (r.ReconciledRuns.Count > 0 || r.BlockedRuns.Count > 0);
+        }
+    }
+
+    private string RecoverySummary
+    {
+        get
+        {
+            var r = App.StartupRecoveryCell.Value;
+            if (r is null) return string.Empty;
+            var cleaned = r.ReconciledRuns.Count(run => run.State == NovelImportRunStates.CleanupCompleted);
+            var warned = r.ReconciledRuns.Count(run => run.State == NovelImportRunStates.CompletedWithWarning);
+            var blocked = r.BlockedRuns.Count;
+            return $"启动已恢复上次未完成的小说导入：已清理 {cleaned} 项，带警告完成 {warned} 项，需手动处理 {blocked} 项。";
+        }
+    }
+
+    private static string TopToolBtnClass(bool active)
+        => active
+            ? "novelist-btn-ghost w-8 h-8 flex items-center justify-center text-foreground bg-accent"
+            : "novelist-btn-ghost w-8 h-8 flex items-center justify-center";
+
+    private void StartResizeSidebar(PointerEvent e)
+    {
+        if (e.Button != PointerButtons.Left) return;
+        _resizingPane = "sidebar";
+        _resizeStartX = e.Position.X;
+        _resizeInitialWidth = App.SidebarWidthCell.Value;
+    }
+
+    private void StartResizeChat(PointerEvent e)
+    {
+        if (e.Button != PointerButtons.Left) return;
+        _resizingPane = "chat";
+        _resizeStartX = e.Position.X;
+        _resizeInitialWidth = App.ChatPanelWidthCell.Value;
+    }
+
+    private void HandleSplitterMove(PointerEvent e)
+    {
+        if (_resizingPane is null) return;
+        var dx = (int)Math.Round(e.Position.X - _resizeStartX);
+        if (_resizingPane == "sidebar")
+        {
+            App.SidebarWidthCell.Value = Math.Clamp(_resizeInitialWidth + dx, 180, 460);
+        }
+        else if (_resizingPane == "chat")
+        {
+            App.ChatPanelWidthCell.Value = Math.Clamp(_resizeInitialWidth - dx, 280, 680);
+        }
+    }
+
+    private void HandleSplitterUp(PointerEvent e)
+    {
+        if (_resizingPane is null) return;
+        _resizingPane = null;
+        _ = App.SaveLayoutWidthsAsync(App.SidebarWidthCell.Value, App.ChatPanelWidthCell.Value);
+    }
+
+    private void UndoDeleteChapter(PointerEvent e) => _ = App.RestoreDeletedChapterAsync();
+
+    private void HandleTitleBarDrag(PointerEvent e)
+    {
+        if (e.Button == PointerButtons.Left)
+        {
+            App.BeginDragMoveWindow();
+        }
+    }
+
+    private void HandleTitleBarDoubleClick(DoubleTapEvent _)
+    {
+        App.ToggleMaximizeWindow();
+    }
+
+    private void OpenGitHub(PointerEvent _)
+    {
+        App.OpenExternalUrl("https://github.com/devhxj/novelist");
+    }
+
+    private void SelectPanel(string id)
+    {
+        App.SidebarPanelCell.Value = null;
+        App.ActivePanelCell.Value = id;
+    }
+
+    private void HandleActivitySelect(string id)
+    {
+        if (id == "settings")
+        {
+            App.ShowSettingsCell.Value = true;
+            return;
+        }
+
+        if (id == "books")
+        {
+            App.SidebarPanelCell.Value = null;
+            // 若当前已在某本书内，点击「书籍」回到书架；若从语料/个人中心切回，若有激活书则回到章节区，否则去书架
+            if (App.ActivePanelCell.Value is "reference" or "profile" && App.ActiveNovel is not null)
+            {
+                App.ActivePanelCell.Value = "chapters";
+            }
+            else
+            {
+                App.ActivePanelCell.Value = "novels";
+            }
+            return;
+        }
+
+        App.SidebarPanelCell.Value = null;
+        App.ActivePanelCell.Value = id;
+    }
+
+    private void HandleGlobalKeyDown(KeyEvent e)
+    {
+        var primary = e.HasPrimaryModifier || (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
+        if (!primary)
+        {
+            return;
+        }
+
+        var shift = (e.Modifiers & KeyModifiers.Shift) != 0;
+        if (!shift && e.PhysicalKey == PhysicalKey.KeyS)
+        {
+            e.PreventDefault();
+            App.SaveShortcutCounterCell.Value++;
+        }
+        else if (shift && e.PhysicalKey == PhysicalKey.KeyV)
+        {
+            e.PreventDefault();
+            App.TogglePreviewShortcutCounterCell.Value++;
+        }
+    }
+
+    private async void CopyRecoveryDiagnostic(PointerEvent _)
+    {
+        var r = App.StartupRecoveryCell.Value;
+        if (r is null) return;
+        await App.CopyToClipboardAsync(JsonSerializer.Serialize(r, new JsonSerializerOptions { WriteIndented = true }));
+        RecoveryCopied = true;
+        await Task.Delay(1600);
+        if (IsMounted) RecoveryCopied = false;
+    }
+}

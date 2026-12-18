@@ -105,4 +105,4 @@ If a release should ship with built-in update checks, pass the property at publi
 bash scripts/novelist-publish.sh win-x64   # add: -p:NovelistUpdateCheckEndpointUrl=https://api.github.com/repos/<org>/<repo>/releases/latest
 ```
 
-Deliberately do NOT hardcode a GitHub URL in frontend code — `BridgeFrontendContractTests` guards this.
+Deliberately do NOT hardcode a GitHub URL in UI code — update-check endpoints remain opt-in via MSBuild properties or user settings.

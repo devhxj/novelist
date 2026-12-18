@@ -11,7 +11,7 @@ public sealed class CorpusNeedBuilderTests
 
         Assert.Contains("interiority", need.NarrativeDuties);
         Assert.Contains("source_backed_detail", need.ProseDuties);
-        Assert.Empty(need.ProseDuties.Where(duty => need.NarrativeDuties.Contains(duty)));
+        Assert.DoesNotContain(need.ProseDuties, duty => need.NarrativeDuties.Contains(duty));
     }
 
     [Fact]

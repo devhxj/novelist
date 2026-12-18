@@ -1,86 +1,88 @@
-using System.Drawing;
-using Photino.NET;
+using AwAUI;
+using AwAUI.Desktop;
+using AwAUI.Platform;
+using AwAUI.UI;
 
 namespace Novelist.App.Desktop;
 
 internal static class DesktopStartupFailurePresenter
 {
-    private static readonly Size WindowSize = new(560, 360);
-
     public static void Show(Exception exception)
     {
         ArgumentNullException.ThrowIfNull(exception);
 
         try
         {
-            var window = new PhotinoWindow();
-            window
-                .SetTitle("Novelist 无法启动")
-                .SetChromeless(false)
-                .SetUseOsDefaultSize(false)
-                .SetSize(WindowSize)
-                .SetUseOsDefaultLocation(true)
-                .SetResizable(false)
-                .RegisterWebMessageReceivedHandler((_, message) =>
+            using var builder = AwAppBuilder.Create()
+                .UsePlatformDetect()
+                .UseSoftwareRenderer()
+                .UseDefaultTextEngine()
+                .UseWindowOptions(new WindowOptions
                 {
-                    if (string.Equals(message, "close", StringComparison.Ordinal))
-                    {
-                        window.Close();
-                    }
-                })
-                .LoadRawString(CreatePage())
-                .Center();
-            window.WaitForClose();
+                    Title = "Novelist 无法启动",
+                    Size = new Size(560, 360),
+                    Resizable = false,
+                    StartupLocation = WindowStartupLocation.CenterScreen,
+                    Decorations = WindowDecorations.System
+                });
+
+            builder.Run(CreateFailureNode());
         }
         catch (Exception presentationException)
         {
-            DesktopLaunchLog.Write("Unable to show startup failure page.", presentationException);
+            DesktopLaunchLog.Write("Unable to show startup failure window.", presentationException);
         }
     }
 
-    internal static string CreatePage() =>
+    internal static string CreateSummaryText() =>
         """
-        <!doctype html>
-        <html lang="zh-CN">
-        <head>
-          <meta charset="utf-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1">
-          <title>Novelist 无法启动</title>
-          <style>
-            :root { color: #17251d; background: #f4f7f3; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; }
-            body { align-items: center; display: flex; justify-content: center; margin: 0; min-height: 100vh; }
-            main { box-sizing: border-box; max-width: 540px; padding: 36px 42px; width: 100%; }
-            .marker { align-items: center; background: #fee2e2; border-radius: 50%; color: #b42318; display: flex; font-size: 22px; font-weight: 700; height: 42px; justify-content: center; width: 42px; }
-            h1 { font-size: 24px; font-weight: 650; margin: 18px 0 10px; }
-            p, li { color: #425047; font-size: 15px; line-height: 1.65; }
-            ol { margin: 14px 0; padding-left: 22px; }
-            code { background: #e8eee8; border-radius: 3px; color: #214c32; font-family: Consolas, monospace; font-size: 13px; padding: 2px 4px; }
-            .log { border-top: 1px solid #dbe5dc; margin-top: 20px; padding-top: 16px; }
-            button { background: #166534; border: 0; border-radius: 4px; color: #fff; cursor: pointer; font: inherit; margin-top: 18px; min-height: 36px; padding: 0 18px; }
-            button:hover { background: #14532d; }
-            button:focus-visible { outline: 3px solid #86efac; outline-offset: 2px; }
-          </style>
-        </head>
-        <body>
-          <main>
-            <div class="marker" aria-hidden="true">!</div>
-            <h1>Novelist 未能启动</h1>
-            <p>应用没有成功打开。请重新启动；若问题仍然存在，请按下面的提示处理。</p>
-            <ol>
-              <li>开发环境请先运行 <code>npm --prefix frontend run build</code>，再启动桌面应用。</li>
-              <li>从安装包启动时，请重新运行安装程序以修复应用文件。</li>
-            </ol>
-            <p class="log">诊断日志：<code>%LOCALAPPDATA%\Novelist\logs\desktop.log</code></p>
-            <button type="button" id="close">关闭</button>
-          </main>
-          <script>
-            document.getElementById('close').addEventListener('click', () => {
-              if (window.external && typeof window.external.sendMessage === 'function') {
-                window.external.sendMessage('close');
-              }
-            });
-          </script>
-        </body>
-        </html>
+        Novelist 未能启动
+        应用没有成功打开。请重新启动；若问题仍然存在，请按下面的提示处理：
+        1. 开发环境请确认已安装 .NET 11 SDK，并运行 dotnet build Novelist.slnx。
+        2. 从安装包启动时，请重新运行安装程序以修复应用文件。
+        诊断日志：%LOCALAPPDATA%\Novelist\logs\desktop.log
         """;
+
+    internal static Node CreateFailureNode() => new StartupFailureView();
+
+    private sealed class StartupFailureView : Component
+    {
+        protected override Node Build()
+        {
+            return new Div
+            {
+                Style = "display: flex; flex-direction: column; justify-content: center; gap: 14px; padding: 32px 38px; width: 100%; height: 100%; background: #f5efd7; color: #2e2920; font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif;",
+                Children =
+                {
+                    new Div
+                    {
+                        Style = "width: 40px; height: 40px; border-radius: 999px; background: #fee2e2; color: #b42318; display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 700;",
+                        Children = { new Text("!") }
+                    },
+                    new Text("Novelist 未能启动") { Style = "font-size: 22px; font-weight: 600;" },
+                    new Text("应用没有成功打开。请重新启动；若问题仍然存在，请按下面的提示处理。")
+                    {
+                        Style = "font-size: 14px; color: #5c5346;"
+                    },
+                    new Text("1. 开发环境请确认已安装 .NET 11 SDK 并重新构建 Novelist.slnx。")
+                    {
+                        Style = "font-size: 13px; color: #5c5346;"
+                    },
+                    new Text("2. 从安装包启动时，请重新运行安装程序以修复应用文件。")
+                    {
+                        Style = "font-size: 13px; color: #5c5346;"
+                    },
+                    new Text(@"诊断日志：%LOCALAPPDATA%\Novelist\logs\desktop.log")
+                    {
+                        Style = "font-size: 12px; color: #5f7138; padding-top: 8px; border-top: 1px solid #d4c69a;"
+                    },
+                    new Button("关闭")
+                    {
+                        Style = "align-self: flex-start; margin-top: 6px; padding: 8px 20px; border-radius: 6px; background: #5f7138; color: #ffffff; font-size: 13px;",
+                        OnClick = _ => HostWindow?.Close()
+                    }
+                }
+            };
+        }
+    }
 }

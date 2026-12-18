@@ -28,7 +28,7 @@ public sealed partial class SqliteReferenceMaterializationService
 
         var models = await _modelPreflight.VerifyAsync(cancellationToken);
         var now = DateTimeOffset.UtcNow;
-        return await _runStore.CreateAsync(
+        var status = await _runStore.CreateAsync(
             new ReferenceMaterializationRunSeed(
                 Guid.NewGuid().ToString("N"),
                 input.AnchorId,
@@ -41,6 +41,46 @@ public sealed partial class SqliteReferenceMaterializationService
                 models.Embedding,
                 now),
             cancellationToken);
+        await NotifyEnqueuedAsync(input.NovelId, status, "queued", cancellationToken);
+        return status;
+    }
+
+    private async ValueTask NotifyEnqueuedAsync(
+        long novelId,
+        ReferenceMaterializationStatusPayload status,
+        string stage,
+        CancellationToken cancellationToken)
+    {
+        _onWorkEnqueued?.Invoke();
+        if (_events is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var activeCount = await _runStore.CountActiveRunsAsync(cancellationToken);
+            await _events.EmitAsync(
+                "corpus:materialization_progress",
+                new ReferenceMaterializationProgressEventPayload(
+                    novelId,
+                    status.AnchorId,
+                    status.RunId,
+                    status.Status,
+                    stage,
+                    status.ProcessedChapters,
+                    status.TotalChapters,
+                    status.AcceptedCount,
+                    status.ReviewCount,
+                    status.VectorCount,
+                    Math.Max(1, activeCount),
+                    status.LastErrorMessage),
+                cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Novelist.Core.Diagnostics.AppLog.Warning($"Failed to emit enqueue progress event: {ex.Message}", ex);
+        }
     }
 
     // 材料化来源登记（RegisterMaterializationSource*）按设计跳过旧导出管线的全量分段，
@@ -499,7 +539,9 @@ public sealed partial class SqliteReferenceMaterializationService
             current.SplitProfileId,
             cancellationToken);
 
-        return await _runStore.RetryCurrentBatchAsync(current.RunId, cancellationToken);
+        var retried = await _runStore.RetryCurrentBatchAsync(current.RunId, cancellationToken);
+        await NotifyEnqueuedAsync(input.NovelId, retried, "requeued", cancellationToken);
+        return retried;
     }
 
     public async ValueTask<PageResultPayload<ReferenceMaterializationChapterProgressPayload>> ListMaterializationChapterProgressAsync(

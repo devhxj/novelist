@@ -1,0 +1,60 @@
+@using ArcIcons = AwA.Arc.ArcIcons
+@using AwAUI.Shadcn
+@using Novelist.App.UI.State
+
+@if (App.ConfirmRequestCell.Value is { } req)
+{
+    <div class="fixed inset-0 flex items-center justify-center p-4" style="background: rgba(0, 0, 0, 0.45); z-index: 80;">
+        <div class="w-full max-w-sm rounded-xl border border-border bg-card p-5 flex flex-col gap-3">
+            <div class="flex items-center gap-2">
+                <IconView Document="ArcIcons.TriangleAlert" Size="16" Class="@(req.IsDestructive ? "text-destructive" : "text-primary")" />
+                <span class="text-sm font-semibold text-foreground">@req.Title</span>
+            </div>
+            <span class="text-xs text-muted-foreground leading-relaxed">@req.Message</span>
+            <div class="flex justify-end gap-2 mt-1">
+                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="Busy" OnClick="Cancel">@req.CancelLabel</Button>
+                <Button
+                    Variant="@(req.IsDestructive ? ButtonVariant.Destructive : ButtonVariant.Default)"
+                    Size="ButtonSize.Sm"
+                    Disabled="Busy"
+                    OnClick="Confirm">@(Busy ? "处理中..." : req.ConfirmLabel)</Button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private AppState App => Use<AppState>();
+
+    [State] private bool _busy;
+
+    private void Cancel(PointerEvent _)
+    {
+        if (Busy) return;
+        App.ConfirmRequestCell.Value = null;
+    }
+
+    private async void Confirm(PointerEvent _)
+    {
+        var req = App.ConfirmRequestCell.Value;
+        if (req is null || Busy) return;
+        Busy = true;
+        try
+        {
+            await req.OnConfirm();
+            App.PostUi(() => App.ConfirmRequestCell.Value = null);
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() =>
+            {
+                App.ConfirmRequestCell.Value = null;
+                App.Toasts.Error("操作失败", ex.Message);
+            });
+        }
+        finally
+        {
+            App.PostUi(() => Busy = false);
+        }
+    }
+}

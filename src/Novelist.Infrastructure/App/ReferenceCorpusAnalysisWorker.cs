@@ -4,6 +4,7 @@ using System.Text.Json;
 using Novelist.Contracts.App;
 using Novelist.Core.App;
 using Novelist.Core.Bridge;
+using Novelist.Core.Diagnostics;
 
 namespace Novelist.Infrastructure.App;
 
@@ -23,6 +24,9 @@ public sealed class ReferenceCorpusAnalysisWorker : IAsyncDisposable
  // 高级素材生产并入调度：语料分析作业完成后顺带产出（增强项，失败不影响分析作业）。
  private readonly IReferenceAdvancedMaterialPipelineService? _advancedMaterialPipeline;
  private readonly IReferenceAdvancedMaterialService? _advancedMaterialService;
+ private readonly IReferenceCorpusAnalysisScheduler? _analysisScheduler;
+ private readonly IBridgeEventSink? _events;
+ private readonly Action? _wakeVectorMaintenance;
  private readonly ReferenceCorpusFeatureObservationPersistence _featurePersistence = new();
  private readonly ReferenceCorpusTechniqueSpecimenPersistence _techniquePersistence = new();
  private readonly ReferenceCorpusAnalysisRetryPolicy _retryPolicy = new();
@@ -34,6 +38,9 @@ private readonly TimeSpan _idleDelay;
  private readonly Action<TimeSpan>? _claimLatencyObserver;
 private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
  private readonly SemaphoreSlim _manualPumpGate = new(1, 1);
+ private readonly SemaphoreSlim _wakeup = new(0, 1);
+ private string? _lastLoopErrorKey;
+ private DateTimeOffset _lastLoopErrorLoggedAt;
 private CancellationTokenSource? _loopCancellation;
 private Task? _loopTask;
 private string? _boundDatabasePath;
@@ -46,8 +53,11 @@ private string? _boundDatabasePath;
  string? workerId = null,
  TimeSpan? idleDelay = null,
  IReferenceAdvancedMaterialPipelineService? advancedMaterialPipeline = null,
- IReferenceAdvancedMaterialService? advancedMaterialService = null)
- : this(databasePathResolver, featureAnalyzer, techniqueAnalyzer, workerId, idleDelay, DefaultOptions, advancedMaterialPipeline, advancedMaterialService)
+ IReferenceAdvancedMaterialService? advancedMaterialService = null,
+ IReferenceCorpusAnalysisScheduler? analysisScheduler = null,
+ IBridgeEventSink? events = null,
+ Action? wakeVectorMaintenance = null)
+ : this(databasePathResolver, featureAnalyzer, techniqueAnalyzer, workerId, idleDelay, DefaultOptions, advancedMaterialPipeline, advancedMaterialService, analysisScheduler, events, wakeVectorMaintenance)
  {
  }
 
@@ -59,15 +69,21 @@ private string? _boundDatabasePath;
  TimeSpan? idleDelay,
  ReferenceCorpusAnalysisWorkerOptions options,
  IReferenceAdvancedMaterialPipelineService? advancedMaterialPipeline = null,
- IReferenceAdvancedMaterialService? advancedMaterialService = null)
+ IReferenceAdvancedMaterialService? advancedMaterialService = null,
+ IReferenceCorpusAnalysisScheduler? analysisScheduler = null,
+ IBridgeEventSink? events = null,
+ Action? wakeVectorMaintenance = null)
  {
  _databasePathResolver = databasePathResolver ?? throw new ArgumentNullException(nameof(databasePathResolver));
  _featureProcessor = new(featureAnalyzer ?? throw new ArgumentNullException(nameof(featureAnalyzer)));
 _techniqueProcessor = new(techniqueAnalyzer ?? throw new ArgumentNullException(nameof(techniqueAnalyzer)));
  _advancedMaterialPipeline = advancedMaterialPipeline;
  _advancedMaterialService = advancedMaterialService;
+ _analysisScheduler = analysisScheduler;
+ _events = events;
+ _wakeVectorMaintenance = wakeVectorMaintenance;
  _workerId = string.IsNullOrWhiteSpace(workerId) ? $"analysis-worker:{Environment.ProcessId}:{Guid.NewGuid():N}" : workerId;
- _idleDelay = idleDelay ?? TimeSpan.FromSeconds(1);
+ _idleDelay = idleDelay ?? TimeSpan.FromSeconds(30);
  if (_idleDelay <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(idleDelay));
  var timing = options ?? throw new ArgumentNullException(nameof(options));
  if (timing.LeaseDuration <= TimeSpan.Zero || timing.LeaseDuration > TimeSpan.FromMinutes(10))
@@ -135,26 +151,53 @@ _loopCancellation = null;
  }
  }
 
+ public void NotifyWorkAvailable()
+ {
+ if (_disposed) return;
+ try
+ {
+ if (_wakeup.CurrentCount == 0) _wakeup.Release();
+ }
+ catch (SemaphoreFullException)
+ {
+ }
+ catch (ObjectDisposedException)
+ {
+ }
+ }
+
  private async Task RunLoopAsync(
  SqliteReferenceCorpusAnalysisJobStore store,
  CancellationToken cancellationToken)
  {
+ var consecutiveErrors = 0;
  while (!cancellationToken.IsCancellationRequested)
  {
  try
  {
- if (!await PumpOnceCoreAsync(store, cancellationToken))
- await Task.Delay(_idleDelay, cancellationToken);
+ if (await PumpOnceCoreAsync(store, cancellationToken))
+ {
+ consecutiveErrors = 0;
+ }
+ else
+ {
+ consecutiveErrors = 0;
+ await _wakeup.WaitAsync(_idleDelay, cancellationToken);
+ }
  }
  catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
  {
  break;
  }
- catch
+ catch (Exception ex)
  {
+ consecutiveErrors++;
+ LogLoopFailure(ex);
+ var backoffMs = Math.Min(60_000, 1_000 * (1 << Math.Min(consecutiveErrors - 1, 6)));
+ var delay = TimeSpan.FromMilliseconds(Math.Max(backoffMs, Math.Min(_idleDelay.TotalMilliseconds, 5_000)));
  try
  {
- await Task.Delay(_idleDelay, cancellationToken);
+ await _wakeup.WaitAsync(delay, cancellationToken);
  }
  catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
  {
@@ -162,6 +205,19 @@ _loopCancellation = null;
  }
  }
  }
+ }
+
+ private void LogLoopFailure(Exception exception)
+ {
+ var key = $"{exception.GetType().FullName}:{exception.Message}";
+ var now = DateTimeOffset.UtcNow;
+ if (string.Equals(_lastLoopErrorKey, key, StringComparison.Ordinal) && now - _lastLoopErrorLoggedAt < TimeSpan.FromMinutes(10))
+ {
+ return;
+ }
+ _lastLoopErrorKey = key;
+ _lastLoopErrorLoggedAt = now;
+ AppLog.Error($"Reference corpus analysis worker loop failed (worker '{_workerId}').", exception);
  }
 
 public async ValueTask DisposeAsync()
@@ -479,7 +535,103 @@ private async ValueTask<ReferenceCorpusAnalysisJob> FinalizeRecordedCompletionAs
  },
  cancellationToken);
  await TryProduceAdvancedMaterialsAsync(finalizedJob, cancellationToken);
+ await TryChainTechniqueSpecimenAndNotifyAsync(finalizedJob, cancellationToken);
  return finalizedJob;
+ }
+
+ private async ValueTask TryChainTechniqueSpecimenAndNotifyAsync(
+ ReferenceCorpusAnalysisJob job,
+ CancellationToken cancellationToken)
+ {
+ if (!string.Equals(job.Status, ReferenceCorpusAnalysisJobStatuses.Completed, StringComparison.Ordinal))
+ {
+ return;
+ }
+
+ if (string.Equals(job.JobKind, ReferenceCorpusAnalysisJobKinds.FeatureAnalysis, StringComparison.Ordinal))
+ {
+ if (_analysisScheduler is not null)
+ {
+ try
+ {
+ var scope = ReadJobScope(job.InputJson);
+ await _analysisScheduler.EnqueueAsync(
+ new EnqueueReferenceCorpusAnalysisJobPayload(
+ RunId: $"mat-l2-technique:{job.RunId}",
+ NovelId: job.NovelId,
+ AnchorId: job.AnchorId,
+ JobKind: ReferenceCorpusAnalysisJobKinds.TechniqueSpecimen,
+ Scope: scope,
+ PriorityClass: ReferenceCorpusAnalysisPriorityClasses.Normal,
+ PriorityValue: 100,
+ DependencyJobId: job.JobId),
+ cancellationToken);
+ NotifyWorkAvailable();
+ }
+ catch (Exception ex) when (ex is not OperationCanceledException)
+ {
+ AppLog.Warning($"Auto-enqueue L2 technique specimen job after feature job '{job.JobId}' skipped: {ex.Message}", ex);
+ }
+ }
+
+ await EmitAnalysisEventAsync(job, "l2_feature_completed", cancellationToken);
+ }
+ else if (string.Equals(job.JobKind, ReferenceCorpusAnalysisJobKinds.TechniqueSpecimen, StringComparison.Ordinal))
+ {
+ _wakeVectorMaintenance?.Invoke();
+ await EmitAnalysisEventAsync(job, "l2_completed", cancellationToken);
+ }
+ }
+
+ private async ValueTask EmitAnalysisEventAsync(
+ ReferenceCorpusAnalysisJob job,
+ string stage,
+ CancellationToken cancellationToken)
+ {
+ if (_events is null) return;
+ try
+ {
+ await _events.EmitAsync(
+ "corpus:materialization_progress",
+ new ReferenceMaterializationProgressEventPayload(
+ job.NovelId,
+ job.AnchorId,
+ job.RunId,
+ ReferenceMaterializationRunStates.Completed,
+ stage,
+ job.ProcessedWorkItems,
+ job.TotalWorkItems,
+ 0,
+ 0,
+ 0,
+ 0),
+ cancellationToken);
+ }
+ catch (Exception ex) when (ex is not OperationCanceledException)
+ {
+ AppLog.Warning($"Failed to emit analysis progress event for job '{job.JobId}': {ex.Message}", ex);
+ }
+ }
+
+ private static string ReadJobScope(string inputJson)
+ {
+ try
+ {
+ using var doc = JsonDocument.Parse(inputJson);
+ if (doc.RootElement.TryGetProperty("scope", out var el) && el.ValueKind == JsonValueKind.String)
+ {
+ var value = el.GetString();
+ if (value is ReferenceCorpusNodeTypes.Sentence or ReferenceCorpusNodeTypes.Passage)
+ {
+ return value;
+ }
+ }
+ }
+ catch (JsonException)
+ {
+ }
+
+ return ReferenceCorpusNodeTypes.Sentence;
  }
 
  // 语料分析作业完成 → 顺带产出该书的高级素材（幂等：已有记录则跳过）。增强项，异常不外抛，
@@ -515,9 +667,10 @@ private async ValueTask<ReferenceCorpusAnalysisJob> FinalizeRecordedCompletionAs
  $"advm-{Guid.NewGuid():N}",
  cancellationToken);
  }
- catch
+ catch (Exception ex) when (ex is not OperationCanceledException)
  {
- // 增强项：静默失败，不改变语料分析作业的完成语义。
+ // 增强项：记录告警但不改变语料分析作业的完成语义。
+ AppLog.Warning($"Advanced material generation after feature job '{job.JobId}' failed: {ex.Message}", ex);
  }
  }
 

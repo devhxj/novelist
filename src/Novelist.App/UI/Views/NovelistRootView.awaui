@@ -1,0 +1,58 @@
+@using ArcIcons = AwA.Arc.ArcIcons
+@using AwAUI.Shadcn
+@using Novelist.App.UI.Components.Common
+@using Novelist.App.UI.State
+@using Novelist.App.UI.Views
+
+<div class="novelist-root">
+    <Toaster Store="@App.Toasts" Position="ToasterPosition.BottomRight" RichColors="true" CloseButton="true" />
+
+    @if (App.ViewModeCell.Value == RootViewMode.Loading)
+    {
+        <div class="flex flex-1 items-center justify-center bg-background">
+            <span class="text-sm text-muted-foreground">加载中...</span>
+        </div>
+    }
+    else if (App.ViewModeCell.Value == RootViewMode.Error)
+    {
+        <div class="flex flex-1 items-center justify-center bg-background px-6">
+            <div class="w-full max-w-md flex flex-col items-center text-center gap-3">
+                <div class="w-12 h-12 rounded-full bg-danger-bg flex items-center justify-center">
+                    <IconView Document="ArcIcons.TriangleAlert" Size="24" Class="text-destructive" />
+                </div>
+                <span class="text-xl font-semibold text-foreground">@(App.StartupErrorCell.Value?.Title ?? "启动检查失败")</span>
+                <span class="text-sm text-muted-foreground">@(App.StartupErrorCell.Value?.Message ?? "Novelist 无法读取当前初始化状态。请重试。")</span>
+                @if (!string.IsNullOrWhiteSpace(App.StartupErrorCell.Value?.Detail))
+                {
+                    <div class="w-full rounded-md bg-muted px-3 py-2 text-left">
+                        <span class="text-xs text-muted-foreground">@App.StartupErrorCell.Value.Detail</span>
+                    </div>
+                }
+                <Button Class="w-full mt-2" OnClick="RetryStartup">重试</Button>
+            </div>
+        </div>
+    }
+    else if (App.ViewModeCell.Value == RootViewMode.Init)
+    {
+        <InitView />
+    }
+    else
+    {
+        <WorkspaceView />
+    }
+</div>
+
+@code {
+    private AppState App => Use<AppState>();
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        _ = App.CheckStartupAsync();
+    }
+
+    private void RetryStartup(PointerEvent e)
+    {
+        _ = App.CheckStartupAsync();
+    }
+}

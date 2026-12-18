@@ -1,0 +1,353 @@
+@using ArcIcons = AwA.Arc.ArcIcons
+@using AwAUI.Shadcn
+@using Novelist.App.UI.Components.Common
+@using Novelist.App.UI.Components.Graphs
+@using Novelist.App.UI.Localization
+@using Novelist.App.UI.State
+@using Novelist.Contracts.App
+
+<div class="flex-1 min-w-0 flex flex-col overflow-hidden bg-background">
+    <div class="px-5 pt-4 pb-2 border-b border-border flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-1.5">
+            <Button Variant="@(ViewTab == "list" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => ViewTab = "list")">列表 (@Arcs.Count)</Button>
+            <Button Variant="@(ViewTab == "graph" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => ViewTab = "graph")">泳道图</Button>
+        </div>
+        <div class="flex items-center gap-2">
+            <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Sm" OnClick="@(_ => Refresh())">刷新</Button>
+            <Button Size="ButtonSize.Sm" OnClick="StartCreateArc">
+                <IconView Document="ArcIcons.Plus" Size="13" Class="mr-1" />
+                <span>新建弧线</span>
+            </Button>
+        </div>
+    </div>
+
+    @if (ViewTab == "graph")
+    {
+        <StoryArcSwimlaneView Arcs="@Arcs" Nodes="@Nodes" />
+    }
+    else
+    {
+        <div class="flex-1 novelist-scroll p-5 flex flex-col gap-4">
+            @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+            {
+                <ErrorCallout Title="故事弧操作失败" Message="@ErrorMessage" OnClose="@(() => ErrorMessage = string.Empty)" />
+            }
+
+            @if (EditingArcMode is not null)
+            {
+                <div class="rounded-xl border border-primary bg-card p-4 flex flex-col gap-2.5">
+                    <span class="text-xs font-semibold text-foreground">@(EditingArcMode == "create" ? "新建故事弧线" : $"编辑弧线：{FormArcName}")</span>
+                    <AwAUI.Shadcn.Input Placeholder="弧线名称（如：主角身份谜团）" Value="@FormArcName" ValueChanged="@(v => FormArcName = v)" />
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                        <Button Variant="@(FormArcType == StoryArcTypes.Main ? ButtonVariant.Secondary : ButtonVariant.Outline)" Size="ButtonSize.Xs" OnClick="@(_ => FormArcType = StoryArcTypes.Main)">主线</Button>
+                        <Button Variant="@(FormArcType == StoryArcTypes.Sub ? ButtonVariant.Secondary : ButtonVariant.Outline)" Size="ButtonSize.Xs" OnClick="@(_ => FormArcType = StoryArcTypes.Sub)">支线</Button>
+                        <Button Variant="@(FormArcType == StoryArcTypes.Character ? ButtonVariant.Secondary : ButtonVariant.Outline)" Size="ButtonSize.Xs" OnClick="@(_ => FormArcType = StoryArcTypes.Character)">角色弧</Button>
+                        <Button Variant="@(FormArcType == StoryArcTypes.Background ? ButtonVariant.Secondary : ButtonVariant.Outline)" Size="ButtonSize.Xs" OnClick="@(_ => FormArcType = StoryArcTypes.Background)">背景线</Button>
+                    </div>
+                    @if (EditingArcMode == "edit")
+                    {
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <span class="text-muted-foreground" style="font-size: 11px;">状态：</span>
+                            @foreach (var st in ArcStatusOptions)
+                            {
+                                <Button
+                                    @key="@($"ast-{st}")"
+                                    Variant="@(FormArcStatus == st ? ButtonVariant.Secondary : ButtonVariant.Outline)"
+                                    Size="ButtonSize.Xs"
+                                    OnClick="@(_ => FormArcStatus = st)">@NovelistDisplayLabels.StoryArcStatus(st)</Button>
+                            }
+                        </div>
+                    }
+                    <AwAUI.Shadcn.Textarea Placeholder="弧线走向与核心张力..." Value="@FormArcDesc" ValueChanged="@(v => FormArcDesc = v)" Class="min-h-16" />
+                    <div class="flex justify-end gap-2">
+                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" OnClick="@(_ => EditingArcMode = null)">取消</Button>
+                        <Button Size="ButtonSize.Sm" Disabled="@string.IsNullOrWhiteSpace(FormArcName)" OnClick="SubmitArc">保存</Button>
+                    </div>
+                </div>
+            }
+
+            @foreach (var arc in Arcs)
+            {
+                var arcNodes = Nodes.Where(n => n.StoryArcId == arc.Id).OrderBy(n => n.TargetChapter).ToArray();
+                var isFocused = HighlightedArcId == arc.Id;
+                <div
+                    @key="@($"arc-{arc.Id}")"
+                    class="@(isFocused ? "rounded-xl border-2 border-primary bg-tool-blue p-4 flex flex-col gap-3" : "rounded-xl border border-border bg-card p-4 flex flex-col gap-3")">
+                    <div class="flex items-start justify-between gap-2">
+                        <div class="flex flex-col gap-1 min-w-0">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <span class="text-sm font-semibold text-foreground">@arc.Name</span>
+                                <span class="px-1.5 py-0.5 rounded bg-tag-purple text-tag-purple-foreground" style="font-size: 10px;">@NovelistDisplayLabels.StoryArcType(arc.ArcType)</span>
+                                <span class="px-1.5 py-0.5 rounded bg-tag-blue text-tag-blue-foreground" style="font-size: 10px;">@NovelistDisplayLabels.StoryArcStatus(arc.Status)</span>
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(arc.Description))
+                            {
+                                <span class="text-xs text-muted-foreground">@arc.Description</span>
+                            }
+                        </div>
+                        <div class="flex items-center gap-1 shrink-0">
+                            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" OnClick="@(_ => OpenAddNode(arc.Id))">+ 节点</Button>
+                            <div class="novelist-btn-ghost p-1 cursor-pointer" @onclick="@(_ => StartEditArc(arc))">
+                                <IconView Document="ArcIcons.Pencil" Size="13" />
+                            </div>
+                            <div class="novelist-btn-ghost p-1 text-destructive cursor-pointer" @onclick="@(_ => RequestDeleteArc(arc))">
+                                <IconView Document="ArcIcons.Trash2" Size="13" />
+                            </div>
+                        </div>
+                    </div>
+
+                    @if (AddingNodeArcId == arc.Id)
+                    {
+                        <div class="rounded-lg border border-border bg-background p-3 flex flex-col gap-2">
+                            <div class="grid grid-cols-3 gap-2">
+                                <AwAUI.Shadcn.Input Class="col-span-2" Placeholder="节点标题" Value="@FormNodeTitle" ValueChanged="@(v => FormNodeTitle = v)" />
+                                <AwAUI.Shadcn.Input Placeholder="目标章号" Value="@FormNodeChapter" ValueChanged="@(v => FormNodeChapter = v)" />
+                            </div>
+                            <AwAUI.Shadcn.Input Placeholder="节点说明..." Value="@FormNodeDesc" ValueChanged="@(v => FormNodeDesc = v)" />
+                            <div class="flex justify-end gap-1.5">
+                                <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" OnClick="@(_ => { AddingNodeArcId = 0; EditingNodeId = 0; })">取消</Button>
+                                <Button Size="ButtonSize.Xs" OnClick="@(_ => SubmitNode(arc.Id))">@(EditingNodeId > 0 ? "保存节点" : "添加节点")</Button>
+                            </div>
+                        </div>
+                    }
+
+                    @if (arcNodes.Length > 0)
+                    {
+                        <div class="flex flex-col gap-1.5 pl-2 border-l-2 border-border">
+                            @foreach (var node in arcNodes)
+                            {
+                                var completed = string.Equals(node.Status, "completed", StringComparison.OrdinalIgnoreCase);
+                                <div @key="@($"anode-{node.Id}")" class="flex items-center justify-between gap-2 py-1 px-2 rounded bg-background">
+                                    <div class="flex items-center gap-2 min-w-0">
+                                        <span class="@(completed ? "text-tag-green-foreground cursor-pointer" : "text-muted-foreground cursor-pointer")" style="font-size: 11px;" @onclick="@(_ => ToggleNodeStatus(node))">
+                                            @(completed ? "✓" : "○")
+                                        </span>
+                                        <span class="text-xs text-primary shrink-0">第@(node.TargetChapter)章</span>
+                                        <span class="text-xs font-medium text-foreground truncate">@node.Title</span>
+                                        <span class="text-muted-foreground truncate" style="font-size: 11px;">@node.Description</span>
+                                    </div>
+                                    <div class="flex items-center gap-1 shrink-0">
+                                        <div class="novelist-btn-ghost p-0.5 cursor-pointer" @onclick="@(_ => StartEditNode(node))">
+                                            <IconView Document="ArcIcons.Pencil" Size="11" />
+                                        </div>
+                                        <div class="novelist-btn-ghost p-0.5 text-destructive cursor-pointer" @onclick="@(_ => RequestDeleteNode(node))">
+                                            <IconView Document="ArcIcons.Trash2" Size="12" />
+                                        </div>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private static readonly string[] ArcStatusOptions = ["planned", "active", "completed", "abandoned"];
+
+    private AppState App => Use<AppState>();
+
+    [State] private string _viewTab = "list";
+    [State] private string _errorMessage = string.Empty;
+    [State] private IReadOnlyList<StoryArcPayload> _arcs = Array.Empty<StoryArcPayload>();
+    [State] private IReadOnlyList<ArcNodePayload> _nodes = Array.Empty<ArcNodePayload>();
+    [State] private long _highlightedArcId;
+
+    [State] private string? _editingArcMode;
+    [State] private long _editingArcId;
+    [State] private string _formArcName = string.Empty;
+    [State] private string _formArcType = StoryArcTypes.Sub;
+    [State] private string _formArcStatus = "active";
+    [State] private string _formArcDesc = string.Empty;
+
+    [State] private long _addingNodeArcId;
+    [State] private long _editingNodeId;
+    [State] private string _formNodeTitle = string.Empty;
+    [State] private string _formNodeDesc = string.Empty;
+    [State] private string _formNodeChapter = "1";
+
+    private long _lastNovelId = -1;
+    private readonly List<IDisposable> _subs = [];
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        _subs.Add(App.ActiveNovelIdCell.Subscribe(id => { if (id != _lastNovelId) Refresh(); }));
+        _subs.Add(App.ArcFocusIdCell.Subscribe(id => { if (id > 0) App.PostUi(() => HighlightedArcId = id); }));
+        _subs.Add(App.NavigationIntentCell.Subscribe(intent =>
+        {
+            if (intent is { Panel: "storyarcs" })
+            {
+                App.PostUi(() => HighlightedArcId = intent.EntityId);
+                App.NavigationIntentCell.Value = null;
+            }
+        }));
+        if (App.ArcFocusIdCell.Peek() > 0) HighlightedArcId = App.ArcFocusIdCell.Peek();
+        if (App.NavigationIntentCell.Peek() is { Panel: "storyarcs" } init)
+        {
+            HighlightedArcId = init.EntityId;
+            App.NavigationIntentCell.Value = null;
+        }
+        Refresh();
+    }
+
+    protected override void OnUnmount()
+    {
+        foreach (var s in _subs) s.Dispose();
+        _subs.Clear();
+        base.OnUnmount();
+    }
+
+    private void Refresh() { _lastNovelId = App.ActiveNovelIdCell.Peek(); _ = LoadAsync(_lastNovelId); }
+
+    private async Task LoadAsync(long novelId)
+    {
+        if (novelId <= 0) { App.PostUi(() => { Arcs = Array.Empty<StoryArcPayload>(); Nodes = Array.Empty<ArcNodePayload>(); }); return; }
+        try
+        {
+            var arcs = await App.Runtime.Planning.GetStoryArcsAsync(novelId, CancellationToken.None);
+            var nodes = await App.Runtime.Planning.GetArcNodesAsync(novelId, 0, 10000, CancellationToken.None);
+            App.PostUi(() => { Arcs = arcs; Nodes = nodes; });
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+    }
+
+    private void StartCreateArc(PointerEvent _)
+    {
+        EditingArcMode = "create";
+        EditingArcId = 0;
+        FormArcName = "";
+        FormArcType = StoryArcTypes.Sub;
+        FormArcStatus = "active";
+        FormArcDesc = "";
+        ViewTab = "list";
+    }
+
+    private void StartEditArc(StoryArcPayload arc)
+    {
+        EditingArcMode = "edit";
+        EditingArcId = arc.Id;
+        FormArcName = arc.Name;
+        FormArcType = StoryArcTypes.All.Contains(arc.ArcType, StringComparer.Ordinal) ? arc.ArcType : StoryArcTypes.Sub;
+        FormArcStatus = string.IsNullOrWhiteSpace(arc.Status) ? "active" : arc.Status;
+        FormArcDesc = arc.Description;
+    }
+
+    private async void SubmitArc(PointerEvent _)
+    {
+        var novelId = App.ActiveNovelIdCell.Value;
+        if (novelId <= 0 || string.IsNullOrWhiteSpace(FormArcName)) return;
+        try
+        {
+            var arcType = StoryArcTypes.All.Contains(FormArcType, StringComparer.Ordinal) ? FormArcType : StoryArcTypes.Sub;
+            if (EditingArcMode == "create")
+            {
+                await App.Runtime.Planning.CreateStoryArcAsync(novelId, new CreateStoryArcPayload(FormArcName.Trim(), arcType, FormArcDesc.Trim(), 3), CancellationToken.None);
+            }
+            else if (EditingArcMode == "edit" && EditingArcId > 0)
+            {
+                await App.Runtime.Planning.UpdateStoryArcAsync(
+                    novelId,
+                    EditingArcId,
+                    new UpdateStoryArcPayload(FormArcName.Trim(), FormArcDesc.Trim(), arcType, null, FormArcStatus),
+                    CancellationToken.None);
+            }
+            App.PostUi(() => EditingArcMode = null);
+            await LoadAsync(novelId);
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+    }
+
+    private void RequestDeleteArc(StoryArcPayload arc)
+    {
+        var novelId = App.ActiveNovelIdCell.Value;
+        if (novelId <= 0) return;
+        App.RequestConfirm(
+            "删除故事弧线",
+            $"确定要删除故事弧线「{arc.Name}」及其下属节点吗？",
+            async () =>
+            {
+                await App.Runtime.Planning.DeleteStoryArcAsync(novelId, arc.Id, CancellationToken.None);
+                await LoadAsync(novelId);
+            });
+    }
+
+    private void OpenAddNode(long arcId)
+    {
+        AddingNodeArcId = arcId;
+        EditingNodeId = 0;
+        FormNodeTitle = "";
+        FormNodeDesc = "";
+        FormNodeChapter = "1";
+    }
+
+    private void StartEditNode(ArcNodePayload node)
+    {
+        AddingNodeArcId = node.StoryArcId;
+        EditingNodeId = node.Id;
+        FormNodeTitle = node.Title;
+        FormNodeDesc = node.Description;
+        FormNodeChapter = node.TargetChapter.ToString();
+    }
+
+    private async void SubmitNode(long arcId)
+    {
+        var novelId = App.ActiveNovelIdCell.Value;
+        if (novelId <= 0 || string.IsNullOrWhiteSpace(FormNodeTitle)) return;
+        var ch = int.TryParse(FormNodeChapter, out var n) && n >= 1 ? n : 1;
+        try
+        {
+            if (EditingNodeId > 0)
+            {
+                await App.Runtime.Planning.UpdateArcNodeAsync(
+                    novelId,
+                    EditingNodeId,
+                    new UpdateArcNodePayload(FormNodeTitle.Trim(), FormNodeDesc.Trim(), ch),
+                    CancellationToken.None);
+            }
+            else
+            {
+                await App.Runtime.Planning.CreateArcNodeAsync(
+                    novelId,
+                    new CreateArcNodePayload(arcId, FormNodeTitle.Trim(), FormNodeDesc.Trim(), ch),
+                    CancellationToken.None);
+            }
+            App.PostUi(() => { AddingNodeArcId = 0; EditingNodeId = 0; });
+            await LoadAsync(novelId);
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+    }
+
+    private async void ToggleNodeStatus(ArcNodePayload node)
+    {
+        var novelId = App.ActiveNovelIdCell.Value;
+        if (novelId <= 0) return;
+        var nextStatus = string.Equals(node.Status, "completed", StringComparison.OrdinalIgnoreCase) ? "planned" : "completed";
+        try
+        {
+            await App.Runtime.Planning.UpdateArcNodeAsync(
+                novelId,
+                node.Id,
+                new UpdateArcNodePayload(Status: nextStatus, ActualChapter: nextStatus == "completed" ? node.TargetChapter : null),
+                CancellationToken.None);
+            await LoadAsync(novelId);
+        }
+        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+    }
+
+    private void RequestDeleteNode(ArcNodePayload node)
+    {
+        var novelId = App.ActiveNovelIdCell.Value;
+        if (novelId <= 0) return;
+        App.RequestConfirm(
+            "删除弧线节点",
+            $"确定要删除节点「第{node.TargetChapter}章 {node.Title}」吗？",
+            async () =>
+            {
+                await App.Runtime.Planning.DeleteArcNodeAsync(novelId, node.Id, CancellationToken.None);
+                await LoadAsync(novelId);
+            });
+    }
+}

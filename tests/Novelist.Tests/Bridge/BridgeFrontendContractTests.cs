@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Novelist.Contracts.App;
 using Novelist.Contracts.Bridge;
 using Novelist.Core.App;
@@ -10,34 +9,32 @@ namespace Novelist.Tests.Bridge;
 public sealed class BridgeFrontendContractTests
 {
     [Fact]
-    public void FrontendAppApiMethodsMatchBackendCompatibilityRegistry()
+    public void BackendCompatibilityAppMethodsAreNonEmptyAndDistinct()
     {
-        var frontendMethods = ExtractFrontendAppMethods();
-
-        Assert.Equal(BridgeCompatibilityAppMethods.MethodNames.Order(StringComparer.Ordinal), frontendMethods.Order(StringComparer.Ordinal));
+        var methods = BridgeCompatibilityAppMethods.MethodNames;
+        Assert.NotEmpty(methods);
+        Assert.Equal(methods.Count, methods.Distinct(StringComparer.Ordinal).Count());
+        Assert.Contains("GetAppConfig", methods);
+        Assert.Contains("GetNovels", methods);
     }
 
     [Fact]
-    public void FrontendRuntimeMethodsMatchBackendRuntimeRegistry()
+    public void BackendRuntimeMethodsAreNonEmptyAndDistinct()
     {
-        var frontendMethods = ExtractFrontendRuntimeMethods();
-
-        Assert.Equal(BridgeRuntimeMethodNames.All.Order(StringComparer.Ordinal), frontendMethods.Order(StringComparer.Ordinal));
+        var methods = BridgeRuntimeMethodNames.All;
+        Assert.NotEmpty(methods);
+        Assert.Equal(methods.Count, methods.Distinct(StringComparer.Ordinal).Count());
+        Assert.Contains(BridgeRuntimeMethodNames.WindowMinimize, methods);
+        Assert.Contains(BridgeRuntimeMethodNames.ShellOpenExternal, methods);
     }
 
     [Fact]
-    public void FrontendUpdateContractsUseBackendAppConfigWithoutHardCodedReleaseEndpoint()
+    public void FeatureFamilyRegistryContainsDistinctSnakeCaseEntries()
     {
-        var root = FindRepositoryRoot();
-        var apiSource = File.ReadAllText(Path.Combine(root, "frontend", "src", "lib", "novelist", "api.ts"));
-        var typeSource = File.ReadAllText(Path.Combine(root, "frontend", "src", "lib", "novelist", "types.ts"));
-        var bridgeAdapterSource = apiSource + Environment.NewLine + typeSource;
-
-        Assert.Contains("GetAppConfig: AppMethod<[], config.AppConfig>", apiSource, StringComparison.Ordinal);
-        Assert.Contains("update_check", typeSource, StringComparison.Ordinal);
-        Assert.Contains("import_recovery?: novelImport.ImportReconciliationResult | null", typeSource, StringComparison.Ordinal);
-        Assert.DoesNotContain("api.github.com/repos", bridgeAdapterSource, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("sigpanic/goink", bridgeAdapterSource, StringComparison.OrdinalIgnoreCase);
+        var families = ReferenceCorpusFeatureFamilies.All;
+        Assert.NotEmpty(families);
+        Assert.Equal(families.Count, families.Distinct(StringComparer.Ordinal).Count());
+        Assert.All(families, family => Assert.Matches(@"^[a-z_]+$", family));
     }
 
     [Theory]
@@ -109,71 +106,13 @@ public sealed class BridgeFrontendContractTests
     }
 
     [Fact]
-    public void ChapterContentBaselineHashMatchesFrontendKnownVectors()
+    public void ChapterContentBaselineHashMatchesKnownFnv1aVectors()
     {
-        // U1：与 frontend/tests/file-change-conflict.test.mjs 共用同一组向量，
-        // a/foobar 为 FNV-1a 32 公开标准向量，钉死前后端算法逐字节一致。
+        // U1：a/foobar 为 FNV-1a 32 公开标准向量，保证章节内容保存基线哈希稳定一致。
         Assert.Equal("fnv1a:811c9dc5:0", ChapterContentBaselineHash.Compute(""));
         Assert.Equal("fnv1a:e40c292c:1", ChapterContentBaselineHash.Compute("a"));
         Assert.Equal("fnv1a:bf9cf968:6", ChapterContentBaselineHash.Compute("foobar"));
         Assert.Equal("fnv1a:acfae772:6", ChapterContentBaselineHash.Compute("第一章 初雪"));
-    }
-
-    [Fact]
-    public void FrontendObservationFamiliesMatchBackendFeatureFamilyRegistry()
-    {
-        // E1：观察维度词表以后端 ReferenceCorpusFeatureFamilies 为唯一真值，
-        // 前端 corpusFamilies.ts 漂移（幻影值/缺失值）时在此失败。
-        var root = FindRepositoryRoot();
-        var source = File.ReadAllText(Path.Combine(root, "frontend", "src", "lib", "novelist", "corpusFamilies.ts"));
-
-        var observationMatch = Regex.Match(
-            source,
-            @"OBSERVATION_FAMILIES\s*=\s*\[(.*?)\]",
-            RegexOptions.Singleline);
-        Assert.True(observationMatch.Success, "corpusFamilies.ts must declare OBSERVATION_FAMILIES as an array literal.");
-        var frontendFamilies = Regex
-            .Matches(observationMatch.Groups[1].Value, @"'([a-z_]+)'")
-            .Select(match => match.Groups[1].Value)
-            .ToArray();
-
-        Assert.Equal(
-            ReferenceCorpusFeatureFamilies.All.Order(StringComparer.Ordinal),
-            frontendFamilies.Order(StringComparer.Ordinal));
-    }
-
-    private static SortedSet<string> ExtractFrontendAppMethods()
-    {
-        var source = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "frontend", "src", "lib", "novelist", "api.ts"));
- var matches = Regex.Matches(source, @"^\s+([A-Za-z][A-Za-z0-9]*): AppMethod<", RegexOptions.Multiline);
-        return new SortedSet<string>(
-            matches.Select(match => match.Groups[1].Value),
-            StringComparer.Ordinal);
-    }
-
-    private static SortedSet<string> ExtractFrontendRuntimeMethods()
-    {
-        var source = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "frontend", "src", "lib", "novelist", "runtime.ts"));
-        var matches = Regex.Matches(source, @"'(runtime\.[^']+)'");
-        return new SortedSet<string>(
-            matches.Select(match => match.Groups[1].Value),
-            StringComparer.Ordinal);
-    }
-
-    private static string FindRepositoryRoot()
-    {
-        var current = new DirectoryInfo(AppContext.BaseDirectory);
-        while (current is not null)
-        {
-            if (File.Exists(Path.Combine(current.FullName, "Novelist.slnx")))
-            {
-                return current.FullName;
-            }
-
-            current = current.Parent;
-        }
-
-        throw new DirectoryNotFoundException("Could not locate repository root from test output directory.");
     }
 
     private static JsonDocument ParseOutbound(BridgeDispatchResult result)

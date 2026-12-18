@@ -8,6 +8,10 @@ public interface IReferenceMaterializationService
         AnalyzeReferenceChapterSplitPayload input,
         CancellationToken cancellationToken);
 
+    ValueTask<ReferenceChapterSplitProfilePayload?> GetLatestChapterSplitProfileAsync(
+        GetLatestReferenceChapterSplitProfilePayload input,
+        CancellationToken cancellationToken) => ValueTask.FromResult<ReferenceChapterSplitProfilePayload?>(null);
+
     ValueTask<ReferenceChapterSplitProfilePayload> PreviewChapterSplitAsync(
         PreviewReferenceChapterSplitPayload input,
         CancellationToken cancellationToken);

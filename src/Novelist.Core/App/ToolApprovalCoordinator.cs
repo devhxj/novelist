@@ -15,13 +15,16 @@ public sealed class ToolApprovalCoordinator : IApprovalCoordinator
     private readonly Dictionary<string, PendingApproval> _pending = new(StringComparer.Ordinal);
     private readonly IBridgeEventSink _events;
     private readonly TimeProvider _timeProvider;
+    private readonly IAppSettingsService? _settings;
 
     public ToolApprovalCoordinator(
         IBridgeEventSink events,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        IAppSettingsService? settings = null)
     {
         _events = events ?? throw new ArgumentNullException(nameof(events));
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _settings = settings;
     }
 
     public int PendingCount
@@ -42,6 +45,18 @@ public sealed class ToolApprovalCoordinator : IApprovalCoordinator
         ArgumentNullException.ThrowIfNull(request);
         cancellationToken.ThrowIfCancellationRequested();
         var normalized = NormalizeRequest(request);
+
+        // W1-03：仅当后端当前配置 ApprovalMode == "auto" 且为非破坏性 file_edit 时自动批准；
+        // 破坏性 delete_record（ApprovalType == "delete"）任何模式下均强制人工确认。
+        if (await ShouldAutoApproveAsync(normalized, cancellationToken))
+        {
+            await EmitAutoApprovedAsync(normalized, cancellationToken);
+            return new ToolApprovalResultPayload(
+                normalized.ToolId,
+                Approved: true,
+                Feedback: string.Empty);
+        }
+
         var pending = new PendingApproval(normalized);
 
         lock (_sync)
@@ -134,6 +149,53 @@ public sealed class ToolApprovalCoordinator : IApprovalCoordinator
         }
 
         return ValueTask.FromResult(cancelled.Count);
+    }
+
+    private async ValueTask<bool> ShouldAutoApproveAsync(
+        ToolApprovalRequestPayload request,
+        CancellationToken cancellationToken)
+    {
+        if (_settings is null ||
+            !string.Equals(request.ApprovalType, "file_edit", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        try
+        {
+            var settings = await _settings.GetSettingsAsync(cancellationToken);
+            return string.Equals(settings.ApprovalMode, "auto", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (AppNotInitializedException)
+        {
+            return false;
+        }
+    }
+
+    private async ValueTask EmitAutoApprovedAsync(
+        ToolApprovalRequestPayload request,
+        CancellationToken cancellationToken)
+    {
+        await _events.EmitAsync(
+            $"agent:{request.TurnId.ToString(CultureInfo.InvariantCulture)}",
+            new AgentEventPayload
+            {
+                TurnId = request.TurnId,
+                Type = 3,
+                ToolName = request.ToolName,
+                ToolId = request.ToolId,
+                Phase = "auto_approved",
+                DisplayText = $"已自动批准：{request.DisplayText}",
+                ActivityKind = request.ActivityKind,
+                Metadata = new Dictionary<string, object?>
+                {
+                    ["approval_type"] = request.ApprovalType,
+                    ["payload"] = request.Payload,
+                    ["auto_approved"] = true
+                },
+                Timestamp = _timeProvider.GetUtcNow()
+            },
+            cancellationToken);
     }
 
     private async ValueTask EmitAwaitingApprovalAsync(

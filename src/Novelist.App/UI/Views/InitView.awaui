@@ -1,0 +1,204 @@
+@using ArcIcons = AwA.Arc.ArcIcons
+@using AwAUI.Shadcn
+@using Novelist.App.UI.Components.Common
+@using Novelist.App.UI.State
+
+<div class="flex flex-1 items-center justify-center bg-background overflow-y-auto px-6 py-10">
+    <div class="w-full max-w-lg flex flex-col items-center text-center">
+        <LogoView Size="60" Class="mb-6" />
+
+        <span class="text-2xl font-semibold text-foreground mb-2">欢迎使用 Novelist</span>
+        <span class="text-sm text-muted-foreground mb-8">你的 AI 创作伙伴 · 纯 C# 原生工作台</span>
+
+        <div class="w-full mb-6 flex flex-col gap-2.5">
+            <span class="text-xs text-muted-foreground">选择界面主题</span>
+            <div class="grid grid-cols-2 gap-3">
+                <div class="@ThemeCardClass(!App.IsDarkCell.Value)" @onclick="SelectLight">
+                    <div class="rounded-lg p-2 mb-2.5 border border-border" style="background: #f5efd7;">
+                        <div class="flex gap-2">
+                            <div class="w-6 h-12 rounded-sm flex flex-col gap-1 p-1" style="background: #e8dfbf;">
+                                <div class="w-4 h-1 rounded-sm" style="background: #556b2f;" />
+                                <div class="w-3 h-1 rounded-sm" style="background: #d0c6a8;" />
+                                <div class="w-3 h-1 rounded-sm" style="background: #d0c6a8;" />
+                            </div>
+                            <div class="flex-1 flex flex-col gap-1.5 pt-1">
+                                <div class="h-1.5 w-3/4 rounded-sm" style="background: #d0c6a8;" />
+                                <div class="h-1.5 w-1/2 rounded-sm" style="background: #b9ab79;" />
+                                <div class="h-2 w-10 rounded-sm mt-1" style="background: #556b2f;" />
+                            </div>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <IconView Document="ArcIcons.Sun" Size="16" Class="@(!App.IsDarkCell.Value ? "text-primary" : "text-muted-foreground")" />
+                        <span class="text-sm font-medium text-foreground">浅色模式</span>
+                    </div>
+                </div>
+
+                <div class="@ThemeCardClass(App.IsDarkCell.Value)" @onclick="SelectDark">
+                    <div class="rounded-lg p-2 mb-2.5 border border-border" style="background: #141821;">
+                        <div class="flex gap-2">
+                            <div class="w-6 h-12 rounded-sm flex flex-col gap-1 p-1" style="background: #1b202b;">
+                                <div class="w-4 h-1 rounded-sm" style="background: #52b77a;" />
+                                <div class="w-3 h-1 rounded-sm" style="background: #384050;" />
+                                <div class="w-3 h-1 rounded-sm" style="background: #384050;" />
+                            </div>
+                            <div class="flex-1 flex flex-col gap-1.5 pt-1">
+                                <div class="h-1.5 w-3/4 rounded-sm" style="background: #384050;" />
+                                <div class="h-1.5 w-1/2 rounded-sm" style="background: #4b5563;" />
+                                <div class="h-2 w-10 rounded-sm mt-1" style="background: #52b77a;" />
+                            </div>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <IconView Document="ArcIcons.Moon" Size="16" Class="@(App.IsDarkCell.Value ? "text-primary" : "text-muted-foreground")" />
+                        <span class="text-sm font-medium text-foreground">深色模式</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(DetectError))
+        {
+            <div class="w-full mb-3 text-left flex flex-col gap-2">
+                <ErrorCallout
+                    Title="无法自动确定数据目录"
+                    Message="@DetectError"
+                    RetryLabel="重新检测"
+                    Retrying="Detecting"
+                    OnRetry="TriggerDetect" />
+                <span class="text-xs text-muted-foreground mt-1">手动填写创作数据目录</span>
+                <div class="flex gap-2">
+                    <AwAUI.Shadcn.Input
+                        Class="flex-1"
+                        Placeholder="@DefaultPlaceholder"
+                        Value="@DataDir"
+                        ValueChanged="OnDataDirChanged" />
+                    <Button Variant="ButtonVariant.Outline" OnClick="BrowseDataDir">浏览...</Button>
+                </div>
+            </div>
+        }
+        else
+        {
+            <div class="w-full rounded-lg bg-muted px-4 py-3.5 mb-3 text-left flex flex-col gap-1">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs text-muted-foreground">创作数据将存储在此目录</span>
+                    <div class="text-xs text-primary cursor-pointer" @onclick="BrowseDataDir">更改目录</div>
+                </div>
+                <span class="text-sm text-foreground">@(string.IsNullOrWhiteSpace(DataDir) ? (Detecting ? "检测中..." : "未检测到目录") : DataDir)</span>
+            </div>
+        }
+
+        <span class="text-xs text-muted-foreground mb-6">所有小说、角色、设置等数据可整体备份或迁移</span>
+
+        @if (!string.IsNullOrWhiteSpace(InitError))
+        {
+            <div class="w-full mb-4 text-left">
+                <ErrorCallout Title="初始化失败" Message="@InitError" OnClose="ClearInitError" />
+            </div>
+        }
+
+        <Button
+            Size="ButtonSize.Lg"
+            Class="w-full"
+            Disabled="@(string.IsNullOrWhiteSpace(DataDir) || Initializing)"
+            OnClick="HandleInitialize">
+            @(Initializing ? "正在初始化..." : "开始使用")
+        </Button>
+    </div>
+</div>
+
+@code {
+    private AppState App => Use<AppState>();
+
+    [State] private string _dataDir = string.Empty;
+    [State] private bool _detecting = true;
+    [State] private string _detectError = string.Empty;
+    [State] private bool _initializing;
+    [State] private string _initError = string.Empty;
+
+    private string DefaultPlaceholder => OperatingSystem.IsWindows() ? @"D:\Novelist" : "/Users/你的用户名/Novelist";
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        _ = DetectDefaultDirAsync();
+    }
+
+    private string ThemeCardClass(bool selected)
+        => selected
+            ? "rounded-xl border-2 border-primary bg-card p-3 text-left cursor-pointer flex flex-col"
+            : "rounded-xl border border-border bg-card p-3 text-left cursor-pointer flex flex-col";
+
+    private void SelectLight(PointerEvent _) => App.SetDark(false);
+    private void SelectDark(PointerEvent _) => App.SetDark(true);
+    private void OnDataDirChanged(string value) => DataDir = value;
+    private void TriggerDetect() => _ = DetectDefaultDirAsync();
+    private void ClearInitError() => InitError = string.Empty;
+
+    private async void BrowseDataDir(PointerEvent _)
+    {
+        var picked = await App.Runtime.FileDialogs.PickFolderAsync("选择创作数据目录", CancellationToken.None);
+        if (!string.IsNullOrWhiteSpace(picked))
+        {
+            DataDir = picked;
+            DetectError = string.Empty;
+        }
+    }
+
+    private async Task DetectDefaultDirAsync()
+    {
+        Detecting = true;
+        DetectError = string.Empty;
+        try
+        {
+            var info = await App.Runtime.Initialization.GetPlatformAsync(CancellationToken.None);
+            var defaultPath = info.DefaultPath?.Trim() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(defaultPath))
+            {
+                throw new InvalidOperationException("未返回可用的默认数据目录");
+            }
+
+            App.PostUi(() =>
+            {
+                DataDir = defaultPath;
+                DetectError = string.Empty;
+            });
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() => DetectError = ex.Message);
+        }
+        finally
+        {
+            App.PostUi(() => Detecting = false);
+        }
+    }
+
+    private async void HandleInitialize(PointerEvent _)
+    {
+        if (string.IsNullOrWhiteSpace(DataDir) || Initializing)
+        {
+            return;
+        }
+
+        InitError = string.Empty;
+        Initializing = true;
+        try
+        {
+            var dir = DataDir.Trim();
+            await App.Runtime.RunExclusiveAsync(async () =>
+            {
+                await App.Runtime.Initialization.InitializeAsync(dir, CancellationToken.None);
+            });
+            await App.EnterWorkspaceAsync(fromInit: true);
+        }
+        catch (Exception ex)
+        {
+            App.PostUi(() =>
+            {
+                InitError = ex.Message;
+                Initializing = false;
+            });
+        }
+    }
+}
