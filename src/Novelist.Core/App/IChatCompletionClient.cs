@@ -21,7 +21,8 @@ public sealed record ChatCompletionRequest(
     IReadOnlyList<ChatToolDefinition>? Tools = null,
     int? MaxOutputTokens = null,
     double? TemperatureOverride = null,
-    bool RequireToolCall = false);
+    bool RequireToolCall = false,
+    bool AllowParallelToolCalls = true);
 
 public sealed record ChatCompletionMessage(
     string Role,
@@ -62,9 +63,9 @@ public sealed record ChatToolExecutionResult(
         return new ChatToolExecutionResult(true, data.Clone(), string.Empty, lastSequence);
     }
 
-    public static ChatToolExecutionResult Failure(string error)
+    public static ChatToolExecutionResult Failure(string error, int? lastSequence = null)
     {
-        return new ChatToolExecutionResult(false, null, error);
+        return new ChatToolExecutionResult(false, null, error, lastSequence);
     }
 }
 

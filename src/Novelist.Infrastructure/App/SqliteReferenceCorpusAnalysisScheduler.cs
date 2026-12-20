@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Novelist.Contracts.App;
 using Novelist.Core.App;
@@ -12,7 +13,6 @@ public sealed class SqliteReferenceCorpusAnalysisScheduler : IReferenceCorpusAna
 {
 private const int MaxPageSize = 200;
 private static readonly ReferenceCorpusFrozenTokenPolicy DefaultTokenPolicy = new(4, 512, 512, 4096);
- private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
  private readonly IReferenceCorpusDatabasePathResolver _databasePathResolver;
  private readonly IAppSettingsService _settings;
  private readonly Action? _onEnqueued;
@@ -71,22 +71,22 @@ new(snapshotId, input.RunId, input.AnchorId, input.Scope, input.MinObservationCo
  _ => throw new ArgumentOutOfRangeException(nameof(input), input.JobKind, "Unknown analysis job kind.")
  };
 
- var inputJson = JsonSerializer.Serialize(new
+ var inputJson = new JsonObject
  {
- input.RunId,
- input.NovelId,
- input.AnchorId,
- input.JobKind,
- input.Scope,
- input.PriorityClass,
- input.PriorityValue,
- input.TokenBudget,
- input.MaxAttempts,
- input.DependencyJobId,
-input.MinObservationConfidence,
- TokenPolicy = DefaultTokenPolicy,
-model
- }, JsonOptions);
+ ["runId"] = input.RunId,
+ ["novelId"] = input.NovelId,
+ ["anchorId"] = input.AnchorId,
+ ["jobKind"] = input.JobKind,
+ ["scope"] = input.Scope,
+ ["priorityClass"] = input.PriorityClass,
+ ["priorityValue"] = input.PriorityValue,
+ ["tokenBudget"] = input.TokenBudget is { } tokenBudget ? JsonValue.Create(tokenBudget) : (JsonNode?)null,
+ ["maxAttempts"] = input.MaxAttempts,
+ ["dependencyJobId"] = input.DependencyJobId,
+ ["minObservationConfidence"] = input.MinObservationConfidence,
+ ["tokenPolicy"] = SqliteJson.SerializeToNode(DefaultTokenPolicy),
+ ["model"] = SqliteJson.SerializeToNode(model)
+ }.ToJsonString();
  var job = await store.EnqueueAsync(
  built.Snapshot,
  built.WorkItems,
@@ -294,7 +294,7 @@ throw new ArgumentOutOfRangeException(nameof(input), "Analysis enqueue values ar
  }
 
  private static string EncodeListCursor(AnalysisJobListCursor cursor) =>
- Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(cursor, JsonOptions))
+ Convert.ToBase64String(SqliteJson.SerializeToUtf8Bytes(cursor))
  .TrimEnd('=')
  .Replace('+', '-')
  .Replace('/', '_');
@@ -306,7 +306,7 @@ throw new ArgumentOutOfRangeException(nameof(input), "Analysis enqueue values ar
  {
  var normalized = value.Replace('-', '+').Replace('_', '/');
  normalized += new string('=', (4 - normalized.Length % 4) % 4);
- var cursor = JsonSerializer.Deserialize<AnalysisJobListCursor>(Convert.FromBase64String(normalized), JsonOptions);
+ var cursor = SqliteJson.Deserialize<AnalysisJobListCursor>(Convert.FromBase64String(normalized));
  if (cursor is null || !string.Equals(cursor.Fingerprint, fingerprint, StringComparison.Ordinal) || string.IsNullOrWhiteSpace(cursor.JobId))
  throw new FormatException();
  return cursor;
@@ -317,7 +317,7 @@ throw new ArgumentOutOfRangeException(nameof(input), "Analysis enqueue values ar
  }
  }
 
- private sealed record AnalysisJobListCursor(string Fingerprint, DateTimeOffset UpdatedAt, string JobId);
+ internal sealed record AnalysisJobListCursor(string Fingerprint, DateTimeOffset UpdatedAt, string JobId);
 
  private static void ValidateFilters(IReadOnlyDictionary<string, string> filters)
  {

@@ -47,7 +47,7 @@ internal static class ReferenceMaterializationQualityCommand
                     report.QualityGatePassed,
                     report.Holdout.AcceptedMaterialPrecision,
                     report.Holdout.ShortNoiseRejectionRecall),
-                JsonOptions));
+                ReportingJsonContext.Default.ReferenceMaterializationQualityCommandSummary));
             return 0;
         }
         catch (OperationCanceledException)

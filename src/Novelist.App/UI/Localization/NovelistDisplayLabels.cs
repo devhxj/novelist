@@ -126,9 +126,9 @@ public static class NovelistDisplayLabels
 
     public static string SplitMode(string? value) => value switch
     {
-        ReferenceChapterSplitModes.Auto => "自动识别",
-        ReferenceChapterSplitModes.Manual => "手动模板",
-        _ => Fallback(value, "自动识别")
+        ReferenceChapterSplitModes.Agent => "全书拆章",
+        ReferenceChapterSplitModes.Agy => "外部 agy 拆章",
+        _ => "历史方案"
     };
 
     public static string SourceKind(string? value) => value switch

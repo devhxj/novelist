@@ -1,7 +1,5 @@
 using System.Text;
-using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Novelist.Core.App;
 
 namespace Novelist.Infrastructure.App;
@@ -11,11 +9,6 @@ public sealed class ReferenceCorpusChatCompletionFeatureFamilyAnalyzer : IRefere
     private const int MaxOutputChars = 64 * 1024;
     private const int MaxPromptChars = 32 * 1024;
     private const int MaxNodeTextChars = 4 * 1024;
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-    };
 
     private readonly IAppSettingsService _settings;
     private readonly IChatCompletionClient _completion;
@@ -35,10 +28,10 @@ public sealed class ReferenceCorpusChatCompletionFeatureFamilyAnalyzer : IRefere
         ArgumentNullException.ThrowIfNull(input);
         cancellationToken.ThrowIfCancellationRequested();
 
- var selectedModel = input.ModelSelection is { } frozenModel
- ? new SelectedModel(frozenModel.ProviderName, frozenModel.ModelId, frozenModel.ReasoningEffort)
- : await ResolveSelectedModelAsync(cancellationToken)
-?? throw new InvalidOperationException("Reference corpus feature analysis requires a selected model.");
+        var selectedModel = input.ModelSelection is { } frozenModel
+        ? new SelectedModel(frozenModel.ProviderName, frozenModel.ModelId, frozenModel.ReasoningEffort)
+        : await ResolveSelectedModelAsync(cancellationToken)
+       ?? throw new InvalidOperationException("Reference corpus feature analysis requires a selected model.");
 
         var request = new ChatCompletionRequest(
             selectedModel.ProviderName,
@@ -47,8 +40,8 @@ public sealed class ReferenceCorpusChatCompletionFeatureFamilyAnalyzer : IRefere
             [
                 new ChatCompletionMessage("system", BuildSystemPrompt()),
                 new ChatCompletionMessage("user", BuildUserPrompt(input))
- ],
- MaxOutputTokens: input.MaxOutputTokens);
+            ],
+            MaxOutputTokens: input.MaxOutputTokens);
 
         var builder = new StringBuilder();
         var tokensSpent = 0;
@@ -100,55 +93,59 @@ public sealed class ReferenceCorpusChatCompletionFeatureFamilyAnalyzer : IRefere
     private static string BuildUserPrompt(ReferenceCorpusFeatureFamilyAnalysisInput input)
     {
         var normalized = BuildPromptPayload(input, TruncateNodeText(input.NodeText, MaxNodeTextChars));
-        var json = JsonSerializer.Serialize(normalized, JsonOptions);
+        var json = AotJson.SerializePrompt(normalized);
         if (json.Length <= MaxPromptChars)
         {
             return json;
         }
 
         var maxTextChars = Math.Max(0, MaxNodeTextChars - (json.Length - MaxPromptChars));
-        return JsonSerializer.Serialize(
-            BuildPromptPayload(input, TruncateNodeText(input.NodeText, maxTextChars)),
-            JsonOptions);
+        return AotJson.SerializePrompt(BuildPromptPayload(input, TruncateNodeText(input.NodeText, maxTextChars)));
     }
 
-    private static object BuildPromptPayload(
+    private static Dictionary<string, object?> BuildPromptPayload(
         ReferenceCorpusFeatureFamilyAnalysisInput input,
         string nodeText)
     {
-        return new
+        var payload = new Dictionary<string, object?>
         {
-            run_id = input.RunId,
-            anchor_id = input.AnchorId,
-            node_id = input.NodeId,
-            node_type = input.NodeType,
-            family = input.Family,
-            node_text = nodeText,
-            analysis_context = BuildPromptContext(input.Context),
-            schema = new
+            ["run_id"] = input.RunId,
+            ["anchor_id"] = input.AnchorId,
+            ["node_id"] = input.NodeId,
+            ["node_type"] = input.NodeType,
+            ["family"] = input.Family,
+            ["node_text"] = nodeText,
+            ["schema"] = new Dictionary<string, object?>
             {
-                schema_id = input.Schema.SchemaId,
-                schema_version = input.Schema.SchemaVersion,
-                family = input.Schema.Family,
-                node_type = input.Schema.NodeType,
-                max_observations = input.Schema.MaxObservations,
-                required_observation_fields = input.Schema.RequiredObservationFields,
-                observation_fields = input.Schema.ObservationFields.ToDictionary(
+                ["schema_id"] = input.Schema.SchemaId,
+                ["schema_version"] = input.Schema.SchemaVersion,
+                ["family"] = input.Schema.Family,
+                ["node_type"] = input.Schema.NodeType,
+                ["max_observations"] = input.Schema.MaxObservations,
+                ["required_observation_fields"] = input.Schema.RequiredObservationFields,
+                ["observation_fields"] = input.Schema.ObservationFields.ToDictionary(
                     item => item.Key,
-                    item => new
+                    item => (object?)new Dictionary<string, object?>
                     {
-                        type = item.Value.Type,
-                        @enum = item.Value.Enum.Count == 0 ? null : item.Value.Enum,
-                        minimum = item.Value.Minimum,
-                        maximum = item.Value.Maximum,
-                        max_length = item.Value.MaxLength
-                    },
-                    StringComparer.Ordinal)
+                        ["type"] = item.Value.Type,
+                        ["enum"] = item.Value.Enum.Count == 0 ? null : item.Value.Enum,
+                        ["minimum"] = item.Value.Minimum,
+                        ["maximum"] = item.Value.Maximum,
+                        ["max_length"] = item.Value.MaxLength
+                    })
             }
         };
+
+        var context = BuildPromptContext(input.Context);
+        if (context is not null)
+        {
+            payload["analysis_context"] = context;
+        }
+
+        return payload;
     }
 
-    private static object? BuildPromptContext(ReferenceCorpusFeatureAnalysisContext context)
+    private static Dictionary<string, object?>? BuildPromptContext(ReferenceCorpusFeatureAnalysisContext context)
     {
         if (ReferenceEquals(context, ReferenceCorpusFeatureAnalysisContext.Empty) ||
             context == ReferenceCorpusFeatureAnalysisContext.Empty)
@@ -156,30 +153,30 @@ public sealed class ReferenceCorpusChatCompletionFeatureFamilyAnalyzer : IRefere
             return null;
         }
 
-        return new
+        return new Dictionary<string, object?>
         {
-            source_segment_type = NormalizeOptional(context.SourceSegmentType, string.Empty, 64),
-            parent = BuildPromptContextNode(context.Parent),
-            chapter = BuildPromptContextNode(context.Chapter),
-            containing_scene = BuildPromptContextNode(context.ContainingScene),
-            previous_paragraph = BuildPromptContextNode(context.PreviousParagraph),
-            next_paragraph = BuildPromptContextNode(context.NextParagraph)
+            ["source_segment_type"] = NormalizeOptional(context.SourceSegmentType, string.Empty, 64),
+            ["parent"] = BuildPromptContextNode(context.Parent),
+            ["chapter"] = BuildPromptContextNode(context.Chapter),
+            ["containing_scene"] = BuildPromptContextNode(context.ContainingScene),
+            ["previous_paragraph"] = BuildPromptContextNode(context.PreviousParagraph),
+            ["next_paragraph"] = BuildPromptContextNode(context.NextParagraph)
         };
     }
 
-    private static object? BuildPromptContextNode(ReferenceCorpusFeatureAnalysisContextNode? node)
+    private static Dictionary<string, object?>? BuildPromptContextNode(ReferenceCorpusFeatureAnalysisContextNode? node)
     {
         if (node is null)
         {
             return null;
         }
 
-        return new
+        return new Dictionary<string, object?>
         {
-            node_type = NormalizeOptional(node.NodeType, string.Empty, 64),
-            source_segment_type = NormalizeOptional(node.SourceSegmentType, string.Empty, 64),
-            chapter_index = node.ChapterIndex,
-            text_preview = TruncateNodeText(node.TextPreview, maxChars: 320)
+            ["node_type"] = NormalizeOptional(node.NodeType, string.Empty, 64),
+            ["source_segment_type"] = NormalizeOptional(node.SourceSegmentType, string.Empty, 64),
+            ["chapter_index"] = node.ChapterIndex,
+            ["text_preview"] = TruncateNodeText(node.TextPreview, maxChars: 320)
         };
     }
 

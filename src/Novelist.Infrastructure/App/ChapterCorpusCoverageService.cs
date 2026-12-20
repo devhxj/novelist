@@ -5,7 +5,7 @@ namespace Novelist.Infrastructure.App;
 
 /// <summary>
 /// 细纲 beat 级语料覆盖度实现：批量检索通路复用 <see cref="IReferenceAnchorService.SearchMaterialsBatchAsync"/>，
-/// 与聊天写作注入同源（同一检索实现、同一 Ready 过滤，轻量化聚焦方案 §3 覆盖度信号）。
+/// 与聊天写作注入同源（同一检索实现、同一 Ready 过滤）。
 /// 单次计算只做一次材料全量读取；结果按细纲内容短 TTL 缓存，材料变化由手动刷新兜底。
 /// </summary>
 public sealed class ChapterCorpusCoverageService : IChapterCorpusCoverageService

@@ -13,10 +13,7 @@ public sealed class ReferenceMaterializationSchemaTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateAnchorAsync(options);
-        var service = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        await service.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 5);
 
         var tables = await ReadNamesAsync(options, "table");
         Assert.Contains("reference_materialization_runs", tables);
@@ -37,10 +34,7 @@ public sealed class ReferenceMaterializationSchemaTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateAnchorAsync(options);
-        var service = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await service.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 5);
 
         await InsertRunAsync(options, anchor.AnchorId, profile.SplitProfileId, "run-1", "generation-1", 1);
         // 批大小已是可调参数：schema 上的 (1, 5, 10) 白名单已移除，
@@ -152,13 +146,4 @@ public sealed class ReferenceMaterializationSchemaTests : IDisposable
         };
     }
 
-    private sealed class EmptyChapterSplitAnalyzer : Novelist.Core.App.IReferenceChapterSplitAnalyzer
-    {
-        public ValueTask<Novelist.Core.App.ReferenceChapterSplitModelResult> AnalyzeAsync(
-            Novelist.Core.App.ReferenceChapterSplitModelRequest input,
-            CancellationToken cancellationToken)
-        {
-            return ValueTask.FromResult(Novelist.Core.App.ReferenceChapterSplitModelResult.Empty);
-        }
-    }
 }

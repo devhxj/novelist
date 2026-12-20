@@ -247,7 +247,7 @@ public sealed class SqliteReferenceAdvancedMaterialIngestionService : IReference
         var array = new JsonArray();
         foreach (var (nodeId, start, end) in evidence)
         {
-            array.Add(new JsonObject
+            array.Add((JsonNode)new JsonObject
             {
                 ["node_id"] = nodeId,
                 ["material_id"] = null,

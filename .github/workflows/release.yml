@@ -40,8 +40,6 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
-          # global.json 目前固定 .NET 11 RC SDK，需要允许解析预发布通道。
-          include-prerelease: true
 
       - name: Restore .NET dependencies
         run: dotnet restore Novelist.slnx
@@ -111,6 +109,16 @@ jobs:
       - name: Publish Novelist
         shell: bash
         run: bash scripts/novelist-publish.sh win-x64
+
+      - name: Verify NativeAOT desktop startup and local storage
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $app = Start-Process -FilePath build/bin/novelist/novelist.exe -ArgumentList '--smoke-test','--software' -WindowStyle Hidden -PassThru -Wait
+          if ($app.ExitCode -ne 0) {
+            Get-Content -LiteralPath "$env:LOCALAPPDATA/Novelist/logs/desktop.log" -Tail 40
+            throw "Novelist smoke test failed ($($app.ExitCode))"
+          }
 
       - name: Install Inno Setup
         run: choco install innosetup -y --limit-output

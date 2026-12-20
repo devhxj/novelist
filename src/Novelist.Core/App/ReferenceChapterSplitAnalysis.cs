@@ -1,30 +1,43 @@
+using Novelist.Contracts.App;
+
 namespace Novelist.Core.App;
 
-public interface IReferenceChapterSplitAnalyzer
+// Desktop-only entry point. The bridge cannot dispatch an external process.
+public interface IReferenceChapterIndexService
 {
-    ValueTask<ReferenceChapterSplitModelResult> AnalyzeAsync(
-        ReferenceChapterSplitModelRequest input,
-        CancellationToken cancellationToken);
+    ValueTask<ReferenceChapterSplitProfilePayload> AnalyzeBookAsync(
+        ReferenceChapterIndexRequest request, CancellationToken cancellationToken);
+
+    ValueTask<ChapterIndexResumeInfo?> GetResumeInfoAsync(
+        long novelId, long anchorId, CancellationToken cancellationToken);
 }
 
-public sealed record ReferenceChapterSplitModelRequest(
-    long AnchorId,
-    string SourceHash,
-    string NormalizedSample);
+public sealed record ReferenceChapterIndexRequest(
+    long NovelId, long AnchorId, Guid RequestId, string Mode, string SourceHash, bool Restart = false);
 
-public sealed record ReferenceChapterSplitModelResult(
-    string PatternKind,
-    string DelimiterTemplate,
-    double Confidence,
-    IReadOnlyList<int> EvidenceOffsets,
-    string ProviderName = "test",
-    string ModelId = "test")
+public sealed record ChapterIndexResumeInfo(int Completed, int Total, string Model);
+public readonly record struct ChapterIndexWindow(int First, int Last);
+
+public interface IChapterIndexCheckpoints
 {
-    public static ReferenceChapterSplitModelResult Empty { get; } = new(
-        string.Empty,
-        string.Empty,
-        0,
-        [],
-        string.Empty,
-        string.Empty);
+    ValueTask<IReadOnlyDictionary<ChapterIndexWindow, int[]>> LoadAsync(
+        string version, string provider, string model, string reasoning, int total, CancellationToken cancellationToken);
+    ValueTask SaveAsync(ChapterIndexWindow window, int[] lines, CancellationToken cancellationToken);
+}
+
+public interface IReferenceChapterIndexAnalyzer
+{
+    ValueTask<ReferenceChapterIndex> AnalyzeAsync(
+        ReferenceChapterIndexRequest request,
+        string normalizedSource,
+        Func<ReferenceChapterSplitProgress, ValueTask> report,
+        CancellationToken cancellationToken, IChapterIndexCheckpoints? checkpoints = null);
+}
+
+/// <summary>One-based line numbers in the immutable, LF-normalized source supplied by the host.</summary>
+public sealed record ReferenceChapterIndex(IReadOnlyList<int> HeadingLines, string ProviderName, string ModelId);
+
+public interface IExternalChapterAgent
+{
+    ValueTask<string> RunAsync(string prompt, string jsonSchema, CancellationToken cancellationToken);
 }

@@ -11,11 +11,6 @@ public sealed class FileSystemWorldEntityService : IWorldEntityService
     private const int MaxShortTextLength = 512;
     private const int MaxLongTextLength = 20_000;
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true
-    };
-
     private readonly AppInitializationOptions _options;
     private readonly INovelService _novels;
     private readonly SemaphoreSlim _mutex = new(1, 1);
@@ -642,7 +637,7 @@ public sealed class FileSystemWorldEntityService : IWorldEntityService
         }
 
         await using var stream = File.OpenRead(path);
-        var store = await JsonSerializer.DeserializeAsync<WorldEntityStoreDocument>(stream, JsonOptions, cancellationToken)
+        var store = await JsonSerializer.DeserializeAsync(stream, FileSystemJsonContext.Default.WorldEntityStore, cancellationToken)
             ?? throw new InvalidOperationException("World entity store is empty or malformed.");
 
         ValidateStore(store);
@@ -661,7 +656,7 @@ public sealed class FileSystemWorldEntityService : IWorldEntityService
         {
             await using (var stream = File.Create(tempPath))
             {
-                await JsonSerializer.SerializeAsync(stream, store, JsonOptions, cancellationToken);
+                await JsonSerializer.SerializeAsync(stream, store, FileSystemJsonContext.Default.WorldEntityStore, cancellationToken);
             }
 
             File.Move(tempPath, path, overwrite: true);
@@ -888,7 +883,7 @@ public sealed class FileSystemWorldEntityService : IWorldEntityService
         return entityId;
     }
 
-    private sealed class WorldEntityStoreDocument
+    internal sealed class WorldEntityStoreDocument
     {
         [JsonPropertyName("version")]
         public int Version { get; set; } = 1;

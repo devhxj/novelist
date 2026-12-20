@@ -21,7 +21,13 @@ public sealed class StandardChatCompletionClient : IChatCompletionClient
     private const int MinProviderStartGapMs = 2_000;
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> ProviderStartGates = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, DateTimeOffset> ProviderLastRequestStart = new(StringComparer.Ordinal);
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    private static readonly JsonElement EmptyObjectSchema = AotJson.SerializeToElement(
+        new Dictionary<string, object?>
+        {
+            ["type"] = "object",
+            ["properties"] = new Dictionary<string, object?>()
+        });
 
     private readonly ILlmConfigurationService _configuration;
     private readonly HttpClient _httpClient;
@@ -370,6 +376,7 @@ public sealed class StandardChatCompletionClient : IChatCompletionClient
         {
             payload["tools"] = request.Tools.Select(ToOpenAiToolDefinition).ToArray();
             payload["tool_choice"] = request.RequireToolCall ? "required" : "auto";
+            if (!request.AllowParallelToolCalls) payload["parallel_tool_calls"] = false;
         }
 
         if (provider.Model.SupportsThinking)
@@ -412,6 +419,7 @@ public sealed class StandardChatCompletionClient : IChatCompletionClient
         {
             payload["tools"] = request.Tools.Select(ToResponsesToolDefinition).ToArray();
             payload["tool_choice"] = request.RequireToolCall ? "required" : "auto";
+            if (!request.AllowParallelToolCalls) payload["parallel_tool_calls"] = false;
         }
 
         if (provider.Model.SupportsThinking)
@@ -485,7 +493,7 @@ public sealed class StandardChatCompletionClient : IChatCompletionClient
         var request = new HttpRequestMessage(HttpMethod.Post, provider.EndpointUrl)
         {
             Content = new StringContent(
-                JsonSerializer.Serialize(payload, JsonOptions),
+                AotJson.Serialize(payload),
                 Encoding.UTF8,
                 "application/json")
         };
@@ -658,7 +666,7 @@ public sealed class StandardChatCompletionClient : IChatCompletionClient
             ["name"] = NormalizeRequiredText(tool.Name, nameof(tool.Name), 128),
             ["description"] = NormalizeOptionalText(tool.Description, nameof(tool.Description), 4096),
             ["parameters"] = tool.ParametersSchema.ValueKind == JsonValueKind.Undefined
-                ? JsonSerializer.SerializeToElement(new { type = "object", properties = new { } }, JsonOptions)
+                ? EmptyObjectSchema
                 : tool.ParametersSchema
         };
         if (tool.Strict)
@@ -681,7 +689,7 @@ public sealed class StandardChatCompletionClient : IChatCompletionClient
             ["name"] = NormalizeRequiredText(tool.Name, nameof(tool.Name), 128),
             ["description"] = NormalizeOptionalText(tool.Description, nameof(tool.Description), 4096),
             ["parameters"] = tool.ParametersSchema.ValueKind == JsonValueKind.Undefined
-                ? JsonSerializer.SerializeToElement(new { type = "object", properties = new { } }, JsonOptions)
+                ? EmptyObjectSchema
                 : tool.ParametersSchema
         };
         if (tool.Strict)

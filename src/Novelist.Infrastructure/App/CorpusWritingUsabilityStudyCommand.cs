@@ -34,7 +34,7 @@ internal static class CorpusWritingUsabilityStudyCommand
                 report.ParticipantCount,
                 report.UnpromptedFullPathCompletionCount,
                 report.AcceptancePassed);
-            await standardOutput.WriteLineAsync(JsonSerializer.Serialize(summary, JsonOptions));
+            await standardOutput.WriteLineAsync(JsonSerializer.Serialize(summary, ReportingJsonContext.Default.CorpusWritingUsabilityStudyCommandSummary));
             return 0;
         }
         catch (OperationCanceledException)

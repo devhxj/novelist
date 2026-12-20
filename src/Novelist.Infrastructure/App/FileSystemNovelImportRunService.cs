@@ -35,11 +35,6 @@ public sealed class FileSystemNovelImportRunService : INovelImportRunService
     private const string WarningNone = "none";
     private const string WarningPresent = "present";
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true
-    };
-
     private readonly AppInitializationOptions _options;
     private readonly SemaphoreSlim _mutex = new(1, 1);
 
@@ -288,7 +283,7 @@ public sealed class FileSystemNovelImportRunService : INovelImportRunService
         }
 
         await using var stream = File.OpenRead(path);
-        var store = await JsonSerializer.DeserializeAsync<NovelImportRunStoreDocument>(stream, JsonOptions, cancellationToken)
+        var store = await JsonSerializer.DeserializeAsync(stream, FileSystemJsonContext.Default.NovelImportRunStore, cancellationToken)
             ?? throw new InvalidOperationException("Novel import run store is empty or malformed.");
 
         ValidateStore(store);
@@ -306,7 +301,7 @@ public sealed class FileSystemNovelImportRunService : INovelImportRunService
         {
             await using (var stream = File.Create(tempPath))
             {
-                await JsonSerializer.SerializeAsync(stream, store, JsonOptions, cancellationToken);
+                await JsonSerializer.SerializeAsync(stream, store, FileSystemJsonContext.Default.NovelImportRunStore, cancellationToken);
             }
 
             File.Move(tempPath, path, overwrite: true);
@@ -841,7 +836,7 @@ public sealed class FileSystemNovelImportRunService : INovelImportRunService
             CompletedAt: run.CompletedAt);
     }
 
-    private sealed class NovelImportRunStoreDocument
+    internal sealed class NovelImportRunStoreDocument
     {
         [JsonPropertyName("version")]
         public int Version { get; set; } = 1;
@@ -850,7 +845,7 @@ public sealed class FileSystemNovelImportRunService : INovelImportRunService
         public List<NovelImportRunStoreItem> Runs { get; set; } = [];
     }
 
-    private sealed class NovelImportRunStoreItem
+    internal sealed class NovelImportRunStoreItem
     {
         [JsonPropertyName("task_id")]
         public string TaskId { get; set; } = string.Empty;

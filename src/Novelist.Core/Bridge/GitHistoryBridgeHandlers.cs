@@ -51,7 +51,7 @@ public static class GitHistoryBridgeHandlers
             throw new BridgeRequestException(
                 BridgeErrorCodes.VersionControlError,
                 ex.Message,
-                new { method = context.Method },
+                new Dictionary<string, string> { ["method"] = context.Method },
                 retryable: true);
         }
     }
@@ -66,7 +66,7 @@ public static class GitHistoryBridgeHandlers
 
         try
         {
-            return JsonSerializer.Deserialize<T>(value.GetRawText(), BridgeJson.SerializerOptions)
+            return BridgePayloadJson.DeserializeObject<T>(value)
                 ?? throw Invalid(argumentName, "Value must not be null.");
         }
         catch (JsonException)

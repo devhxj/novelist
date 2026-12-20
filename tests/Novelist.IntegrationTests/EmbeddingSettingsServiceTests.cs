@@ -113,6 +113,48 @@ public sealed class EmbeddingSettingsServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task RelocatedFilesCanBeRepairedWithoutFallingBackToAnotherModel()
+    {
+        var options = CreateOptions();
+        await InitializeAsync(options);
+        var model = Path.Combine(_root, "original.onnx");
+        var moved = Path.Combine(_root, "moved.onnx");
+        await File.WriteAllTextAsync(model, "fixture");
+        var fake = new RecordingEmbeddingClient(dimensions: 512);
+        var service = new FileSystemEmbeddingSettingsService(options, fake);
+        await service.SaveConfigAsync(new("onnx", "", "", BuiltinOnnxEmbeddingModel.ModelId, null, "", "onnx", model), default);
+        File.Move(model, moved);
+        var config = await service.GetConfigAsync(default);
+        Assert.Equal(model, config.OnnxModelPath);
+        await Assert.ThrowsAsync<ArgumentException>(() => service.TestConnectionAsync(config, default).AsTask());
+        await Assert.ThrowsAsync<ArgumentException>(() => service.SaveConfigAsync(config, default).AsTask());
+        Assert.Empty(fake.Requests);
+        await service.SaveConfigAsync(config with { OnnxModelPath = moved }, default);
+        Assert.Equal(moved, (await service.GetActiveEmbeddingOptionsAsync(default))!.OnnxModelPath);
+    }
+
+    [Fact]
+    public async Task M3UsesLocal1024DimensionalProfileAndDynamicPadding()
+    {
+        var options = CreateOptions();
+        await InitializeAsync(options);
+        var settings = new FileSystemEmbeddingSettingsService(options);
+        await settings.SaveConfigAsync(new("onnx", "ignored", "ignored", "tiansz/bge-m3-onnx", 512, "", "onnx"), default);
+        var active = await settings.GetActiveEmbeddingOptionsAsync(default);
+        Assert.NotNull(active);
+        Assert.Equal("bge-m3", active.ModelId);
+        Assert.Equal(1024, active.Dimensions);
+        Assert.Empty(active.ApiKey);
+        Assert.Empty(active.EndpointUrl);
+        var padded = LocalOnnxTensorInputs.From([
+            new([0, 52, 2], [1, 1, 1], [0, 0, 0]),
+            new([0, 6, 21, 2], [1, 1, 1, 1], [0, 0, 0, 0])], padId: 1);
+        Assert.Equal(4, padded.SequenceLength);
+        Assert.Equal([0L, 52, 2, 1, 0, 6, 21, 2], padded.InputIds);
+        Assert.Equal([1L, 1, 1, 0, 1, 1, 1, 1], padded.AttentionMask);
+    }
+
+    [Fact]
     public async Task OnnxEmbeddingConfigUsesFixedBuiltinModelWithoutApiSecretOrEndpoint()
     {
         var options = CreateOptions();
@@ -360,6 +402,17 @@ public sealed class EmbeddingSettingsServiceTests : IDisposable
     }
 
     [Fact]
+    public void DynamicWordPieceBatchTrimsOnlyTrailingPadding()
+    {
+        var result = LocalOnnxTensorInputs.From([
+            new([101, 90, 102, 0, 0], [1, 1, 1, 0, 0], [0, 0, 0, 0, 0]),
+            new([101, 65, 87, 102, 0], [1, 1, 1, 1, 0], [0, 0, 0, 0, 0])], trimPadding: true);
+        Assert.Equal(4, result.SequenceLength);
+        Assert.Equal([101L, 90, 102, 0, 101, 65, 87, 102], result.InputIds);
+        Assert.Equal([1L, 1, 1, 0, 1, 1, 1, 1], result.AttentionMask);
+    }
+
+    [Fact]
     public async Task LocalOnnxEmbeddingClientRunsBundledBgeModelWhenRuntimeAssetsExist()
     {
         var modelPath = FindBundledOnnxModelFile("model.onnx");
@@ -397,6 +450,17 @@ public sealed class EmbeddingSettingsServiceTests : IDisposable
             Assert.Equal(1.0, Math.Sqrt(item.Vector.Sum(value => value * value)), precision: 3);
         });
         Assert.NotEqual(result.Items[0].Vector, result.Items[1].Vector);
+        var queries = await client.EmbedAsync(
+            Enumerable.Repeat("古城入口有什么线索？", 17).ToArray(),
+            new("onnx", "", "", BuiltinOnnxEmbeddingModel.ModelId, 512, null, "onnx",
+                modelPath, vocabPath, InputKind: "query"), default);
+        Assert.Equal(Enumerable.Range(0, 17), queries.Items.Select(item => item.Index));
+        foreach (var query in queries.Items)
+        {
+            var rain = result.Items[0].Vector.Zip(query.Vector, (a,b) => a * b).Sum();
+            var gate = result.Items[1].Vector.Zip(query.Vector, (a,b) => a * b).Sum();
+            Assert.True(gate > rain, $"gate={gate}, rain={rain}");
+        }
     }
 
     [Fact]

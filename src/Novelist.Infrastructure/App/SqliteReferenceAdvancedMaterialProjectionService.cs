@@ -314,7 +314,7 @@ public sealed class SqliteReferenceAdvancedMaterialProjectionService : IReferenc
     {
         var evidence = new JsonArray
         {
-            new JsonObject
+            (JsonNode)new JsonObject
             {
                 ["node_id"] = nodeId,
                 ["material_id"] = null,

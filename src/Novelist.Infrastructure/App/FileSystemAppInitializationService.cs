@@ -12,11 +12,6 @@ public sealed class FileSystemAppInitializationService : IAppInitializationServi
     private const int MinUpdateCheckTimeoutMs = 500;
     private const int MaxUpdateCheckTimeoutMs = 30000;
 
-    private static readonly JsonSerializerOptions ConfigJsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true
-    };
-
     private readonly AppInitializationOptions _options;
     private readonly ILegacyDataMigrationService? _legacyMigration;
     private readonly INovelImportRecoveryService _importRecovery;
@@ -199,9 +194,9 @@ public async ValueTask<UpdateDataDirResultPayload> UpdateDataDirectoryAsync(stri
         }
 
         await using var stream = File.OpenRead(path);
-        var config = await JsonSerializer.DeserializeAsync<AppPointerConfig>(
+        var config = await JsonSerializer.DeserializeAsync(
             stream,
-            ConfigJsonOptions,
+ FileSystemJsonContext.Default.AppPointerConfig,
             cancellationToken);
 
         if (config is null || string.IsNullOrWhiteSpace(config.DataDir))
@@ -235,7 +230,7 @@ public async ValueTask<UpdateDataDirResultPayload> UpdateDataDirectoryAsync(stri
  4096,
  FileOptions.WriteThrough))
  {
- await JsonSerializer.SerializeAsync(stream, config, ConfigJsonOptions, cancellationToken);
+ await JsonSerializer.SerializeAsync(stream, config, FileSystemJsonContext.Default.AppPointerConfig, cancellationToken);
  await stream.FlushAsync(cancellationToken);
  stream.Flush(flushToDisk: true);
  }
@@ -382,6 +377,6 @@ public async ValueTask<UpdateDataDirResultPayload> UpdateDataDirectoryAsync(stri
         return "linux";
     }
 
-    private sealed record AppPointerConfig(
+    internal sealed record AppPointerConfig(
         [property: JsonPropertyName("data_dir")] string DataDir);
 }

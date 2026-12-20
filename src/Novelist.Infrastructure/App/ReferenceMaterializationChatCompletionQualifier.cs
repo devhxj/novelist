@@ -39,11 +39,6 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
     private const int MaxIdentifierLength = 256;
     private const int MaxReasonCodes = 8;
     private const int MaxTagsPerFamily = 8;
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-    };
     private static readonly HashSet<string> AllowedNarrativeFunctions = new(StringComparer.Ordinal)
     {
         "characterization", "conflict", "hook", "payoff", "pacing", "relationship_pressure",
@@ -203,12 +198,12 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
                     input.Model.ReasoningEffort,
                     [
                         new ChatCompletionMessage("system", BuildPlanningSystemPrompt()),
-                        new ChatCompletionMessage("user", JsonSerializer.Serialize(new
-                        {
-                            chapter_index = input.ChapterIndex,
-                            chapter_title = input.ChapterTitle,
-                            chapter_text = input.ChapterText
-                        }))
+                        new ChatCompletionMessage("user", AotJson.Serialize(new Dictionary<string, object?>
+ {
+ ["chapter_index"] = input.ChapterIndex,
+ ["chapter_title"] = input.ChapterTitle,
+ ["chapter_text"] = input.ChapterText
+ }))
                     ],
                     [new ChatToolDefinition(
                         PlanningToolName,
@@ -299,7 +294,7 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
             }
         };
 
-        return JsonSerializer.SerializeToElement(new Dictionary<string, object?>
+        return AotJson.SerializeToElement(new Dictionary<string, object?>
         {
             ["type"] = "object",
             ["additionalProperties"] = false,
@@ -314,7 +309,7 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
                     ["items"] = passSchema
                 }
             }
-        }, JsonOptions);
+        });
     }
 
     private static bool TryParsePlanningRounds(string argumentsJson, out IReadOnlyList<ReferenceChapterExtractionRound> rounds)
@@ -586,18 +581,16 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
                 input.Model.ReasoningEffort,
                 [
                     new ChatCompletionMessage("system", BuildRoundExtractionSystemPrompt()),
-                    new ChatCompletionMessage("user", JsonSerializer.Serialize(new
-                    {
-                        chapter_index = input.ChapterIndex,
-                        chapter_title = input.ChapterTitle,
-                        chapter_text = input.ChapterText,
-                        pass_material_types = round.MaterialTypes,
-                        pass_focus = round.Focus,
-                        // 额度写进提示词的必须就是代码执行的那一个：续跑时每次请求的上限
-                        // 会缩小，提示词必须同步，否则模型按旧配额产出、尾部被静默丢弃。
-                        budget = materialLimit,
-                        already_collected = excludedExcerpts
-                    }))
+                    new ChatCompletionMessage("user", AotJson.Serialize(new Dictionary<string, object?>
+ {
+ ["chapter_index"] = input.ChapterIndex,
+ ["chapter_title"] = input.ChapterTitle,
+ ["chapter_text"] = input.ChapterText,
+ ["pass_material_types"] = round.MaterialTypes,
+ ["pass_focus"] = round.Focus,
+ ["budget"] = materialLimit,
+ ["already_collected"] = excludedExcerpts
+ }))
                 ],
                 [new ChatToolDefinition(
                     ExtractionToolName,
@@ -805,22 +798,22 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
             }
         };
 
-        return JsonSerializer.SerializeToElement(new Dictionary<string, object?>
+        return AotJson.SerializeToElement(new Dictionary<string, object?>
         {
             ["type"] = "object",
             ["additionalProperties"] = false,
             ["required"] = new[] { "materials" },
             ["properties"] = new Dictionary<string, object?>
             {
-            ["materials"] = new Dictionary<string, object?>
-            {
-                ["type"] = "array",
-                // 允许空数组：本趟类型在全章没有值得收集的素材是合法结果。
-                ["maxItems"] = MaxMaterialsPerRequest,
-                ["items"] = materialSchema
+                ["materials"] = new Dictionary<string, object?>
+                {
+                    ["type"] = "array",
+                    // 允许空数组：本趟类型在全章没有值得收集的素材是合法结果。
+                    ["maxItems"] = MaxMaterialsPerRequest,
+                    ["items"] = materialSchema
+                }
             }
-            }
-        }, JsonOptions);
+        });
     }
 
     private static Dictionary<string, object?> ScoresSchema()
@@ -942,21 +935,21 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
 
     private static string BuildUserPrompt(ReferenceMaterializationQualificationRequest input)
     {
-        return JsonSerializer.Serialize(new
+        return AotJson.Serialize(new Dictionary<string, object?>
         {
-            schema_version = SchemaVersion,
-            candidates = input.Candidates.Select(candidate => new
+            ["schema_version"] = SchemaVersion,
+            ["candidates"] = input.Candidates.Select(candidate => new Dictionary<string, object?>
             {
-                candidate_id = candidate.CandidateId,
-                candidate_type = candidate.CandidateType,
-                candidate_text = candidate.Text,
-                source_nodes = candidate.SourceNodes.Select(node => new
+                ["candidate_id"] = candidate.CandidateId,
+                ["candidate_type"] = candidate.CandidateType,
+                ["candidate_text"] = candidate.Text,
+                ["source_nodes"] = candidate.SourceNodes.Select(node => new Dictionary<string, object?>
                 {
-                    node_id = node.NodeId,
-                    node_text = node.Text
+                    ["node_id"] = node.NodeId,
+                    ["node_text"] = node.Text
                 }).ToArray()
             }).ToArray()
-        }, JsonOptions);
+        });
     }
 
     private static JsonElement CreateQualificationToolSchema()
@@ -1029,7 +1022,7 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
             }
         };
 
-        return JsonSerializer.SerializeToElement(new Dictionary<string, object?>
+        return AotJson.SerializeToElement(new Dictionary<string, object?>
         {
             ["type"] = "object",
             ["additionalProperties"] = false,
@@ -1044,7 +1037,7 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
                     ["items"] = decisionSchema
                 }
             }
-        }, JsonOptions);
+        });
     }
 
     private static Dictionary<string, object?> IdentifierSchema() => new()
@@ -1065,17 +1058,17 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
         IReadOnlySet<string> allowedValues,
         int maximumCount,
         int minimumCount = 0) => new()
-    {
-        ["type"] = "array",
-        ["minItems"] = minimumCount,
-        ["maxItems"] = maximumCount,
-        ["uniqueItems"] = true,
-        ["items"] = new Dictionary<string, object?>
         {
-            ["type"] = "string",
-            ["enum"] = allowedValues.Order(StringComparer.Ordinal).ToArray()
-        }
-    };
+            ["type"] = "array",
+            ["minItems"] = minimumCount,
+            ["maxItems"] = maximumCount,
+            ["uniqueItems"] = true,
+            ["items"] = new Dictionary<string, object?>
+            {
+                ["type"] = "string",
+                ["enum"] = allowedValues.Order(StringComparer.Ordinal).ToArray()
+            }
+        };
 
     private static ReferenceMaterializationQualificationResult ParseToolArguments(
         string argumentsJson,
@@ -1091,11 +1084,11 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
                 throw InvalidOutput("Material qualification tool arguments have invalid decisions.");
             }
 
-            var normalized = JsonSerializer.Serialize(new
+            var normalized = AotJson.Serialize(new Dictionary<string, object?>
             {
-                schema_version = SchemaVersion,
-                decisions = decisions.Clone()
-            }, JsonOptions);
+                ["schema_version"] = SchemaVersion,
+                ["decisions"] = decisions.Clone()
+            });
             return ParseResponse(normalized, input);
         }
         catch (ReferenceMaterializationException)

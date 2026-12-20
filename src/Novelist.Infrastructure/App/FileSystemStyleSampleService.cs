@@ -19,11 +19,6 @@ public sealed class FileSystemStyleSampleService : IStyleSampleService
     private const int MaxSourceHashLength = 128;
     private const int MaxPageSize = 100;
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true
-    };
-
     private readonly AppInitializationOptions _options;
     private readonly INovelService _novels;
     private readonly SemaphoreSlim _mutex = new(1, 1);
@@ -283,7 +278,7 @@ public sealed class FileSystemStyleSampleService : IStyleSampleService
         StyleSampleStoreDocument store;
         await using (var stream = File.OpenRead(path))
         {
-            store = await JsonSerializer.DeserializeAsync<StyleSampleStoreDocument>(stream, JsonOptions, cancellationToken)
+            store = await JsonSerializer.DeserializeAsync(stream, FileSystemJsonContext.Default.StyleSampleStore, cancellationToken)
                 ?? throw new InvalidOperationException("Style sample store is empty or malformed.");
         }
 
@@ -307,7 +302,7 @@ public sealed class FileSystemStyleSampleService : IStyleSampleService
         {
             await using (var stream = File.Create(tempPath))
             {
-                await JsonSerializer.SerializeAsync(stream, store, JsonOptions, cancellationToken);
+                await JsonSerializer.SerializeAsync(stream, store, FileSystemJsonContext.Default.StyleSampleStore, cancellationToken);
             }
 
             File.Move(tempPath, path, overwrite: true);
@@ -607,7 +602,7 @@ public sealed class FileSystemStyleSampleService : IStyleSampleService
         IReadOnlyList<string> Tags,
         StyleSampleSourceMetadataPayload? SourceMetadata);
 
-    private sealed class StyleSampleStoreDocument
+    internal sealed class StyleSampleStoreDocument
     {
         [JsonPropertyName("version")]
         public int Version { get; set; } = 1;
@@ -619,7 +614,7 @@ public sealed class FileSystemStyleSampleService : IStyleSampleService
         public List<StyleSampleStoreItem> Items { get; set; } = [];
     }
 
-    private sealed class StyleSampleStoreItem
+    internal sealed class StyleSampleStoreItem
     {
         [JsonPropertyName("sample_id")]
         public long SampleId { get; set; }

@@ -14,16 +14,6 @@ public static class ReferenceMaterializationBridgeHandlers
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(service);
 
-        dispatcher.Register("AnalyzeReferenceChapterSplit", async (context, cancellationToken) =>
-            await ExecuteProfileAsync(() => service.AnalyzeChapterSplitAsync(
-                ReadObjectArg<AnalyzeReferenceChapterSplitPayload>(context.Payload, 0, "input"),
-                cancellationToken)));
-
-        dispatcher.Register("PreviewReferenceChapterSplit", async (context, cancellationToken) =>
-            await ExecuteProfileAsync(() => service.PreviewChapterSplitAsync(
-                ReadObjectArg<PreviewReferenceChapterSplitPayload>(context.Payload, 0, "input"),
-                cancellationToken)));
-
         dispatcher.Register("ConfirmReferenceChapterSplit", async (context, cancellationToken) =>
             await ExecuteProfileAsync(() => service.ConfirmChapterSplitAsync(
                 ReadObjectArg<ConfirmReferenceChapterSplitPayload>(context.Payload, 0, "input"),
@@ -87,11 +77,10 @@ public static class ReferenceMaterializationBridgeHandlers
             SplitProfileId = ReferencePayloadSanitizer.RedactAndBoundText(profile.SplitProfileId, 128),
             SourceHash = ReferencePayloadSanitizer.RedactAndBoundText(profile.SourceHash, 128),
             SplitMode = ReferencePayloadSanitizer.RedactAndBoundText(profile.SplitMode, 32),
-            PatternKind = ReferencePayloadSanitizer.RedactAndBoundText(profile.PatternKind, 64),
-            DelimiterTemplate = ReferencePayloadSanitizer.RedactAndBoundText(profile.DelimiterTemplate, 160),
             ModelProvider = profile.ModelProvider is null ? null : ReferencePayloadSanitizer.RedactAndBoundText(profile.ModelProvider, 128),
             ModelId = profile.ModelId is null ? null : ReferencePayloadSanitizer.RedactAndBoundText(profile.ModelId, 256),
             Boundaries = (profile.Boundaries ?? Array.Empty<ReferenceChapterSplitBoundaryPayload>())
+                .Take(20)
                 .Select(boundary => boundary with
                 {
                     Title = ReferencePayloadSanitizer.RedactAndBoundText(boundary.Title, 200),
@@ -113,7 +102,7 @@ public static class ReferenceMaterializationBridgeHandlers
             throw new BridgeRequestException(
                 exception.ErrorCode,
                 exception.Message,
-                new { error_code = exception.ErrorCode },
+                new Dictionary<string, string> { ["error_code"] = exception.ErrorCode },
                 retryable: true);
         }
     }
@@ -130,7 +119,7 @@ public static class ReferenceMaterializationBridgeHandlers
             throw new BridgeRequestException(
                 exception.ErrorCode,
                 exception.Message,
-                new { error_code = exception.ErrorCode },
+                new Dictionary<string, string> { ["error_code"] = exception.ErrorCode },
                 retryable: true);
         }
     }
@@ -148,7 +137,7 @@ public static class ReferenceMaterializationBridgeHandlers
             throw new BridgeRequestException(
                 exception.ErrorCode,
                 exception.Message,
-                new { error_code = exception.ErrorCode },
+                new Dictionary<string, string> { ["error_code"] = exception.ErrorCode },
                 retryable: true);
         }
     }
@@ -171,7 +160,7 @@ public static class ReferenceMaterializationBridgeHandlers
             throw new BridgeRequestException(
                 exception.ErrorCode,
                 exception.Message,
-                new { error_code = exception.ErrorCode },
+                new Dictionary<string, string> { ["error_code"] = exception.ErrorCode },
                 retryable: true);
         }
     }
@@ -194,7 +183,7 @@ public static class ReferenceMaterializationBridgeHandlers
             throw new BridgeRequestException(
                 exception.ErrorCode,
                 exception.Message,
-                new { error_code = exception.ErrorCode },
+                new Dictionary<string, string> { ["error_code"] = exception.ErrorCode },
                 retryable: true);
         }
     }
@@ -217,7 +206,7 @@ public static class ReferenceMaterializationBridgeHandlers
             throw new BridgeRequestException(
                 exception.ErrorCode,
                 exception.Message,
-                new { error_code = exception.ErrorCode },
+                new Dictionary<string, string> { ["error_code"] = exception.ErrorCode },
                 retryable: true);
         }
     }
@@ -240,7 +229,7 @@ public static class ReferenceMaterializationBridgeHandlers
             throw new BridgeRequestException(
                 exception.ErrorCode,
                 exception.Message,
-                new { error_code = exception.ErrorCode },
+                new Dictionary<string, string> { ["error_code"] = exception.ErrorCode },
                 retryable: true);
         }
     }
@@ -259,7 +248,7 @@ public static class ReferenceMaterializationBridgeHandlers
             throw new BridgeRequestException(
                 exception.ErrorCode,
                 exception.Message,
-                new { error_code = exception.ErrorCode },
+                new Dictionary<string, string> { ["error_code"] = exception.ErrorCode },
                 retryable: true);
         }
     }
@@ -379,7 +368,7 @@ public static class ReferenceMaterializationBridgeHandlers
 
         try
         {
-            return JsonSerializer.Deserialize<T>(args[index].GetRawText(), BridgeJson.SerializerOptions)
+            return BridgePayloadJson.DeserializeObject<T>(args[index])
                 ?? throw Invalid(argumentName, "Value must not be null.");
         }
         catch (JsonException)

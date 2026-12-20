@@ -35,7 +35,7 @@ internal static class CorpusDrivenWritingEvaluationCommand
                 report.BlueprintCaseCount,
                 report.InsertionCaseCount);
 
-            await standardOutput.WriteLineAsync(JsonSerializer.Serialize(summary, JsonOptions));
+            await standardOutput.WriteLineAsync(JsonSerializer.Serialize(summary, ReportingJsonContext.Default.CorpusWritingEvaluationCommandSummary));
             return 0;
         }
         catch (OperationCanceledException)

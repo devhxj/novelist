@@ -1,15 +1,16 @@
-# 规模门禁证据归档
+# 语料调度性能测试记录
 
-本目录把原本只存在于 gitignore 的 `build/tmp/corpus-driven-writing/` 中的**指标产物**（非源语料）纳入版本控制，使 AGENTS.md "formal 50K gate has passed; future changes must preserve it" 的约束可以从仓库直接校验（U6，2026-09-03 工程评审）。
+[复现方法与通过条件](../development-plan.md)
 
-## 50K 全管线门禁（已通过）
+[2026-12-20 的指标报告](scale-50k-metrics-2026-12-20.json) 来自 Windows x64 的 Release 运行。归档时将 `result.fixture` 改为仓库相对路径，保留测试宿主输出的其余字段。运行期间也在编译和打包，吞吐量仅作本次验收记录。
 
-- 产物：`scale-50k-metrics-2026-07-10.json`（复制自 `build/tmp/corpus-driven-writing/scale-50k-metrics.json`）
-- 关键数字：characters 50,015 / work_items 13,385 / duplicate_outputs 0 / throughput 29.157 work-items/s；P95 claim/list/progress = 10.12 / 27.04 / 3.51 ms
-- 复现方式：见 `docs/corpus-driven-writing/development-plan.md` 的规模门禁章节；重跑产物请以同样的文件名模式（`scale-50k-metrics-<date>.json`）归档到本目录
+| 指标 | 结果 |
+|---|---:|
+| 合成字符数 | 50,015 |
+| 参考书 / 语料库 / 作业 | 16 / 4 / 32 |
+| 成功工作项 / 总工作项 | 13,385 / 13,385 |
+| 重复输出 / 未清租约 / 预留 token | 0 / 0 / 0 |
+| 每秒完成工作项 | 21.20 |
+| 领取 / 列表 / 进度 P95，毫秒 | 16.77 / 26.75 / 4.97 |
 
-## 2M 长跑档位
-
-唯一历史记录是一次失败（见 `progress-audit-2026-07-10.md`），尚无通过产物；达成后归档于此。
-
-注意：本目录只归档指标 JSON 与说明，不提交源语料、数据库或日志文件。
+只归档去除机器路径后的指标。合成原文、工作数据库和原始日志保留在本机。该测试使用模拟分析器，不评估模型准确率。

@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
 using Novelist.Contracts.App;
-using Novelist.Contracts.Bridge;
 using Novelist.Core.Bridge;
 
 namespace Novelist.Core.App;
@@ -12,7 +11,7 @@ public sealed class ToolApprovalCoordinator : IApprovalCoordinator
     private const int MaxNameLength = 128;
     private const int MaxFeedbackLength = 4_000;
     private readonly object _sync = new();
-    private readonly Dictionary<string, PendingApproval> _pending = new(StringComparer.Ordinal);
+    private readonly Dictionary<Guid, PendingApproval> _pending = [];
     private readonly IBridgeEventSink _events;
     private readonly TimeProvider _timeProvider;
     private readonly IAppSettingsService? _settings;
@@ -58,20 +57,22 @@ public sealed class ToolApprovalCoordinator : IApprovalCoordinator
         }
 
         var pending = new PendingApproval(normalized);
+        var approvalId = Guid.NewGuid();
 
         lock (_sync)
         {
-            if (_pending.ContainsKey(normalized.ToolId))
+            if (_pending.Values.Any(item => item.Request.SessionId == normalized.SessionId &&
+                item.Request.ToolId == normalized.ToolId))
             {
                 throw new InvalidOperationException($"Approval request '{normalized.ToolId}' is already pending.");
             }
 
-            _pending.Add(normalized.ToolId, pending);
+            _pending.Add(approvalId, pending);
         }
 
         try
         {
-            await EmitAwaitingApprovalAsync(normalized, cancellationToken);
+            await EmitAwaitingApprovalAsync(normalized, approvalId, cancellationToken);
             return await pending.Task.WaitAsync(cancellationToken);
         }
         catch (OperationCanceledException)
@@ -81,7 +82,7 @@ public sealed class ToolApprovalCoordinator : IApprovalCoordinator
         }
         finally
         {
-            RemovePendingIfSame(normalized.ToolId, pending);
+            lock (_sync) _pending.Remove(approvalId);
         }
     }
 
@@ -92,7 +93,7 @@ public sealed class ToolApprovalCoordinator : IApprovalCoordinator
         ArgumentNullException.ThrowIfNull(decision);
         cancellationToken.ThrowIfCancellationRequested();
         var normalized = NormalizeDecision(decision);
-        var pending = RemovePending(normalized.ToolId);
+        var pending = RemovePending(normalized.ToolId, normalized.ApprovalId);
         if (pending is null)
         {
             return ValueTask.FromResult(false);
@@ -180,6 +181,7 @@ public sealed class ToolApprovalCoordinator : IApprovalCoordinator
             $"agent:{request.TurnId.ToString(CultureInfo.InvariantCulture)}",
             new AgentEventPayload
             {
+                SessionId = request.SessionId,
                 TurnId = request.TurnId,
                 Type = 3,
                 ToolName = request.ToolName,
@@ -200,12 +202,15 @@ public sealed class ToolApprovalCoordinator : IApprovalCoordinator
 
     private async ValueTask EmitAwaitingApprovalAsync(
         ToolApprovalRequestPayload request,
+        Guid approvalId,
         CancellationToken cancellationToken)
     {
         await _events.EmitAsync(
             $"agent:{request.TurnId.ToString(CultureInfo.InvariantCulture)}",
             new AgentEventPayload
             {
+                SessionId = request.SessionId,
+                ApprovalId = approvalId,
                 TurnId = request.TurnId,
                 Type = 3,
                 ToolName = request.ToolName,
@@ -223,28 +228,31 @@ public sealed class ToolApprovalCoordinator : IApprovalCoordinator
             cancellationToken);
     }
 
-    private PendingApproval? RemovePending(string toolId)
+    private PendingApproval? RemovePending(string toolId, Guid? approvalId = null)
     {
         lock (_sync)
         {
-            if (!_pending.Remove(toolId, out var pending))
+            // The legacy bridge only knows the model's tool id. Never guess between concurrent sessions.
+            if (!approvalId.HasValue)
             {
-                return null;
+                foreach (var (key, item) in _pending)
+                {
+                    if (item.Request.ToolId != toolId) continue;
+                    if (approvalId.HasValue) return null;
+                    approvalId = key;
+                }
             }
-
+            if (approvalId is not { } id || !_pending.TryGetValue(id, out var pending) ||
+                pending.Request.ToolId != toolId) return null;
+            _pending.Remove(id);
             return pending;
         }
     }
 
-    private void RemovePendingIfSame(string toolId, PendingApproval pending)
+    private static JsonElement CreateEmptyObject()
     {
-        lock (_sync)
-        {
-            if (_pending.TryGetValue(toolId, out var current) && ReferenceEquals(current, pending))
-            {
-                _pending.Remove(toolId);
-            }
-        }
+        using var document = JsonDocument.Parse("{}");
+        return document.RootElement.Clone();
     }
 
     private static ToolApprovalRequestPayload NormalizeRequest(ToolApprovalRequestPayload request)
@@ -255,7 +263,7 @@ public sealed class ToolApprovalCoordinator : IApprovalCoordinator
         }
 
         var payload = request.Payload.ValueKind == JsonValueKind.Undefined
-            ? JsonSerializer.SerializeToElement(new { }, BridgeJson.SerializerOptions)
+            ? CreateEmptyObject()
             : request.Payload.Clone();
 
         return request with
@@ -306,7 +314,7 @@ public sealed class ToolApprovalCoordinator : IApprovalCoordinator
         return normalized;
     }
 
-    private sealed class PendingApproval
+    internal sealed class PendingApproval
     {
         private readonly TaskCompletionSource<ToolApprovalResultPayload> _completion =
             new(TaskCreationOptions.RunContinuationsAsynchronously);

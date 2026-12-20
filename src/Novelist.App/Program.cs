@@ -16,6 +16,12 @@ public partial class Program
                 eventArgs.ExceptionObject as Exception);
         };
 
+        if (args.Contains("--smoke-test", StringComparer.Ordinal))
+        {
+            Environment.ExitCode = DesktopSmokeTest.Run(args);
+            return;
+        }
+
         DesktopApplicationEntryPoint.Run(
             args,
             static applicationArgs => new AwAuiDesktopApplication().Run(applicationArgs),

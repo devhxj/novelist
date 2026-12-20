@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Novelist.Contracts.App;
 using Novelist.Core.App;
@@ -369,7 +370,7 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
             command.Parameters.AddWithValue("$confidence", decision.Confidence);
             command.Parameters.AddWithValue("$scores_json", SerializeScores(decision.Scores));
             command.Parameters.AddWithValue("$tags_json", SerializeTags(decision.Tags));
-            command.Parameters.AddWithValue("$reason_codes_json", JsonSerializer.Serialize(decision.ReasonCodes));
+            command.Parameters.AddWithValue("$reason_codes_json", SqliteJson.Serialize(decision.ReasonCodes));
             command.Parameters.AddWithValue("$reviewed_at", FormatTimestamp(DateTimeOffset.UtcNow));
             command.Parameters.AddWithValue("$candidate_id", candidate.CandidateId);
             command.Parameters.AddWithValue("$pending", ReferenceMaterializationCandidateDecisions.Pending);
@@ -530,27 +531,27 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
          scores.Transferability + scores.ContextIndependence + scores.TechniqueDistinctiveness) / 6d;
 
     private static string SerializeScores(ReferenceMaterializationQualityScores scores) =>
-        JsonSerializer.Serialize(new
+        new JsonObject
         {
-            semantic_completeness = scores.SemanticCompleteness,
-            information_density = scores.InformationDensity,
-            narrative_value = scores.NarrativeValue,
-            transferability = scores.Transferability,
-            context_independence = scores.ContextIndependence,
-            technique_distinctiveness = scores.TechniqueDistinctiveness
-        });
+            ["semantic_completeness"] = scores.SemanticCompleteness,
+            ["information_density"] = scores.InformationDensity,
+            ["narrative_value"] = scores.NarrativeValue,
+            ["transferability"] = scores.Transferability,
+            ["context_independence"] = scores.ContextIndependence,
+            ["technique_distinctiveness"] = scores.TechniqueDistinctiveness
+        }.ToJsonString();
 
     private static string SerializeTags(ReferenceMaterializationQualificationTags tags) =>
-        JsonSerializer.Serialize(new
+        new JsonObject
         {
-            narrative_functions = tags.NarrativeFunctions,
-            emotion_mechanics = tags.EmotionMechanics,
-            pov = tags.Pov,
-            techniques = tags.Techniques,
-            scene_beat_roles = tags.SceneBeatRoles,
-            character_relations = tags.CharacterRelations,
-            causal_information_roles = tags.CausalInformationRoles
-        });
+            ["narrative_functions"] = SqliteJson.SerializeToNode(tags.NarrativeFunctions),
+            ["emotion_mechanics"] = SqliteJson.SerializeToNode(tags.EmotionMechanics),
+            ["pov"] = SqliteJson.SerializeToNode(tags.Pov),
+            ["techniques"] = SqliteJson.SerializeToNode(tags.Techniques),
+            ["scene_beat_roles"] = SqliteJson.SerializeToNode(tags.SceneBeatRoles),
+            ["character_relations"] = SqliteJson.SerializeToNode(tags.CharacterRelations),
+            ["causal_information_roles"] = SqliteJson.SerializeToNode(tags.CausalInformationRoles)
+        }.ToJsonString();
 
     private sealed record QualificationSnapshot(
         string RunId,

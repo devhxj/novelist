@@ -35,7 +35,6 @@ public sealed partial class SqliteReferenceCorpusAnalysisService : IReferenceCor
         "embedding",
         "value_json"
     ];
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly PageRequestPolicy ObservationPagePolicy = new(
         AllowedSortFields: ["created_at", "feature_family", "confidence", "observation_id"],
         DefaultSortBy: "created_at",
@@ -721,7 +720,7 @@ public sealed partial class SqliteReferenceCorpusAnalysisService : IReferenceCor
             WHERE run_id = $run_id;
             """;
         command.Parameters.AddWithValue("$run_id", runId);
-        command.Parameters.AddWithValue("$diagnostics_json", JsonSerializer.Serialize(safeDiagnostics, JsonOptions));
+        command.Parameters.AddWithValue("$diagnostics_json", SqliteJson.Serialize(safeDiagnostics));
         command.Parameters.AddWithValue("$completed_at", completedAt is null ? DBNull.Value : FormatTimestamp(completedAt.Value));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
@@ -752,7 +751,7 @@ public sealed partial class SqliteReferenceCorpusAnalysisService : IReferenceCor
             """;
         command.Parameters.AddWithValue("$run_id", runId);
         command.Parameters.AddWithValue("$completed_at", FormatTimestamp(now));
-        command.Parameters.AddWithValue("$diagnostics_json", JsonSerializer.Serialize(SanitizeDiagnostics(diagnostics), JsonOptions));
+        command.Parameters.AddWithValue("$diagnostics_json", SqliteJson.Serialize(SanitizeDiagnostics(diagnostics)));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -782,7 +781,7 @@ public sealed partial class SqliteReferenceCorpusAnalysisService : IReferenceCor
             """;
         command.Parameters.AddWithValue("$run_id", runId);
         command.Parameters.AddWithValue("$completed_at", FormatTimestamp(now));
-        command.Parameters.AddWithValue("$diagnostics_json", JsonSerializer.Serialize(SanitizeDiagnostics(diagnostics), JsonOptions));
+        command.Parameters.AddWithValue("$diagnostics_json", SqliteJson.Serialize(SanitizeDiagnostics(diagnostics)));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -1801,7 +1800,7 @@ public sealed partial class SqliteReferenceCorpusAnalysisService : IReferenceCor
 
         try
         {
-            return JsonSerializer.Deserialize<IReadOnlyList<string>>(diagnosticsJson, JsonOptions) ?? [];
+            return SqliteJson.Deserialize<IReadOnlyList<string>>(diagnosticsJson) ?? [];
         }
         catch (JsonException)
         {

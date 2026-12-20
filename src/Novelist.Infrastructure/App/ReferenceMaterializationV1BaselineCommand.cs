@@ -28,7 +28,7 @@ internal static class ReferenceMaterializationV1BaselineCommand
                     report.Holdout.CaseCount,
                     report.Holdout.AcceptedMaterialPrecision,
                     report.Holdout.ShortNoiseRejectionRecall),
-                JsonOptions));
+                ReportingJsonContext.Default.ReferenceMaterializationV1BaselineCommandSummary));
             return 0;
         }
         catch (OperationCanceledException)

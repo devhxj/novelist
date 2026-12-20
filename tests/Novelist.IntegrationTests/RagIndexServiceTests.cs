@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Novelist.Contracts.App;
 using Novelist.Contracts.Bridge;
 using Novelist.Core.App;
@@ -295,6 +296,188 @@ public sealed class RagIndexServiceTests : IDisposable
 
         Assert.Empty(provisioner.Provisions);
         Assert.Null(await index.GetIndexStateAsync(novel.Id, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task LocalChunksKeepLongChineseParagraphAndUseCosineAtDefaultMemoryThreshold()
+    {
+        var (options, novels, chapters, id) = await SampleAsync(new string('雨', 479) + "🌙" + new string('风', 480) + "归来。");
+        var config = new MutableConfig();
+        var vec = new TestVectors();
+        var index = new SqliteRagIndexService(options, novels, chapters, config,
+            new DeterministicEmbeddingClient(512), vec, vec);
+        var state = await index.RebuildNovelAsync(id, default);
+        Assert.Equal("ready", state.Status);
+        Assert.Equal(3, state.ChunkCount);
+        var chunks = await index.GetIndexedChunksAsync(id, default);
+        Assert.Equal([0, 480, 960], chunks.Select(c => c.StartPosition));
+        Assert.EndsWith("🌙", chunks[0].Content);
+        Assert.Equal("归来。", chunks[^1].Content);
+        var memory = new RagStoryMemorySearchService(options, novels, chapters, index, index);
+        var result = await memory.SearchAsync(new(id, "他何时返乡", 1, 0, [], []), default);
+        var hit = Assert.Single(result.Results);
+        Assert.Equal("归来。", hit.Content);
+        Assert.Equal(0.6, hit.Relevance, 4);
+    }
+
+    [Fact]
+    public async Task DifferentProfileNeverQueriesOldVectorsAndSwitchingBackCanReuseThem()
+    {
+        var (options, novels, chapters, id) = await SampleAsync("正文。");
+        var config = new MutableConfig();
+        var vec = new TestVectors();
+        var client = new DeterministicEmbeddingClient(512);
+        var index = new SqliteRagIndexService(options, novels, chapters, config, client, vec, vec);
+        var original = config.Current;
+        var ready = await index.RebuildNovelAsync(id, default);
+        Assert.Equal("ready", ready.Status);
+        foreach (var changed in new[]
+        {
+            original with { ModelId = "bge-m3", Dimensions = 1024 },
+            original with { Dimensions = 1024 },
+            original with { OnnxModelPath = "other.onnx" },
+            original with { OnnxVocabPath = "other.txt" },
+            original with { ProviderKey = "other" }
+        })
+        {
+            config.Current = changed;
+            Assert.Equal("stale", (await index.GetIndexStateAsync(id, default))!.Status);
+            Assert.Empty(await index.SearchAsync(id, "正文", 1, default));
+        }
+        Assert.Single(client.Requests);
+        var search = new FileSystemWorkspaceSearchService(options, novels, chapters, ragIndex: index, semanticSearch: index);
+        var degraded = await search.SearchAllAsync(id, "正文", default);
+        Assert.True(degraded.SemanticDegraded);
+        Assert.Contains(degraded.Results, hit => hit.Type == "content");
+        Assert.DoesNotContain(degraded.Results, hit => hit.Type == "rag");
+        config.Current = original;
+        Assert.Equal(ready, await index.GetIndexStateAsync(id, default));
+        Assert.Single(await index.SearchAsync(id, "正文", 1, default));
+    }
+
+    [Theory]
+    [InlineData("cancel")]
+    [InlineData("failure")]
+    [InlineData("change")]
+    public async Task InterruptedVectorWriteRollsBackChunksAndState(string mode)
+    {
+        var (options, novels, chapters, id) = await SampleAsync("旧版标题下的段落。");
+        var config = new MutableConfig();
+        var original = config.Current;
+        var vec = new TestVectors();
+        var index = new SqliteRagIndexService(options, novels, chapters, config, new DeterministicEmbeddingClient(512), vec, vec);
+        var old = await index.RebuildNovelAsync(id, default);
+        Assert.Equal("ready", old.Status);
+        await chapters.SaveContentAsync(new(id, "chapters/001.md", "新版正文。"), default);
+        using var cancel = new CancellationTokenSource();
+        vec.OnWrite = () =>
+        {
+            if (mode == "cancel") cancel.Cancel();
+            else if (mode == "change") config.Current = original with { OnnxVocabPath = "other.txt" };
+            else throw new InvalidOperationException("写入失败");
+        };
+        if (mode == "cancel")
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => index.RebuildNovelAsync(id, cancel.Token).AsTask());
+        else
+            Assert.NotEqual("ready", (await index.RebuildNovelAsync(id, cancel.Token)).Status);
+        config.Current = original;
+        Assert.Equal(old, await index.GetIndexStateAsync(id, default));
+        Assert.Equal("旧版标题下的段落。", Assert.Single(await index.GetIndexedChunksAsync(id, default)).Content);
+        vec.OnWrite = null;
+        Assert.Equal("ready", (await index.RebuildNovelAsync(id, default)).Status);
+        Assert.Equal("新版正文。", Assert.Single(await index.GetIndexedChunksAsync(id, default)).Content);
+    }
+
+    [Fact]
+    public async Task RealVecRowsAndChunksSurviveFailureAfterVectorWrite()
+    {
+        var (options, novels, chapters, id) = await SampleAsync("旧段。");
+        var config = new MutableConfig { Current = new("local", "", "", "test", 3, null) };
+        var index = new SqliteRagIndexService(options, novels, chapters, config, new DeterministicEmbeddingClient(3));
+        var ready = await index.RebuildNovelAsync(id, default);
+        Assert.Equal("ready", ready.Status);
+        var before = Assert.Single(await index.SearchAsync(id, "旧段。", 1, default));
+        Assert.Equal(0, before.Distance);
+        await chapters.SaveContentAsync(new(id, "chapters/001.md", "这次应当完整回滚的不同长度正文。"), default);
+        var path = Path.Combine(options.DefaultDataDirectory, "rag", "index.sqlite");
+        await using (var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString()))
+        {
+            await db.OpenAsync();
+            await using var trigger = db.CreateCommand();
+            trigger.CommandText = """
+                CREATE TRIGGER reject_publish BEFORE UPDATE ON rag_index_state
+                BEGIN SELECT RAISE(ABORT, 'injected publication failure'); END;
+                """;
+            await trigger.ExecuteNonQueryAsync();
+        }
+        var failed = await index.RebuildNovelAsync(id, default);
+        Assert.Equal("failed", failed.Status);
+        Assert.Contains("injected publication failure", failed.LastError);
+        Assert.Equal(ready, await index.GetIndexStateAsync(id, default));
+        Assert.Equal(before, Assert.Single(await index.SearchAsync(id, "旧段。", 1, default)));
+    }
+
+    [Fact]
+    public async Task ConcurrentRebuildIsRejectedAndChangedConfigurationPreventsPublication()
+    {
+        var (options, novels, chapters, id) = await SampleAsync("正文。");
+        var config = new MutableConfig();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var client = new MutatingEmbeddingClient(512, async () =>
+        {
+            entered.SetResult();
+            await resume.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        });
+        var vec = new RecordingSqliteVecTableProvisioner();
+        var index = new SqliteRagIndexService(options, novels, chapters, config, client, vec);
+        var building = index.RebuildNovelAsync(id, default).AsTask();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => index.RebuildNovelAsync(id, default).AsTask());
+        config.Current = config.Current with { ModelId = "bge-m3", Dimensions = 1024 };
+        resume.SetResult();
+        Assert.Equal("stale", (await building).Status);
+        Assert.Empty(vec.Provisions);
+        Assert.Null(await index.GetIndexStateAsync(id, default));
+    }
+
+    private async Task<(AppInitializationOptions, FileSystemNovelService, FileSystemChapterContentService, long)> SampleAsync(string body)
+    {
+        var options = CreateOptions();
+        await InitializeAsync(options);
+        var novels = new FileSystemNovelService(options, new FileSystemAppSettingsService(options));
+        var chapters = new FileSystemChapterContentService(options, novels);
+        var novel = await novels.CreateNovelAsync(new("检索测试", "", ""), default);
+        var chapter = await chapters.CreateChapterAsync(new(novel.Id, "第一章"), default);
+        await chapters.SaveContentAsync(new(novel.Id, chapter.FilePath, body), default);
+        return (options, novels, chapters, novel.Id);
+    }
+
+    private sealed class MutableConfig : IEmbeddingConfigurationService
+    {
+        public EmbeddingRequestOptions Current { get; set; } =
+            new("onnx", "", "", BuiltinOnnxEmbeddingModel.ModelId, 512, null, "onnx");
+        public ValueTask<EmbeddingRequestOptions?> GetActiveEmbeddingOptionsAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult<EmbeddingRequestOptions?>(Current);
+        }
+    }
+
+    private sealed class TestVectors : ISqliteVecTableProvisioner, ISqliteVecQueryProvider
+    {
+        public Action? OnWrite { get; set; }
+        private long _row;
+        public ValueTask ProvisionAsync(string databasePath, SqliteVecProvisionRequest request, CancellationToken token)
+        {
+            OnWrite?.Invoke();
+            token.ThrowIfCancellationRequested();
+            _row = request.Vectors[^1].RowId;
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask<IReadOnlyList<SqliteVecSearchRecord>> SearchAsync(string databasePath, SqliteVecSearchRequest request,
+            CancellationToken token) => ValueTask.FromResult<IReadOnlyList<SqliteVecSearchRecord>>([new(_row, Math.Sqrt(0.8))]);
     }
 
     [Fact]

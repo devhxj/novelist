@@ -14,8 +14,6 @@ public sealed class ReferenceMaterializationBridgeHandlerTests
         var service = new RecordingMaterializationService();
         var dispatcher = new BridgeDispatcher().RegisterReferenceMaterializationHandlers(service);
 
-        await AssertOkAsync(dispatcher, "AnalyzeReferenceChapterSplit", new AnalyzeReferenceChapterSplitPayload(42, 99));
-        await AssertOkAsync(dispatcher, "PreviewReferenceChapterSplit", new PreviewReferenceChapterSplitPayload(42, 99, "第{number}章 {title}"));
         await AssertOkAsync(dispatcher, "ConfirmReferenceChapterSplit", new ConfirmReferenceChapterSplitPayload(42, 99, "profile-1"));
         await AssertOkAsync(dispatcher, "EnqueueReferenceMaterialization", new EnqueueReferenceMaterializationPayload(42, 99, "profile-1"));
         await AssertOkAsync(dispatcher, "GetReferenceMaterializationStatus", new GetReferenceMaterializationStatusPayload(42, 99, "run-1"));
@@ -45,8 +43,6 @@ public sealed class ReferenceMaterializationBridgeHandlerTests
 
         Assert.Equal(
             [
-                "analyze:42:99",
-                "preview:42:99:第{number}章 {title}",
                 "confirm:42:99:profile-1",
                 "enqueue:42:99:profile-1",
                 "status:42:99:run-1",
@@ -64,7 +60,7 @@ public sealed class ReferenceMaterializationBridgeHandlerTests
     public async Task ChapterSplitHandlersRejectMissingObjectArguments()
     {
         var dispatcher = new BridgeDispatcher().RegisterReferenceMaterializationHandlers(new RecordingMaterializationService());
-        var result = await dispatcher.DispatchAsync(Request("AnalyzeReferenceChapterSplit", 42L));
+        var result = await dispatcher.DispatchAsync(Request("ConfirmReferenceChapterSplit", 42L));
         using var json = JsonDocument.Parse(result.OutboundJson ?? throw new InvalidOperationException("Bridge returned no response."));
 
         Assert.False(json.RootElement.GetProperty("ok").GetBoolean());
@@ -82,21 +78,14 @@ public sealed class ReferenceMaterializationBridgeHandlerTests
         };
         var dispatcher = new BridgeDispatcher().RegisterReferenceMaterializationHandlers(service);
 
-        foreach (var (method, args) in new (string, object?[])[]
-                 {
-                     ("AnalyzeReferenceChapterSplit", new object?[] { new AnalyzeReferenceChapterSplitPayload(42, 99) }),
-                     ("PreviewReferenceChapterSplit", new object?[] { new PreviewReferenceChapterSplitPayload(42, 99, "第{number}章") }),
-                     ("ConfirmReferenceChapterSplit", new object?[] { new ConfirmReferenceChapterSplitPayload(42, 99, "profile-1") })
-                 })
-        {
-            var result = await dispatcher.DispatchAsync(Request(method, args));
-            using var json = JsonDocument.Parse(result.OutboundJson ?? throw new InvalidOperationException("Bridge returned no response."));
-            var error = json.RootElement.GetProperty("error");
+        var result = await dispatcher.DispatchAsync(Request(
+            "ConfirmReferenceChapterSplit", new ConfirmReferenceChapterSplitPayload(42, 99, "profile-1")));
+        using var json = JsonDocument.Parse(result.OutboundJson ?? throw new InvalidOperationException("Bridge returned no response."));
+        var error = json.RootElement.GetProperty("error");
 
-            Assert.False(json.RootElement.GetProperty("ok").GetBoolean());
-            Assert.Equal(ReferenceMaterializationErrorCodes.ChapterSplitOutputInvalid, error.GetProperty("code").GetString());
-            Assert.True(error.GetProperty("retryable").GetBoolean());
-        }
+        Assert.False(json.RootElement.GetProperty("ok").GetBoolean());
+        Assert.Equal(ReferenceMaterializationErrorCodes.ChapterSplitOutputInvalid, error.GetProperty("code").GetString());
+        Assert.True(error.GetProperty("retryable").GetBoolean());
     }
 
     [Fact]
@@ -178,30 +167,6 @@ public sealed class ReferenceMaterializationBridgeHandlerTests
         {
             Calls.Add($"rebatch:{input.NovelId}:{input.AnchorId}:{input.ChapterBatchSize}");
             return ValueTask.FromResult(new ReferenceMaterializationRebatchResultPayload(true, 2, 1));
-        }
-
-        public ValueTask<ReferenceChapterSplitProfilePayload> AnalyzeChapterSplitAsync(
-            AnalyzeReferenceChapterSplitPayload input,
-            CancellationToken cancellationToken)
-        {
-            Calls.Add($"analyze:{input.NovelId}:{input.AnchorId}");
-            if (SplitProfileException is not null)
-            {
-                throw SplitProfileException;
-            }
-            return ValueTask.FromResult(CreateProfile(input.AnchorId));
-        }
-
-        public ValueTask<ReferenceChapterSplitProfilePayload> PreviewChapterSplitAsync(
-            PreviewReferenceChapterSplitPayload input,
-            CancellationToken cancellationToken)
-        {
-            Calls.Add($"preview:{input.NovelId}:{input.AnchorId}:{input.DelimiterTemplate}");
-            if (SplitProfileException is not null)
-            {
-                throw SplitProfileException;
-            }
-            return ValueTask.FromResult(CreateProfile(input.AnchorId));
         }
 
         public ValueTask<ReferenceChapterSplitProfilePayload> ConfirmChapterSplitAsync(
@@ -356,16 +321,10 @@ public sealed class ReferenceMaterializationBridgeHandlerTests
                 "profile-1",
                 anchorId,
                 "source-hash",
-                ReferenceChapterSplitModes.Auto,
-                "markdown_heading",
-                "# {title}",
-                100,
+                ReferenceChapterSplitModes.Agent,
                 ReferenceChapterSplitProfileStates.Validated,
                 2,
-                [new ReferenceChapterSplitBoundaryPayload(1, "第一章", 0, 6, 30, "chapter-hash")],
-                "provider",
-                "model",
-                0.9);
+                [new ReferenceChapterSplitBoundaryPayload(1, "第一章", 0, 6, 30, "chapter-hash")]);
         }
 
         private static ReferenceMaterializationStatusPayload CreateStatus(long anchorId)

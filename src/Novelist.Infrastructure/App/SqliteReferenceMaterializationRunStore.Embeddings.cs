@@ -243,7 +243,7 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
         CancellationToken cancellationToken)
     {
         var textHash = HashEmbeddingValue(item.Text);
-        var vectorJson = JsonSerializer.Serialize(embedding.Vector);
+        var vectorJson = SqliteJson.Serialize(embedding.Vector);
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """

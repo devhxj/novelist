@@ -4,17 +4,9 @@ namespace Novelist.Core.App;
 
 public interface IReferenceMaterializationService
 {
-    ValueTask<ReferenceChapterSplitProfilePayload> AnalyzeChapterSplitAsync(
-        AnalyzeReferenceChapterSplitPayload input,
-        CancellationToken cancellationToken);
-
     ValueTask<ReferenceChapterSplitProfilePayload?> GetLatestChapterSplitProfileAsync(
         GetLatestReferenceChapterSplitProfilePayload input,
         CancellationToken cancellationToken) => ValueTask.FromResult<ReferenceChapterSplitProfilePayload?>(null);
-
-    ValueTask<ReferenceChapterSplitProfilePayload> PreviewChapterSplitAsync(
-        PreviewReferenceChapterSplitPayload input,
-        CancellationToken cancellationToken);
 
     ValueTask<ReferenceChapterSplitProfilePayload> ConfirmChapterSplitAsync(
         ConfirmReferenceChapterSplitPayload input,

@@ -18,7 +18,7 @@ if [ ! -x "$PUBLISH_DIR/$APP_EXECUTABLE" ]; then
     exit 1
 fi
 
-echo "创建 Photino/.NET .app: $APP_BUNDLE"
+echo "创建 Novelist 应用包 $APP_BUNDLE"
 
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"

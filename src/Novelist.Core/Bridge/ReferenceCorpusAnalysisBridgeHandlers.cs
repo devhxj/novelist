@@ -39,7 +39,7 @@ public static class ReferenceCorpusAnalysisBridgeHandlers
             throw new BridgeRequestException(
                 exception.ErrorCode,
                 exception.Message,
-                new { error_code = exception.ErrorCode },
+                new Dictionary<string, string> { ["error_code"] = exception.ErrorCode },
                 retryable: true);
         }
     }
@@ -56,7 +56,7 @@ public static class ReferenceCorpusAnalysisBridgeHandlers
             throw new BridgeRequestException(
                 exception.ErrorCode,
                 exception.Message,
-                new { error_code = exception.ErrorCode },
+                new Dictionary<string, string> { ["error_code"] = exception.ErrorCode },
                 retryable: true);
         }
     }
@@ -71,7 +71,7 @@ public static class ReferenceCorpusAnalysisBridgeHandlers
 
         try
         {
-            return JsonSerializer.Deserialize<T>(value.GetRawText(), BridgeJson.SerializerOptions)
+            return BridgePayloadJson.DeserializeObject<T>(value)
                 ?? throw Invalid(argumentName, "Value must not be null.");
         }
         catch (JsonException)

@@ -28,8 +28,10 @@ public sealed class DesktopAppRuntime : IAsyncDisposable
     public required IPlanningService Planning { get; init; }
     public required ILlmConfigurationService Llm { get; init; }
     public required IEmbeddingSettingsService Embedding { get; init; }
+    internal HybridEmbeddingClient EmbeddingClient { get; init; } = null!;
     public required ISkillCatalogService Skills { get; init; }
     public required IWorkspaceSearchService Search { get; init; }
+    public required IRagIndexService RagIndex { get; init; }
     public required INovelExportService Export { get; init; }
     public required IWritingStatisticsService WritingStats { get; init; }
     public required IStoryMemorySearchService StoryMemory { get; init; }
@@ -39,6 +41,7 @@ public sealed class DesktopAppRuntime : IAsyncDisposable
     public required IVersionControlService VersionControl { get; init; }
     public required IReferenceAnchorService ReferenceAnchors { get; init; }
     public required IReferenceMaterializationService ReferenceMaterialization { get; init; }
+    public required IReferenceChapterIndexService ChapterIndex { get; init; }
     public required IReferenceCorpusService ReferenceCorpus { get; init; }
     public required IReferenceAdvancedMaterialService ReferenceAdvancedMaterials { get; init; }
     public required IReferenceAdvancedMaterialPipelineService ReferenceAdvancedMaterialPipeline { get; init; }
@@ -48,6 +51,7 @@ public sealed class DesktopAppRuntime : IAsyncDisposable
     public required IChapterCorpusCoverageService ChapterCorpusCoverage { get; init; }
     public required IApprovalCoordinator Approvals { get; init; }
     public required IChatSessionService Chat { get; init; }
+    internal IChatToolExecutor ChatTools { get; init; } = null!;
 
     internal ReferenceCorpusAnalysisWorker AnalysisWorker { get; init; } = null!;
     internal ReferenceCorpusTechniqueVectorMaintenanceLoop TechniqueVectorMaintenanceLoop { get; init; } = null!;
@@ -90,7 +94,8 @@ public sealed class DesktopAppRuntime : IAsyncDisposable
 
     public static DesktopAppRuntime Create(
         AppInitializationOptions? appOptions = null,
-        IExternalUrlOpener? externalUrlOpener = null)
+        IExternalUrlOpener? externalUrlOpener = null,
+        IChatCompletionClient? completion = null)
     {
         var options = appOptions ?? new AppInitializationOptions { EnableLegacyMigration = true };
         var eventBus = new InProcessAppEventBus();
@@ -112,7 +117,7 @@ public sealed class DesktopAppRuntime : IAsyncDisposable
         var worldService = new FileSystemWorldEntityService(options, novelService);
         var planningService = new FileSystemPlanningService(options, novelService);
         var llmService = new FileSystemLlmConfigurationService(options);
-        var chatCompletionClient = new StandardChatCompletionClient(llmService);
+        var chatCompletionClient = completion ?? new StandardChatCompletionClient(llmService);
         var sqliteVecResolver = new PackagedSqliteVecExtensionResolver();
         var sqliteVecProvider = new SqliteVecTableProvisioner(sqliteVecResolver);
         var embeddingClient = new HybridEmbeddingClient();
@@ -185,7 +190,6 @@ public sealed class DesktopAppRuntime : IAsyncDisposable
 
         var referenceMaterializationService = new SqliteReferenceMaterializationService(
             options,
-            new ReferenceChapterSplitChatCompletionAnalyzer(settingsService, chatCompletionClient),
             materializationDatabasePathResolver,
             modelPreflight: new ReferenceMaterializationModelPreflight(
                 settingsService,
@@ -194,7 +198,8 @@ public sealed class DesktopAppRuntime : IAsyncDisposable
                 embeddingClient),
             semanticSearch: referenceMaterializationSemanticSearch,
             onWorkEnqueued: () => referenceMaterializationWorker?.NotifyWorkAvailable(),
-            events: eventBus);
+            events: eventBus,
+            indexAnalyzer: new ReferenceChapterIndexAnalyzer(settingsService, chatCompletionClient, new AgyChapterAgent()));
         var referenceMaterializationQualifier = new ReferenceMaterializationChatCompletionQualifier(chatCompletionClient);
         referenceMaterializationWorker = new ReferenceMaterializationWorker(
             materializationDatabasePathResolver,
@@ -270,6 +275,7 @@ public sealed class DesktopAppRuntime : IAsyncDisposable
             settingsService,
             llmService,
             chatCompletionClient,
+            new MafChatAgentRunner(),
             eventBus,
             approvalCoordinator,
             chatToolExecutor,
@@ -305,8 +311,10 @@ public sealed class DesktopAppRuntime : IAsyncDisposable
             Planning = planningService,
             Llm = llmService,
             Embedding = embeddingService,
+            EmbeddingClient = embeddingClient,
             Skills = skillService,
             Search = searchService,
+            RagIndex = ragIndexService,
             Export = exportService,
             WritingStats = writingService,
             StoryMemory = storyMemoryService,
@@ -316,6 +324,7 @@ public sealed class DesktopAppRuntime : IAsyncDisposable
             VersionControl = versionControl,
             ReferenceAnchors = referenceAnchorService,
             ReferenceMaterialization = referenceMaterializationService,
+            ChapterIndex = referenceMaterializationService,
             ReferenceCorpus = referenceCorpusService,
             ReferenceAdvancedMaterials = referenceAdvancedMaterialService,
             ReferenceAdvancedMaterialPipeline = referenceAdvancedMaterialPipeline,
@@ -325,6 +334,7 @@ public sealed class DesktopAppRuntime : IAsyncDisposable
             ChapterCorpusCoverage = chapterCorpusCoverageService,
             Approvals = approvalCoordinator,
             Chat = chatService,
+            ChatTools = chatToolExecutor,
             AnalysisWorker = referenceCorpusAnalysisWorker,
             TechniqueVectorMaintenanceLoop = referenceCorpusTechniqueVectorMaintenanceLoop,
             MaterializationWorker = referenceMaterializationWorker,
@@ -357,6 +367,7 @@ public sealed class DesktopAppRuntime : IAsyncDisposable
                 }
                 finally
                 {
+                    EmbeddingClient.Dispose();
                     _operationGate.Dispose();
                 }
             }

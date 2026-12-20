@@ -98,9 +98,9 @@ internal static class CorpusWritingUsabilityStudyReport
         {
             using var document = JsonDocument.Parse(await File.ReadAllTextAsync(fixturePath, cancellationToken));
             ValidateJsonShape(document.RootElement);
-            fixture = JsonSerializer.Deserialize<CorpusWritingUsabilityStudyFixture>(
+            fixture = JsonSerializer.Deserialize(
                 document.RootElement.GetRawText(),
-                JsonOptions)
+                ReportingJsonContext.Default.CorpusWritingUsabilityStudyFixture)
                 ?? throw new InvalidDataException("Usability study fixture is empty.");
         }
         catch (JsonException exception)
@@ -113,7 +113,7 @@ internal static class CorpusWritingUsabilityStudyReport
         Directory.CreateDirectory(outputDirectory);
         await WriteAtomicallyAsync(
             Path.Combine(outputDirectory, "corpus-writing-usability-report.json"),
-            JsonSerializer.Serialize(report, JsonOptions),
+            JsonSerializer.Serialize(report, ReportingJsonContext.Default.CorpusWritingUsabilityStudyReportResult),
             cancellationToken);
         await WriteAtomicallyAsync(
             Path.Combine(outputDirectory, "corpus-writing-usability-report.md"),

@@ -25,6 +25,7 @@ namespace Novelist.IntegrationTests;
 /// 读者视角与偏好扩展搜索、布局宽度持久化、章节重命名与删除撤销（含细纲恢复）、
 /// 角色/地点/弧线/时间线/读者/偏好全量 CRUD 与关系边、三分区外壳及深浅色图表重绘。
 /// </summary>
+[Collection("AwAUI desktop")]
 public sealed class Wave3UxAndWorldIntegrationTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "novelist-wave3-" + Guid.NewGuid().ToString("N"));
@@ -135,7 +136,7 @@ public sealed class Wave3UxAndWorldIntegrationTests : IDisposable
             AssertChineseLabel(v, NovelistDisplayLabels.SplitProfileState(v));
         }
 
-        foreach (var v in new[] { ReferenceChapterSplitModes.Auto, ReferenceChapterSplitModes.Manual })
+        foreach (var v in ReferenceChapterSplitModes.All)
         {
             AssertChineseLabel(v, NovelistDisplayLabels.SplitMode(v));
         }
@@ -239,7 +240,7 @@ public sealed class Wave3UxAndWorldIntegrationTests : IDisposable
             CancellationToken.None);
         Assert.Contains(globalPrefRes.Results, r => r.Type == "preference" && r.Id == globalPref.Id);
 
-        var state = new AppState(runtime);
+        var state = HeadlessAppState.Create(runtime);
         state.ActiveNovelIdCell.Value = novel.Id;
 
         state.NavigateToEntity("reader", reader.Id);
@@ -277,7 +278,7 @@ public sealed class Wave3UxAndWorldIntegrationTests : IDisposable
             CancellationToken.None);
 
         // 1. 布局宽度持久化（含越界钳位）
-        var state = new AppState(runtime);
+        var state = HeadlessAppState.Create(runtime);
         await state.SaveLayoutWidthsAsync(310, 460);
         Assert.Equal(310, state.SidebarWidthCell.Value);
         Assert.Equal(460, state.ChatPanelWidthCell.Value);
@@ -422,8 +423,9 @@ public sealed class Wave3UxAndWorldIntegrationTests : IDisposable
         await runtime.Planning.CreateStoryArcAsync(
             novel.Id, new CreateStoryArcPayload("雾港主线", StoryArcTypes.Main, "核心调查", 5), CancellationToken.None);
 
-        var state = new AppState(runtime);
-        state.NovelsCell.Value = await runtime.Novels.GetNovelsAsync(CancellationToken.None);
+        var novels = await runtime.Novels.GetNovelsAsync(CancellationToken.None);
+        var state = HeadlessAppState.Create(runtime);
+        state.NovelsCell.Value = novels;
         state.ActiveNovelIdCell.Value = novel.Id;
         state.ViewModeCell.Value = RootViewMode.Workspace;
 

@@ -285,7 +285,7 @@ public static class ReferenceMaterializationQualityReport
         Directory.CreateDirectory(outputDirectory);
         var target = Path.Combine(outputDirectory, fileName);
         var temporary = target + ".tmp-" + Guid.NewGuid().ToString("N");
-        await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(report, JsonOptions) + Environment.NewLine, cancellationToken);
+        await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(report, ReportingJsonContext.Default.ReferenceMaterializationQualityReportResult) + Environment.NewLine, cancellationToken);
         File.Move(temporary, target, overwrite: true);
     }
 

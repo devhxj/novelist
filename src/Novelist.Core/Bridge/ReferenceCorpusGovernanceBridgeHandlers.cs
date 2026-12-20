@@ -33,7 +33,7 @@ private static void Register<T, TResult>(BridgeDispatcher dispatcher, string met
  {
  if (payload is null || payload.Value.ValueKind != JsonValueKind.Object || !payload.Value.TryGetProperty("args", out var args) || args.ValueKind != JsonValueKind.Array || args.GetArrayLength() == 0)
  throw Invalid();
- try { return JsonSerializer.Deserialize<T>(args[0].GetRawText(), BridgeJson.SerializerOptions) ?? throw Invalid(); }
+ try { return BridgePayloadJson.DeserializeObject<T>(args[0]) ?? throw Invalid(); }
  catch (JsonException) { throw Invalid(); }
  }
 

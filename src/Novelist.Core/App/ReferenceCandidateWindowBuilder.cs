@@ -366,7 +366,7 @@ public sealed class ReferenceCandidateWindowBuilder
     private static string HashText(string value) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
 
-    private enum ContextDependencyKind
+    internal enum ContextDependencyKind
     {
         None,
         Acknowledgement,
@@ -375,7 +375,7 @@ public sealed class ReferenceCandidateWindowBuilder
         ShortContext
     }
 
-    private readonly record struct ParagraphRange(int Start, int End, string? RuleRejectionCode = null);
+    internal readonly record struct ParagraphRange(int Start, int End, string? RuleRejectionCode = null);
 }
 
 public sealed record ReferenceCandidateChapterInput(

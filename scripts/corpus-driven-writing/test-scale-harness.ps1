@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference = "Stop"
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
 $hostProject = Join-Path $PSScriptRoot "CorpusHarnessHost/CorpusHarnessHost.csproj"
-$hostDll = Join-Path $PSScriptRoot "CorpusHarnessHost/bin/$Configuration/net10.0/Novelist.IntegrationTests.dll"
+$hostDll = Join-Path $PSScriptRoot "CorpusHarnessHost/bin/$Configuration/net11.0/Novelist.IntegrationTests.dll"
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) "novelist-scale-harness-$([Guid]::NewGuid().ToString('N'))"
 
 function Assert-True([bool]$Condition, [string]$Message) {

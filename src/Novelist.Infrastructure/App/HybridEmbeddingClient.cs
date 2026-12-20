@@ -2,21 +2,24 @@ using Novelist.Core.App;
 
 namespace Novelist.Infrastructure.App;
 
-public sealed class HybridEmbeddingClient : IEmbeddingClient
+public sealed class HybridEmbeddingClient : IEmbeddingClient, IDisposable
 {
     private const string ProviderTypeApi = "api";
     private const string ProviderTypeOnnx = "onnx";
 
     private readonly IEmbeddingClient _api;
     private readonly IEmbeddingClient _onnx;
+    private readonly LocalOnnxEmbeddingClient? _ownedOnnx;
 
     public HybridEmbeddingClient(
         IEmbeddingClient? api = null,
         IEmbeddingClient? onnx = null)
     {
         _api = api ?? new StandardEmbeddingClient();
-        _onnx = onnx ?? new LocalOnnxEmbeddingClient();
+        _onnx = onnx ?? (_ownedOnnx = new LocalOnnxEmbeddingClient());
     }
+
+    public void Dispose() => _ownedOnnx?.Dispose();
 
     public ValueTask<EmbeddingBatchResult> EmbedAsync(
         IReadOnlyList<string> inputs,

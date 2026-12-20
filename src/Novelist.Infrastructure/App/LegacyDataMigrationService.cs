@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Microsoft.Data.Sqlite;
 using Novelist.Contracts.App;
 using Novelist.Core.App;
@@ -32,11 +33,6 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         0x85, 0xce, 0x1c, 0x29, 0x3f, 0xa7, 0x80, 0xf4,
         0x2e, 0x9c, 0x17, 0xd5, 0x4a, 0x8e, 0xd2, 0x06
     ];
-
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true
-    };
 
     private readonly AppInitializationOptions _options;
     private readonly IVersionControlService _versionControl;
@@ -944,7 +940,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         }
 
         var encrypted = await File.ReadAllBytesAsync(source.LlmConfigPath, cancellationToken);
-        var legacy = JsonSerializer.Deserialize<LegacyLlmConfigDocument>(DecryptLlmConfig(encrypted), JsonOptions)
+        var legacy = JsonSerializer.Deserialize(DecryptLlmConfig(encrypted), LegacyJsonContext.Default.LegacyLlmConfig)
             ?? new LegacyLlmConfigDocument();
         var converted = new UserLlmConfigDocument();
         var skipped = 0;
@@ -1322,7 +1318,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         CancellationToken cancellationToken)
     {
         await using var stream = File.OpenRead(targetPath);
-        var store = await JsonSerializer.DeserializeAsync<NovelStoreDocument>(stream, JsonOptions, cancellationToken);
+        var store = await JsonSerializer.DeserializeAsync(stream, LegacyJsonContext.Default.LegacyNovelStore, cancellationToken);
         return store?.Items.Where(item => item.Id > 0).Select(item => item.Id).ToArray() ?? [];
     }
 
@@ -1331,10 +1327,37 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         return $"chapters/{number.ToString("D3", CultureInfo.InvariantCulture)}.md";
     }
 
-    private static async ValueTask WriteJsonAtomicAsync<T>(
-        string path,
-        T value,
-        CancellationToken cancellationToken)
+    private static ValueTask WriteJsonAtomicAsync(string path, NovelStoreDocument value, CancellationToken cancellationToken)
+ => WriteJsonAtomicCoreAsync(path, value, LegacyJsonContext.Default.LegacyNovelStore, cancellationToken);
+
+    private static ValueTask WriteJsonAtomicAsync(string path, AppSettingsPayload value, CancellationToken cancellationToken)
+    => WriteJsonAtomicCoreAsync(path, value, FileSystemJsonContext.Default.AppSettings, cancellationToken);
+
+    private static ValueTask WriteJsonAtomicAsync(string path, ChapterStoreDocument value, CancellationToken cancellationToken)
+    => WriteJsonAtomicCoreAsync(path, value, LegacyJsonContext.Default.LegacyChapterStore, cancellationToken);
+
+    private static ValueTask WriteJsonAtomicAsync(string path, PreferenceStoreDocument value, CancellationToken cancellationToken)
+    => WriteJsonAtomicCoreAsync(path, value, LegacyJsonContext.Default.LegacyPreferenceStore, cancellationToken);
+
+    private static ValueTask WriteJsonAtomicAsync(string path, WorldEntityStoreDocument value, CancellationToken cancellationToken)
+    => WriteJsonAtomicCoreAsync(path, value, LegacyJsonContext.Default.LegacyWorldEntityStore, cancellationToken);
+
+    private static ValueTask WriteJsonAtomicAsync(string path, PlanningStoreDocument value, CancellationToken cancellationToken)
+    => WriteJsonAtomicCoreAsync(path, value, LegacyJsonContext.Default.LegacyPlanningStore, cancellationToken);
+
+    private static ValueTask WriteJsonAtomicAsync(string path, ChatSessionStoreDocument value, CancellationToken cancellationToken)
+    => WriteJsonAtomicCoreAsync(path, value, LegacyJsonContext.Default.LegacyChatSessionStore, cancellationToken);
+
+    private static ValueTask WriteJsonAtomicAsync(string path, WritingLogDocument value, CancellationToken cancellationToken)
+    => WriteJsonAtomicCoreAsync(path, value, LegacyJsonContext.Default.LegacyWritingLog, cancellationToken);
+
+    private static ValueTask WriteJsonAtomicAsync(string path, MigrationManifest value, CancellationToken cancellationToken)
+    => WriteJsonAtomicCoreAsync(path, value, LegacyJsonContext.Default.LegacyMigrationManifest, cancellationToken);
+    private static async ValueTask WriteJsonAtomicCoreAsync<T>(
+    string path,
+    T value,
+    JsonTypeInfo<T> typeInfo,
+    CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temp = $"{path}.{Guid.NewGuid():N}.tmp";
@@ -1342,7 +1365,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         {
             await using (var stream = File.Create(temp))
             {
-                await JsonSerializer.SerializeAsync(stream, value, JsonOptions, cancellationToken);
+                await JsonSerializer.SerializeAsync(stream, value, typeInfo, cancellationToken);
             }
 
             File.Move(temp, path, overwrite: true);
@@ -1370,7 +1393,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var plain = JsonSerializer.SerializeToUtf8Bytes(config, JsonOptions);
+        var plain = JsonSerializer.SerializeToUtf8Bytes(config, LegacyJsonContext.Default.LegacyUserLlmConfig);
         var encrypted = EncryptLlmConfig(plain);
         var temp = $"{path}.{Guid.NewGuid():N}.tmp";
         try
@@ -1827,7 +1850,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         return sanitized.Length <= 2_000 ? sanitized : sanitized[..2_000];
     }
 
-    private sealed record LegacySource(
+    internal sealed record LegacySource(
         string ConfigDirectory,
         string DataDirectory,
         string? DatabasePath,
@@ -1835,7 +1858,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         string? SkillsDirectory,
         string? LlmConfigPath);
 
-    private sealed class MigrationImportState
+    internal sealed class MigrationImportState
     {
         public SortedSet<long> NovelIds { get; } = [];
 
@@ -1848,7 +1871,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         public HashSet<long> StoryArcIds { get; } = [];
     }
 
-    private sealed class CopyResult
+    internal sealed class CopyResult
     {
         public int Copied { get; set; }
 
@@ -1857,7 +1880,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         public List<string> Warnings { get; } = [];
     }
 
-    private sealed class Row : Dictionary<string, object?>
+    internal sealed class Row : Dictionary<string, object?>
     {
         public Row()
             : base(StringComparer.OrdinalIgnoreCase)
@@ -1865,7 +1888,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         }
     }
 
-    private sealed class MigrationManifest
+    internal sealed class MigrationManifest
     {
         [JsonPropertyName("schema_version")]
         public int SchemaVersion { get; set; } = 1;
@@ -1897,7 +1920,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         public string? Error { get; set; }
     }
 
-    private sealed class MigrationSourceManifest
+    internal sealed class MigrationSourceManifest
     {
         [JsonPropertyName("config_directory")]
         public string? ConfigDirectory { get; set; }
@@ -1918,7 +1941,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         public string? LlmConfigPath { get; set; }
     }
 
-    private sealed class MigrationTargetManifest
+    internal sealed class MigrationTargetManifest
     {
         [JsonPropertyName("data_directory")]
         public string? DataDirectory { get; set; }
@@ -1927,7 +1950,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         public string? ManifestPath { get; set; }
     }
 
-    private sealed class MigrationOperation
+    internal sealed class MigrationOperation
     {
         [JsonPropertyName("name")]
         public string Name { get; set; } = string.Empty;
@@ -1964,7 +1987,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         public string? Error { get; set; }
     }
 
-    private sealed class NovelStoreDocument
+    internal sealed class NovelStoreDocument
     {
         [JsonPropertyName("version")]
         public int Version { get; set; } = 1;
@@ -1976,7 +1999,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         public List<NovelPayload> Items { get; set; } = [];
     }
 
-    private sealed class ChapterStoreDocument
+    internal sealed class ChapterStoreDocument
     {
         [JsonPropertyName("version")]
         public int Version { get; set; } = 1;
@@ -1988,7 +2011,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         public List<ChapterPayload> Items { get; set; } = [];
     }
 
-    private sealed class PreferenceStoreDocument
+    internal sealed class PreferenceStoreDocument
     {
         [JsonPropertyName("version")]
         public int Version { get; set; } = 1;
@@ -2000,7 +2023,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         public List<PreferenceItemPayload> Items { get; set; } = [];
     }
 
-    private sealed class WorldEntityStoreDocument
+    internal sealed class WorldEntityStoreDocument
     {
         [JsonPropertyName("version")]
         public int Version { get; set; } = 1;
@@ -2030,7 +2053,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         public List<LocationRelationPayload> LocationRelations { get; set; } = [];
     }
 
-    private sealed class PlanningStoreDocument
+    internal sealed class PlanningStoreDocument
     {
         [JsonPropertyName("version")]
         public int Version { get; set; } = 1;
@@ -2063,7 +2086,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         public List<ReaderPerspectivePayload> ReaderPerspectives { get; set; } = [];
     }
 
-    private sealed class ChatSessionStoreDocument
+    internal sealed class ChatSessionStoreDocument
     {
         [JsonPropertyName("version")]
         public int Version { get; set; } = 1;
@@ -2078,7 +2101,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         public List<ChatMessageDocument> Messages { get; set; } = [];
     }
 
-    private sealed class ChatSessionDocument
+    internal sealed class ChatSessionDocument
     {
         [JsonPropertyName("session_id")]
         public string SessionId { get; set; } = string.Empty;
@@ -2120,7 +2143,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         public DateTimeOffset UpdatedAt { get; set; }
     }
 
-    private sealed class ChatMessageDocument
+    internal sealed class ChatMessageDocument
     {
         [JsonPropertyName("id")]
         public long Id { get; set; }
@@ -2168,7 +2191,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         public DateTimeOffset CreatedAt { get; set; }
     }
 
-    private sealed class WritingLogDocument
+    internal sealed class WritingLogDocument
     {
         [JsonPropertyName("version")]
         public int Version { get; set; } = 1;
@@ -2180,7 +2203,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         public List<WritingLogRecord> Items { get; set; } = [];
     }
 
-    private sealed class WritingLogRecord
+    internal sealed class WritingLogRecord
     {
         [JsonPropertyName("id")]
         public long Id { get; set; }
@@ -2201,13 +2224,13 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         public DateTimeOffset CreatedAt { get; set; }
     }
 
-    private sealed class LegacyLlmConfigDocument
+    internal sealed class LegacyLlmConfigDocument
     {
         [JsonPropertyName("providers")]
         public List<LegacyProviderDocument> Providers { get; set; } = [];
     }
 
-    private sealed class LegacyProviderDocument
+    internal sealed class LegacyProviderDocument
     {
         [JsonPropertyName("name")]
         public string Name { get; set; } = string.Empty;
@@ -2228,7 +2251,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         public string DisplayName { get; set; } = string.Empty;
     }
 
-    private sealed class LegacyModelInfoDocument
+    internal sealed class LegacyModelInfoDocument
     {
         [JsonPropertyName("id")]
         public string Id { get; set; } = string.Empty;
@@ -2252,13 +2275,13 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         public bool SupportsVision { get; set; }
     }
 
-    private sealed class UserLlmConfigDocument
+    internal sealed class UserLlmConfigDocument
     {
         [JsonPropertyName("providers")]
         public List<UserProviderDocument> Providers { get; set; } = [];
     }
 
-    private sealed class UserProviderDocument
+    internal sealed class UserProviderDocument
     {
         [JsonPropertyName("key")]
         public string Key { get; set; } = string.Empty;

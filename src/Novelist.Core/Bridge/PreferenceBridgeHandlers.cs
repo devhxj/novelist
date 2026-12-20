@@ -48,7 +48,7 @@ public static class PreferenceBridgeHandlers
 
         try
         {
-            return JsonSerializer.Deserialize<T>(value.GetRawText(), BridgeJson.SerializerOptions)
+            return BridgePayloadJson.DeserializeObject<T>(value)
                 ?? throw Invalid(argumentName, "Value must not be null.");
         }
         catch (JsonException)

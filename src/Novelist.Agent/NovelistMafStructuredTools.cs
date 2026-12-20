@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Microsoft.Extensions.AI;
 using Novelist.Contracts.App;
 using Novelist.Contracts.Bridge;
@@ -27,7 +28,7 @@ public sealed partial class NovelistMafToolRegistry
         structured.AddAvailableTools(tools);
     }
 
-    private sealed class StructuredMafTools
+    internal sealed class StructuredMafTools
     {
         private const string GetChapterListToolName = "get_chapter_list";
         private const string GetPreferencesToolName = "get_preferences";
@@ -1002,7 +1003,7 @@ public sealed partial class NovelistMafToolRegistry
                 var impact = new Dictionary<string, int>();
                 if (childCount > 0) impact["child_locations"] = childCount;
                 if (relationCount > 0) impact["location_relations"] = relationCount;
-                throw new InvalidOperationException($"地点“{location.Name}”存在关联数据，请先处理后再删除。impact={JsonSerializer.Serialize(impact, BridgeJson.SerializerOptions)}");
+                throw new InvalidOperationException($"地点“{location.Name}”存在关联数据，请先处理后再删除。impact={JsonSerializer.Serialize(impact, (JsonTypeInfo<Dictionary<string, int>>)_serializerOptions.GetTypeInfo(typeof(Dictionary<string, int>)))}");
             }
 
             var meta = new Dictionary<string, object?> { ["id"] = location.Id, ["name"] = location.Name, ["type"] = "location" };
@@ -1136,7 +1137,7 @@ public sealed partial class NovelistMafToolRegistry
                     ["id"] = id,
                     ["deleted"] = deleted
                 },
-                BridgeJson.SerializerOptions);
+                (JsonTypeInfo<Dictionary<string, object?>>)_serializerOptions.GetTypeInfo(typeof(Dictionary<string, object?>)));
             var result = await _approvals.RequestApprovalAsync(
                 new ToolApprovalRequestPayload(
                     _context.SessionId,
@@ -1298,6 +1299,16 @@ public sealed partial class NovelistMafToolRegistry
             return string.IsNullOrEmpty(value);
         }
 
+        private static string SerializeJsonValue(object? value)
+        {
+            return value switch
+            {
+                JsonElement element => JsonSerializer.Serialize(element, AgentJsonContext.Default.JsonElement),
+                string text => JsonSerializer.Serialize(text, AgentJsonContext.Default.String),
+                _ => JsonSerializer.Serialize(value, AgentJsonContext.Default.Object)
+            };
+        }
+
         private static object? ParseJsonField(string raw)
         {
             if (string.IsNullOrWhiteSpace(raw))
@@ -1409,8 +1420,8 @@ public sealed partial class NovelistMafToolRegistry
             if (!string.IsNullOrWhiteSpace(location.LocationType)) parts.Add($"- 类型：{location.LocationType}");
             if (!string.IsNullOrWhiteSpace(parentName)) parts.Add($"- 父地点：{parentName}");
             if (!string.IsNullOrWhiteSpace(location.Description)) parts.Add($"- 描述：{location.Description}");
-            if (ParseJsonField(location.DetailJson) is { } detail) parts.Add($"- 结构化信息：{JsonSerializer.Serialize(detail, BridgeJson.SerializerOptions)}");
-            if (ParseJsonField(location.Tags) is { } tags) parts.Add($"- 标签：{JsonSerializer.Serialize(tags, BridgeJson.SerializerOptions)}");
+            if (ParseJsonField(location.DetailJson) is { } detail) parts.Add($"- 结构化信息：{SerializeJsonValue(detail)}");
+            if (ParseJsonField(location.Tags) is { } tags) parts.Add($"- 标签：{SerializeJsonValue(tags)}");
 
             if (children.Count > 0)
             {
@@ -1680,37 +1691,37 @@ public sealed partial class NovelistMafToolRegistry
             return new string('*', Math.Min(importance, 5));
         }
 
-        private sealed record BatchIdsResult(
+        internal sealed record BatchIdsResult(
             [property: JsonPropertyName("ids")] IReadOnlyList<long> Ids,
             [property: JsonPropertyName("count")] int Count);
 
-        private sealed record IdResult([property: JsonPropertyName("id")] long Id);
+        internal sealed record IdResult([property: JsonPropertyName("id")] long Id);
 
-        private sealed record IdActionResult(
+        internal sealed record IdActionResult(
             [property: JsonPropertyName("id")] long Id,
             [property: JsonPropertyName("action")] string Action);
 
-        private sealed record PreferenceIdResult([property: JsonPropertyName("preference_id")] long PreferenceId);
+        internal sealed record PreferenceIdResult([property: JsonPropertyName("preference_id")] long PreferenceId);
 
-        private sealed record ScopeResult([property: JsonPropertyName("scope")] string Scope);
+        internal sealed record ScopeResult([property: JsonPropertyName("scope")] string Scope);
 
-        private sealed record ReaderPerspectiveUpdateResult(
+        internal sealed record ReaderPerspectiveUpdateResult(
             [property: JsonPropertyName("id")] long Id,
             [property: JsonPropertyName("revealed_chapter")] int RevealedChapter);
 
-        private sealed record ContentResult([property: JsonPropertyName("content")] string Content);
+        internal sealed record ContentResult([property: JsonPropertyName("content")] string Content);
 
-        private sealed record ContentWithCountsResult(
+        internal sealed record ContentWithCountsResult(
             [property: JsonPropertyName("content")] string Content,
             [property: JsonPropertyName("counts")] IReadOnlyDictionary<string, int> Counts);
 
-        private sealed record DeleteRecordResult(
+        internal sealed record DeleteRecordResult(
             [property: JsonPropertyName("deleted")] IReadOnlyDictionary<string, object?> Deleted,
             [property: JsonPropertyName("feedback")]
             [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
             string? Feedback);
 
-        private sealed record ChapterListItem(
+        internal sealed record ChapterListItem(
             [property: JsonPropertyName("id")] long Id,
             [property: JsonPropertyName("chapter_number")] int ChapterNumber,
             [property: JsonPropertyName("title")] string Title,
@@ -1719,32 +1730,32 @@ public sealed partial class NovelistMafToolRegistry
             [property: JsonPropertyName("created_at")] DateTimeOffset CreatedAt,
             [property: JsonPropertyName("updated_at")] DateTimeOffset UpdatedAt);
 
-        private sealed record CharacterToolItemResult(
+        internal sealed record CharacterToolItemResult(
             [property: JsonPropertyName("id")] long Id,
             [property: JsonPropertyName("name")] string Name,
             [property: JsonPropertyName("description")] string Description,
             [property: JsonPropertyName("personality")] object? Personality,
             [property: JsonPropertyName("abilities")] object? Abilities);
 
-        private sealed record LocationListItem(
+        internal sealed record LocationListItem(
             [property: JsonPropertyName("id")] long Id,
             [property: JsonPropertyName("name")] string Name,
             [property: JsonPropertyName("location_type")] string LocationType,
             [property: JsonPropertyName("description")] string Description,
             [property: JsonPropertyName("tags")] object? Tags);
 
-        private sealed record CreatePreferenceItem(
+        internal sealed record CreatePreferenceItem(
             [property: JsonPropertyName("is_global")] bool IsGlobal,
             [property: JsonPropertyName("category")] string Category,
             [property: JsonPropertyName("content")] string Content);
 
-        private sealed record CreateCharacterItem(
+        internal sealed record CreateCharacterItem(
             [property: JsonPropertyName("name")] string Name,
             [property: JsonPropertyName("description")] string? Description,
             [property: JsonPropertyName("personality")] string? Personality,
             [property: JsonPropertyName("abilities")] string? Abilities);
 
-        private sealed record CreateLocationItem(
+        internal sealed record CreateLocationItem(
             [property: JsonPropertyName("name")] string Name,
             [property: JsonPropertyName("location_type")] string? LocationType,
             [property: JsonPropertyName("description")] string? Description,
@@ -1752,13 +1763,13 @@ public sealed partial class NovelistMafToolRegistry
             [property: JsonPropertyName("tags")] string? Tags,
             [property: JsonPropertyName("parent_location_id")] long? ParentLocationId);
 
-        private sealed record CreateLocationRelationItem(
+        internal sealed record CreateLocationRelationItem(
             [property: JsonPropertyName("location_a_id")] long LocationAId,
             [property: JsonPropertyName("location_b_id")] long LocationBId,
             [property: JsonPropertyName("relation_type")] string RelationType,
             [property: JsonPropertyName("description")] string? Description);
 
-        private sealed record CreateTimelineEntryItem(
+        internal sealed record CreateTimelineEntryItem(
             [property: JsonPropertyName("category")] string Category,
             [property: JsonPropertyName("title")] string Title,
             [property: JsonPropertyName("content")] string? Content,
@@ -1768,19 +1779,19 @@ public sealed partial class NovelistMafToolRegistry
             [property: JsonPropertyName("source_chapter_id")] long SourceChapterId,
             [property: JsonPropertyName("source")] string? Source);
 
-        private sealed record CreateStoryArcItem(
+        internal sealed record CreateStoryArcItem(
             [property: JsonPropertyName("name")] string Name,
             [property: JsonPropertyName("arc_type")] string ArcType,
             [property: JsonPropertyName("description")] string? Description,
             [property: JsonPropertyName("importance")] int Importance);
 
-        private sealed record CreateArcNodeItem(
+        internal sealed record CreateArcNodeItem(
             [property: JsonPropertyName("arc_id")] long ArcId,
             [property: JsonPropertyName("title")] string Title,
             [property: JsonPropertyName("description")] string? Description,
             [property: JsonPropertyName("target_chapter")] int TargetChapter);
 
-        private sealed record CreateReaderPerspectiveEntryItem(
+        internal sealed record CreateReaderPerspectiveEntryItem(
             [property: JsonPropertyName("type")] string Type,
             [property: JsonPropertyName("content")] string Content,
             [property: JsonPropertyName("planted_chapter")] int PlantedChapter,

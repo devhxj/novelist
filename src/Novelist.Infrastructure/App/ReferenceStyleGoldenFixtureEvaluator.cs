@@ -4,7 +4,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Novelist.Contracts.App;
-using Novelist.Contracts.Bridge;
 
 namespace Novelist.Infrastructure.App;
 
@@ -12,11 +11,6 @@ internal static class ReferenceStyleGoldenFixtureEvaluator
 {
     public const string FixtureSchemaVersion = "reference-style-golden-fixtures-v1";
     public const string ReportSchemaVersion = "reference-style-golden-evaluation-v1";
-
-    private static readonly JsonSerializerOptions JsonOptions = new(BridgeJson.SerializerOptions)
-    {
-        WriteIndented = true
-    };
 
     private static readonly IReadOnlyList<string> RequiredCategories =
     [
@@ -55,7 +49,7 @@ internal static class ReferenceStyleGoldenFixtureEvaluator
         }
 
         var json = await File.ReadAllTextAsync(fixturePath, cancellationToken).ConfigureAwait(false);
-        var document = JsonSerializer.Deserialize<ReferenceStyleGoldenFixtureDocument>(json, BridgeJson.SerializerOptions)
+        var document = JsonSerializer.Deserialize(json, ReferenceStyleJsonContext.Default.GoldenFixtureDocument)
             ?? throw new InvalidDataException("Reference style golden fixture file is empty.");
 
         ValidateDocumentShape(document);
@@ -78,7 +72,7 @@ internal static class ReferenceStyleGoldenFixtureEvaluator
             results,
             []);
 
-        var jsonReport = JsonSerializer.Serialize(report, JsonOptions);
+        var jsonReport = JsonSerializer.Serialize(report, ReferenceStyleJsonContext.Indented.ReferenceStyleGoldenEvaluationReport);
         var markdownReport = BuildMarkdownReport(report);
         EnsureNoSensitiveTextLeak(document, jsonReport, markdownReport);
 
@@ -576,7 +570,7 @@ internal static class ReferenceStyleGoldenFixtureEvaluator
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
     }
 
-    private sealed class ReferenceStyleGoldenFixtureDocument
+    internal sealed class ReferenceStyleGoldenFixtureDocument
     {
         [JsonPropertyName("schema_version")]
         public string? SchemaVersion { get; init; }
@@ -588,7 +582,7 @@ internal static class ReferenceStyleGoldenFixtureEvaluator
         public List<string>? LeakSentinels { get; init; }
     }
 
-    private sealed class ReferenceStyleGoldenFixtureSpec
+    internal sealed class ReferenceStyleGoldenFixtureSpec
     {
         [JsonPropertyName("fixture_id")]
         public string? FixtureId { get; init; }
@@ -612,7 +606,7 @@ internal static class ReferenceStyleGoldenFixtureEvaluator
         public ReferenceStyleGoldenCandidateSpec? Candidate { get; init; }
     }
 
-    private sealed class ReferenceStyleGoldenMaterialSpec
+    internal sealed class ReferenceStyleGoldenMaterialSpec
     {
         [JsonPropertyName("material_id")]
         public string? MaterialId { get; init; }
@@ -666,7 +660,7 @@ internal static class ReferenceStyleGoldenFixtureEvaluator
         public string? TextHash { get; init; }
     }
 
-    private sealed class ReferenceStyleGoldenNumericRangeSpec
+    internal sealed class ReferenceStyleGoldenNumericRangeSpec
     {
         [JsonPropertyName("feature_key")]
         public string? FeatureKey { get; init; }
@@ -678,7 +672,7 @@ internal static class ReferenceStyleGoldenFixtureEvaluator
         public double Max { get; init; }
     }
 
-    private sealed class ReferenceStyleGoldenAdvancedLabelSpec
+    internal sealed class ReferenceStyleGoldenAdvancedLabelSpec
     {
         [JsonPropertyName("feature_key")]
         public string? FeatureKey { get; init; }
@@ -687,7 +681,7 @@ internal static class ReferenceStyleGoldenFixtureEvaluator
         public string? Label { get; init; }
     }
 
-    private sealed class ReferenceStyleGoldenCandidateSpec
+    internal sealed class ReferenceStyleGoldenCandidateSpec
     {
         [JsonPropertyName("candidate_id")]
         public string? CandidateId { get; init; }
@@ -699,7 +693,7 @@ internal static class ReferenceStyleGoldenFixtureEvaluator
         public List<ReferenceStyleGoldenRubricScoreSpec>? RubricScores { get; init; }
     }
 
-    private sealed class ReferenceStyleGoldenRubricScoreSpec
+    internal sealed class ReferenceStyleGoldenRubricScoreSpec
     {
         [JsonPropertyName("dimension")]
         public string? Dimension { get; init; }

@@ -186,9 +186,11 @@ public sealed class NovelImportRecoveryServiceTests : IDisposable
         Assert.Empty(result.BlockedRuns);
 
         Assert.Equal(0, await CountRagIndexRowsAsync(options, partialNovel.Id));
+        Assert.Equal(0, await CountRagProfileRowsAsync(options, partialNovel.Id));
         Assert.Equal(0, await CountRagChunkRowsAsync(options, partialNovel.Id));
         Assert.False(await RagVectorTableExistsAsync(options, partialNovel.Id));
         Assert.Equal(1, await CountRagIndexRowsAsync(options, survivorNovel.Id));
+        Assert.Equal(1, await CountRagProfileRowsAsync(options, survivorNovel.Id));
         Assert.Equal(1, await CountRagChunkRowsAsync(options, survivorNovel.Id));
         Assert.True(await RagVectorTableExistsAsync(options, survivorNovel.Id));
 
@@ -491,6 +493,7 @@ public sealed class NovelImportRecoveryServiceTests : IDisposable
               last_error TEXT NOT NULL,
               updated_at TEXT NOT NULL
             );
+            CREATE TABLE rag_embedding_profiles (novel_id INTEGER PRIMARY KEY, profile_hash TEXT NOT NULL);
             CREATE TABLE rag_chunks (
               chunk_id TEXT PRIMARY KEY,
               novel_id INTEGER NOT NULL,
@@ -584,6 +587,7 @@ public sealed class NovelImportRecoveryServiceTests : IDisposable
               (novel_id, provider_key, model_id, dimensions, chunker_version, status, chunk_count, vector_table, last_error, updated_at)
             VALUES
               ($novel_id, 'custom', 'embed-v1', 3, 'paragraph-v1', $status, 1, $vector_table, 'pending import state', $updated_at);
+            INSERT INTO rag_embedding_profiles VALUES ($novel_id, 'profile');
             INSERT INTO rag_chunks
               (chunk_id, novel_id, chapter_number, chunk_type, chunk_index, start_position, content, content_hash, file_path, title)
             VALUES
@@ -640,6 +644,13 @@ public sealed class NovelImportRecoveryServiceTests : IDisposable
             Path.Combine(options.DefaultDataDirectory, "rag", "index.sqlite"),
             "SELECT COUNT(*) FROM rag_index_state WHERE novel_id = $novel_id;",
             novelId);
+    }
+
+    private static async ValueTask<int> CountRagProfileRowsAsync(AppInitializationOptions options, long novelId)
+    {
+        return await CountRowsAsync(
+            Path.Combine(options.DefaultDataDirectory, "rag", "index.sqlite"),
+            "SELECT COUNT(*) FROM rag_embedding_profiles WHERE novel_id = $novel_id;", novelId);
     }
 
     private static async ValueTask<int> CountRagChunkRowsAsync(AppInitializationOptions options, long novelId)

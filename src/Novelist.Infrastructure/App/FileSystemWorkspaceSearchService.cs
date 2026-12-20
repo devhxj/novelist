@@ -186,6 +186,9 @@ public sealed class FileSystemWorkspaceSearchService : IWorkspaceSearchService
         try
         {
             hits = await _semanticSearch.SearchAsync(novelId, query, RagTopK, cancellationToken);
+            if (hits.Count == 0 && await _ragIndex.GetIndexStateAsync(novelId, cancellationToken)
+                is { Status: "stale" or "failed" or "missing_config" })
+                return ([], true);
         }
         catch (OperationCanceledException)
         {

@@ -151,7 +151,7 @@ public sealed class BridgeOperationGate
         waiter.Completion.TrySetResult();
     }
 
-    private sealed class Releaser(BridgeOperationGate owner, BridgeOperationAccess access) : IAsyncDisposable
+    internal sealed class Releaser(BridgeOperationGate owner, BridgeOperationAccess access) : IAsyncDisposable
     {
         private BridgeOperationGate? _owner = owner;
 
@@ -162,7 +162,7 @@ public sealed class BridgeOperationGate
         }
     }
 
-    private sealed class Waiter(BridgeOperationAccess access, CancellationToken cancellationToken)
+    internal sealed class Waiter(BridgeOperationAccess access, CancellationToken cancellationToken)
     {
         private CancellationTokenRegistration _cancellationRegistration;
 

@@ -107,7 +107,7 @@ public sealed class ReferenceMaterializationScaleTests : IDisposable
         var result = new List<ScaleSource>();
         for (var index = 0; index < 2; index++)
         {
-            var source = BuildMarkdownSource(characterCount / 2, index + 1);
+            var (source, headings) = BuildMarkdownSource(characterCount / 2, index + 1);
             var sourcePath = Path.Combine(sourcesDirectory, $"materialization-scale-{index + 1}.md");
             await File.WriteAllTextAsync(sourcePath, source);
             var anchor = await anchors.CreateAnchorAsync(
@@ -119,10 +119,8 @@ public sealed class ReferenceMaterializationScaleTests : IDisposable
                     "markdown",
                     "user_provided"),
                 CancellationToken.None);
-            var splitter = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-            var profile = await splitter.PreviewChapterSplitAsync(
-                new PreviewReferenceChapterSplitPayload(novel.Id, anchor.AnchorId, "# {title}"),
-                CancellationToken.None);
+            var splitter = new SqliteReferenceMaterializationService(options);
+            var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, headings);
             profile = await splitter.ConfirmChapterSplitAsync(
                 new ConfirmReferenceChapterSplitPayload(novel.Id, anchor.AnchorId, profile.SplitProfileId),
                 CancellationToken.None);
@@ -132,20 +130,20 @@ public sealed class ReferenceMaterializationScaleTests : IDisposable
         return result;
     }
 
-    private static string BuildMarkdownSource(int minimumCharacters, int sourceNumber)
+    private static (string Source, int[] Headings) BuildMarkdownSource(int minimumCharacters, int sourceNumber)
     {
         var paragraph = $"人物{sourceNumber}望着窗外" + new string('叙', 820) + "。";
         var builder = new System.Text.StringBuilder();
-        var chapter = 1;
+        var headings = new List<int>();
         while (builder.Length < minimumCharacters)
         {
-            builder.Append("# 第").Append(chapter).Append("章\n\n");
+            headings.Add(1 + 6 * headings.Count);
+            builder.Append("# 第").Append(headings.Count).Append("章\n\n");
             builder.Append(paragraph).Append("\n\n");
             builder.Append(paragraph).Append("\n\n");
-            chapter++;
         }
 
-        return builder.ToString();
+        return (builder.ToString(), headings.ToArray());
     }
 
     private static ReferenceMaterializationRunSeed CreateSeed(long anchorId, string profileId) =>
@@ -251,13 +249,6 @@ public sealed class ReferenceMaterializationScaleTests : IDisposable
             Environment.GetEnvironmentVariable("NOVELIST_ENFORCE_MATERIALIZATION_SCALE_THROUGHPUT"),
             "1",
             StringComparison.Ordinal);
-
-    private sealed class EmptyChapterSplitAnalyzer : IReferenceChapterSplitAnalyzer
-    {
-        public ValueTask<ReferenceChapterSplitModelResult> AnalyzeAsync(
-            ReferenceChapterSplitModelRequest input,
-            CancellationToken cancellationToken) => ValueTask.FromResult(ReferenceChapterSplitModelResult.Empty);
-    }
 
     private sealed class ScaleQualifier : IReferenceMaterializationQualifier
     {

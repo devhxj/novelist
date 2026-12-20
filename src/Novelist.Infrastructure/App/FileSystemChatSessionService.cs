@@ -10,7 +10,7 @@ using Novelist.Core.Bridge;
 
 namespace Novelist.Infrastructure.App;
 
-public sealed class FileSystemChatSessionService : IChatSessionService, ISubagentRunner
+public sealed partial class FileSystemChatSessionService : IChatSessionService, ISubagentRunner
 {
     private const int MaxSessionIdLength = 512;
     private const int MaxMessageLength = 200_000;
@@ -25,11 +25,6 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
     private const double AutoCompressionUsageRatio = 80.0;
     private const int MaxRetainedUserMessagesAfterCompression = 15;
     private const int MinRetainedConversationTurnsAfterCompression = 4;
-
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true
-    };
 
     private static readonly Lazy<IReadOnlyList<ParsedSkillDocument>> BuiltinSkills = new(SkillDocuments.LoadBuiltin);
 
@@ -74,7 +69,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
         - read：读取 chapters/NNN.md、outlines/NNN.md、novelist.md、小说级/user/builtin skills。
         - edit：经用户审批后写入章节、大纲、novelist.md 或可编辑 skill。
         - search_story_memory：在已构建的 RAG 记忆中检索章节片段。
-        - run_subagent：启动 memory/review 子 Agent，获取专项检索报告或审稿报告。
+        - run_subagent：启动 memory/review 子 Agent，获取专项检索报告或审稿报告。作者明确要求先查跨章记忆再审稿时可用 memory_review 串行执行两项任务。
 
         【访谈模式与选择题】
 
@@ -207,6 +202,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
     private readonly IAppSettingsService _settings;
     private readonly ILlmConfigurationService _llm;
     private readonly IChatCompletionClient _completion;
+    private readonly IChatAgentRunner _agentRunner;
     private readonly IBridgeEventSink _events;
     private readonly IApprovalCoordinator? _approvals;
     private readonly IChatToolExecutor? _toolExecutor;
@@ -225,6 +221,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
         IAppSettingsService settings,
         ILlmConfigurationService llm,
         IChatCompletionClient completion,
+        IChatAgentRunner agentRunner,
         IBridgeEventSink? events = null,
         IApprovalCoordinator? approvals = null,
         IChatToolExecutor? toolExecutor = null,
@@ -240,6 +237,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
         _settings = settings;
         _llm = llm;
         _completion = completion;
+        _agentRunner = agentRunner ?? throw new ArgumentNullException(nameof(agentRunner));
         _events = events ?? new NullBridgeEventSink();
         _approvals = approvals;
         _toolExecutor = toolExecutor;
@@ -381,14 +379,20 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
         int turnId;
         IReadOnlyList<ChatCompletionMessage> apiMessages;
         JsonElement? previousUsage;
+        using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var active = new ActiveChatOperation(linkedCancellation);
 
         await _mutex.WaitAsync(cancellationToken);
         try
         {
             var store = await LoadOrCreateAsync(cancellationToken);
             var existingSession = FindSession(store, normalized.SessionId);
+            if (existingSession is not null && existingSession.NovelId != normalized.NovelId)
+                throw new BridgeRequestException(BridgeErrorCodes.ValidationError, "会话不属于当前作品。", retryable: false);
             isNew = existingSession is null;
             session = existingSession ?? CreateSession(normalized);
+            if (_activeChats.ContainsKey(session.SessionId))
+                throw new BridgeRequestException(BridgeErrorCodes.ValidationError, "此会话仍在运行，请等待完成或先停止。", retryable: false);
             if (isNew)
             {
                 store.Sessions.Add(session);
@@ -489,7 +493,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
                     toFrontend: true,
                     eventType: "corpus_usage",
                     agentType: "main",
-                    extraMetadata: JsonSerializer.Serialize(new Dictionary<string, object?>
+                    extraMetadata: AotJson.Serialize(new Dictionary<string, object?>
                     {
                         ["automatic"] = true,
                         ["chapter_number"] = normalized.ChapterNumber,
@@ -504,7 +508,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
                             ["text_preview"] = item.TextPreview,
                             ["tags"] = item.Tags
                         }).ToArray() ?? []
-                    }, BridgeJson.SerializerOptions)));
+                    })));
             }
 
             apiMessages = store.Messages
@@ -518,55 +522,41 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
 
             previousUsage = ParseUsage(session.UsageJson);
             await SaveAsync(store, cancellationToken);
+            _activeChats[session.SessionId] = active;
         }
         finally
         {
             _mutex.Release();
         }
 
-        if (isNew)
-        {
-            await _events.EmitAsync("chat:session_created", ToSessionDetailPayload(session), cancellationToken);
-        }
-
-        await _settings.SetLastSessionAsync(session.SessionId, cancellationToken);
-        await CommitUserChangesAtTurnStartAsync(
-            normalized.NovelId,
-            turnId,
-            session.SessionId,
-            cancellationToken);
-
-        using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var active = new ActiveChatOperation(linkedCancellation);
-        RegisterActiveChat(session.SessionId, active);
-
         var finalText = string.Empty;
-        JsonElement? usage = null;
         var seq = 0;
-        var loopMessages = apiMessages.ToList();
-        var toolDefinitions = _toolExecutor?.GetToolDefinitions(normalized.NovelId) ?? [];
         var autoCompressedThisTurn = false;
 
         try
         {
+            if (isNew)
+                await _events.EmitAsync("chat:session_created", ToSessionDetailPayload(session), linkedCancellation.Token);
+            await _settings.SetLastSessionAsync(session.SessionId, linkedCancellation.Token);
+            await CommitUserChangesAtTurnStartAsync(normalized.NovelId, turnId, session.SessionId, linkedCancellation.Token);
             await _events.EmitAsync(
                 "chat:started",
-                new { session_id = session.SessionId, turn_id = turnId },
+                new ChatStartedEventPayload(session.SessionId, turnId) { RequestId = normalized.RequestId },
                 linkedCancellation.Token);
 
             if (corpusInjection is not null)
             {
                 seq = await EmitToolEventAsync(
-                    turnId,
+                    session.SessionId, turnId,
                     seq,
                     new ChatToolCall(
                         Id: $"corpus-injection-{turnId}",
                         Name: "corpus_injection",
-                        ArgumentsJson: JsonSerializer.Serialize(new Dictionary<string, object?>
+                        ArgumentsJson: AotJson.Serialize(new Dictionary<string, object?>
                         {
                             ["query"] = corpusInjection.Query,
                             ["automatic"] = true
-                        }, BridgeJson.SerializerOptions)),
+                        })),
                     phase: "completed",
                     args: null,
                     success: true,
@@ -593,15 +583,15 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
             else if (corpusInjectionError is not null)
             {
                 seq = await EmitToolEventAsync(
-                    turnId,
+                    session.SessionId, turnId,
                     seq,
                     new ChatToolCall(
                         Id: $"corpus-injection-{turnId}",
                         Name: "corpus_injection",
-                        ArgumentsJson: JsonSerializer.Serialize(new Dictionary<string, object?>
+                        ArgumentsJson: AotJson.Serialize(new Dictionary<string, object?>
                         {
                             ["automatic"] = true
-                        }, BridgeJson.SerializerOptions)),
+                        })),
                     phase: "failed",
                     args: null,
                     success: false,
@@ -631,154 +621,20 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
                     subTaskId: null,
                     linkedCancellation.Token);
                 seq = compression.Seq;
-                loopMessages = compression.Messages.ToList();
+                apiMessages = compression.Messages;
                 autoCompressedThisTurn = true;
             }
 
-            for (var loop = 0; loop < MaxToolLoopCount; loop++)
+            var context = new ChatToolExecutionContext(normalized.NovelId, session.SessionId, turnId,
+                normalized.ProviderName, normalized.ModelId, normalized.ReasoningEffort, seq);
+            var turn = new ChatTurn(this, context, model, autoCompressedThisTurn);
+            try
             {
-                var roundText = new StringBuilder();
-                var roundThinkingText = new StringBuilder();
-                var toolOutputs = new List<ExecutedChatToolCall>();
-
-                await foreach (var streamEvent in _completion.StreamChatAsync(
-                    new ChatCompletionRequest(
-                        normalized.ProviderName,
-                        normalized.ModelId,
-                        normalized.ReasoningEffort,
-                        loopMessages,
-                        toolDefinitions),
-                    linkedCancellation.Token).WithCancellation(linkedCancellation.Token))
-                {
-                    switch (streamEvent.Kind)
-                    {
-                        case ChatCompletionStreamEventKind.Thinking:
-                            roundThinkingText.Append(streamEvent.Data);
-                            seq = await EmitAgentEventAsync(
-                                turnId,
-                                seq,
-                                type: 0,
-                                data: streamEvent.Data,
-                                usage: null,
-                                error: null,
-                                subTaskId: null,
-                                linkedCancellation.Token);
-                            break;
-                        case ChatCompletionStreamEventKind.Content:
-                            roundText.Append(streamEvent.Data);
-                            seq = await EmitAgentEventAsync(
-                                turnId,
-                                seq,
-                                type: 2,
-                                data: streamEvent.Data,
-                                usage: null,
-                                error: null,
-                                subTaskId: null,
-                                linkedCancellation.Token);
-                            break;
-                        case ChatCompletionStreamEventKind.Usage:
-                            if (streamEvent.Usage is not null)
-                            {
-                                usage = BuildUsagePayload(streamEvent.Usage.Value, model);
-                                seq = await EmitAgentEventAsync(
-                                    turnId,
-                                    seq,
-                                    type: 4,
-                                    data: null,
-                                    usage: usage,
-                                    error: null,
-                                    subTaskId: null,
-                                    linkedCancellation.Token);
-                            }
-
-                            break;
-                        case ChatCompletionStreamEventKind.ToolCall:
-                            if (streamEvent.ToolCall is null)
-                            {
-                                break;
-                            }
-
-                            var output = await ExecuteToolCallAsync(
-                                normalized.NovelId,
-                                session.SessionId,
-                                turnId,
-                                normalized.ProviderName,
-                                normalized.ModelId,
-                                normalized.ReasoningEffort,
-                                seq,
-                                streamEvent.ToolCall,
-                                allowedToolNames: null,
-                                subTaskId: null,
-                                agentType: "main",
-                                linkedCancellation.Token);
-                            seq = output.Seq;
-                            toolOutputs.Add(output);
-                            break;
-                        default:
-                            throw new InvalidOperationException($"Unsupported chat stream event kind '{streamEvent.Kind}'.");
-                    }
-                }
-
-                if (toolOutputs.Count == 0)
-                {
-                    finalText = roundText.ToString();
-                    await PersistAssistantMessageAsync(
-                        session.SessionId,
-                        turnId,
-                        finalText,
-                        roundThinkingText.ToString(),
-                        usage,
-                        cancellationToken);
-                    break;
-                }
-
-                await PersistToolRoundAsync(
-                    session.SessionId,
-                    turnId,
-                    roundText.ToString(),
-                    roundThinkingText.ToString(),
-                    usage,
-                    toolOutputs,
-                    cancellationToken);
-
-                loopMessages.Add(new ChatCompletionMessage(
-                    "assistant",
-                    roundText.ToString(),
-                    NullIfEmpty(roundThinkingText.ToString()),
-                    toolOutputs.Select(output => output.Call).ToArray()));
-                foreach (var output in toolOutputs)
-                {
-                    loopMessages.Add(new ChatCompletionMessage(
-                        "tool",
-                        FormatToolResultJson(output.Result),
-                        ToolCallId: output.Call.Id,
-                        ToolName: output.Call.Name));
-                }
-
-                if (!autoCompressedThisTurn && ShouldAutoCompress(usage))
-                {
-                    var compression = await CompressSessionContextAsync(
-                        session.SessionId,
-                        normalized.NovelId,
-                        turnId,
-                        normalized.ProviderName,
-                        normalized.ModelId,
-                        normalized.ReasoningEffort,
-                        seq,
-                        subTaskId: null,
-                        linkedCancellation.Token);
-                    seq = compression.Seq;
-                    loopMessages = compression.Messages.ToList();
-                    autoCompressedThisTurn = true;
-                }
-
-                if (loop == MaxToolLoopCount - 1)
-                {
-                    throw new BridgeRequestException(
-                        BridgeErrorCodes.LlmProviderError,
-                        "工具调用轮次过多，已中止。",
-                        retryable: false);
-                }
+                finalText = await turn.RunAsync(apiMessages, linkedCancellation.Token);
+            }
+            finally
+            {
+                seq = turn.Sequence;
             }
 
             if (isNew)
@@ -855,6 +711,8 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
         ArgumentNullException.ThrowIfNull(input);
         var normalized = NormalizeCompressInput(input);
         await GetConfiguredModelAsync(normalized.ProviderName, normalized.ModelId, cancellationToken);
+        using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var active = new ActiveChatOperation(linkedCancellation);
 
         ChatSessionDocument session;
         int turnId;
@@ -877,20 +735,11 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
             session.LastTurnId = turnId;
             session.UpdatedAt = UtcNow();
             await SaveAsync(store, cancellationToken);
+            _activeChats[session.SessionId] = active;
         }
         finally
         {
             _mutex.Release();
-        }
-
-        using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var active = new ActiveChatOperation(linkedCancellation);
-        if (!_activeChats.TryAdd(session.SessionId, active))
-        {
-            throw new BridgeRequestException(
-                BridgeErrorCodes.ValidationError,
-                "对话进行中，无法手动压缩上下文，请等待当前对话完成。",
-                retryable: false);
         }
 
         try
@@ -945,7 +794,8 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
         if (_activeChats.TryGetValue(normalizedSessionId, out var active))
         {
             active.UserCancelled = true;
-            active.Cancellation.Cancel();
+            try { active.Cancellation.Cancel(); }
+            catch (ObjectDisposedException) { return; } // The operation finished while cancellation was requested.
         }
 
         if (_approvals is not null)
@@ -963,154 +813,30 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
             normalized.ProviderName,
             normalized.ModelId,
             cancellationToken);
-        var seq = normalized.StartSequence;
         var messages = await BuildSubagentInitialMessagesAsync(normalized, cancellationToken);
-        var loopMessages = messages.ToList();
-        var toolDefinitions = GetSubagentToolDefinitions(normalized.NovelId, normalized.AgentType);
-        var allowedToolNames = toolDefinitions
-            .Select(tool => tool.Name)
-            .ToHashSet(StringComparer.Ordinal);
-        var finalText = string.Empty;
-        var subagentCompressedThisRun = false;
-
-        for (var loop = 0; loop < MaxSubagentLoopCount; loop++)
+        var context = new ChatToolExecutionContext(normalized.NovelId, normalized.SessionId, normalized.TurnId,
+            normalized.ProviderName, normalized.ModelId, normalized.ReasoningEffort, normalized.StartSequence);
+        var turn = new ChatTurn(this, context, model, compressed: false, normalized);
+        string report;
+        try
         {
-            var roundText = new StringBuilder();
-            var roundThinkingText = new StringBuilder();
-            var toolOutputs = new List<ExecutedChatToolCall>();
-            JsonElement? roundUsage = null;
-
-            await foreach (var streamEvent in _completion.StreamChatAsync(
-                new ChatCompletionRequest(
-                    normalized.ProviderName,
-                    normalized.ModelId,
-                    normalized.ReasoningEffort,
-                    loopMessages,
-                    toolDefinitions),
-                cancellationToken).WithCancellation(cancellationToken))
-            {
-                switch (streamEvent.Kind)
-                {
-                    case ChatCompletionStreamEventKind.Thinking:
-                        roundThinkingText.Append(streamEvent.Data);
-                        seq = await EmitAgentEventAsync(
-                            normalized.TurnId,
-                            seq,
-                            type: 0,
-                            data: streamEvent.Data,
-                            usage: null,
-                            error: null,
-                            subTaskId: normalized.ToolId,
-                            cancellationToken);
-                        break;
-                    case ChatCompletionStreamEventKind.Content:
-                        roundText.Append(streamEvent.Data);
-                        seq = await EmitAgentEventAsync(
-                            normalized.TurnId,
-                            seq,
-                            type: 2,
-                            data: streamEvent.Data,
-                            usage: null,
-                            error: null,
-                            subTaskId: normalized.ToolId,
-                            cancellationToken);
-                        break;
-                    case ChatCompletionStreamEventKind.Usage:
-                        if (streamEvent.Usage is not null)
-                        {
-                            roundUsage = BuildUsagePayload(streamEvent.Usage.Value, model);
-                            seq = await EmitAgentEventAsync(
-                                normalized.TurnId,
-                                seq,
-                                type: 4,
-                                data: null,
-                                usage: roundUsage,
-                                error: null,
-                                subTaskId: normalized.ToolId,
-                                cancellationToken);
-                        }
-
-                        break;
-                    case ChatCompletionStreamEventKind.ToolCall:
-                        if (streamEvent.ToolCall is null)
-                        {
-                            break;
-                        }
-
-                        var output = await ExecuteToolCallAsync(
-                            normalized.NovelId,
-                            normalized.SessionId,
-                            normalized.TurnId,
-                            normalized.ProviderName,
-                            normalized.ModelId,
-                            normalized.ReasoningEffort,
-                            seq,
-                            streamEvent.ToolCall,
-                            allowedToolNames,
-                            normalized.ToolId,
-                            normalized.AgentType,
-                            cancellationToken);
-                        seq = output.Seq;
-                        toolOutputs.Add(output);
-                        break;
-                    default:
-                        throw new InvalidOperationException($"Unsupported chat stream event kind '{streamEvent.Kind}'.");
-                }
-            }
-
-            if (toolOutputs.Count == 0)
-            {
-                finalText = roundText.ToString();
-                if (finalText.Length > 0 || roundThinkingText.Length > 0)
-                {
-                    await PersistSubagentAssistantMessageAsync(
-                        normalized,
-                        finalText,
-                        roundThinkingText.ToString(),
-                        cancellationToken);
-                }
-
-                return new SubagentRunResult(normalized.AgentType, finalText, seq);
-            }
-
-            await PersistSubagentToolRoundAsync(
-                normalized,
-                roundText.ToString(),
-                roundThinkingText.ToString(),
-                toolOutputs,
-                cancellationToken);
-
-            loopMessages.Add(new ChatCompletionMessage(
-                "assistant",
-                roundText.ToString(),
-                NullIfEmpty(roundThinkingText.ToString()),
-                toolOutputs.Select(output => output.Call).ToArray()));
-            foreach (var output in toolOutputs)
-            {
-                loopMessages.Add(new ChatCompletionMessage(
-                    "tool",
-                    FormatToolResultJson(output.Result),
-                    ToolCallId: output.Call.Id,
-                    ToolName: output.Call.Name));
-            }
-
-            if (!subagentCompressedThisRun && ShouldAutoCompress(roundUsage))
-            {
-                var compression = await CompressSubagentContextAsync(
-                    normalized,
-                    loopMessages,
-                    seq,
-                    cancellationToken);
-                loopMessages = compression.Messages.ToList();
-                seq = compression.Seq;
-                subagentCompressedThisRun = true;
-            }
+            report = await turn.RunAsync(messages, cancellationToken);
         }
-
-        throw new BridgeRequestException(
-            BridgeErrorCodes.LlmProviderError,
-            "子 Agent 工具调用轮次过多，已中止。",
-            retryable: false);
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await PersistSubagentAssistantMessageAsync(normalized, "", "", CancellationToken.None, "subagent_stopped");
+            throw;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            var failed = await EmitAgentEventAsync(normalized.SessionId, normalized.TurnId, turn.Sequence, 5, null, null,
+                ex.Message, normalized.ToolId, cancellationToken, normalized.AgentType);
+            await PersistSubagentAssistantMessageAsync(normalized, ex.Message, "", cancellationToken, "subagent_error");
+            throw new SubagentRunException(ex.Message, failed, ex);
+        }
+        var completed = await EmitAgentEventAsync(normalized.SessionId, normalized.TurnId, turn.Sequence, 1, null, null,
+            null, normalized.ToolId, cancellationToken, normalized.AgentType);
+        return new SubagentRunResult(normalized.AgentType, report, completed);
     }
 
     private async ValueTask<IReadOnlyList<ChatCompletionMessage>> BuildSubagentInitialMessagesAsync(
@@ -1455,7 +1181,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
         CancellationToken cancellationToken)
     {
         var seq = await EmitCompressionEventAsync(
-            turnId,
+            sessionId, turnId,
             currentSeq,
             phase: "compressing",
             summary: null,
@@ -1477,7 +1203,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
             retained,
             cancellationToken);
         seq = await EmitCompressionEventAsync(
-            turnId,
+            sessionId, turnId,
             seq,
             phase: "done",
             summary,
@@ -1645,7 +1371,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
     }
 
     private async ValueTask<int> EmitCompressionEventAsync(
-        int turnId,
+        string sessionId, int turnId,
         int currentSeq,
         string phase,
         string? summary,
@@ -1657,7 +1383,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
             $"agent:{turnId.ToString(CultureInfo.InvariantCulture)}",
             new AgentEventPayload
             {
-                TurnId = turnId,
+                SessionId = sessionId, TurnId = turnId,
                 SubTaskId = string.IsNullOrWhiteSpace(subTaskId) ? null : subTaskId,
                 Seq = seq,
                 Type = 6,
@@ -1751,7 +1477,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
 
         return metadata.Count == 0
             ? null
-            : JsonSerializer.Serialize(metadata, BridgeJson.SerializerOptions);
+            : AotJson.Serialize(metadata);
     }
 
     private static JsonElement BuildUsagePayload(JsonElement rawUsage, AvailableModelPayload model)
@@ -1785,7 +1511,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
             payload["cache_hit_ratio"] = 0;
         }
 
-        return JsonSerializer.SerializeToElement(payload, BridgeJson.SerializerOptions);
+        return AotJson.SerializeToElement(payload);
     }
 
     private static object? JsonElementToObject(JsonElement value)
@@ -1832,7 +1558,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
         CancellationToken cancellationToken)
     {
         var seq = await EmitCompressionEventAsync(
-            request.TurnId,
+            request.SessionId, request.TurnId,
             currentSeq,
             phase: "compressing",
             summary: null,
@@ -1859,7 +1585,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
         compressed.AddRange(retained);
         await PersistSubagentCompressionMarkerAsync(request, cancellationToken);
         seq = await EmitCompressionEventAsync(
-            request.TurnId,
+            request.SessionId, request.TurnId,
             seq,
             phase: "done",
             summary,
@@ -1886,7 +1612,8 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
         SubagentRunRequest request,
         string content,
         string thinkingText,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? eventType = null)
     {
         await _mutex.WaitAsync(cancellationToken);
         try
@@ -1904,7 +1631,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
                 version: session.ActiveVersion,
                 toApi: false,
                 toFrontend: true,
-                eventType: null,
+                eventType: eventType,
                 agentType: request.AgentType,
                 subTaskId: request.ToolId));
             session.UpdatedAt = UtcNow();
@@ -1958,13 +1685,11 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
                     toFrontend: false,
                     eventType: null,
                     agentType: request.AgentType,
-                    extraMetadata: JsonSerializer.Serialize(
-                        new Dictionary<string, object?>
+                    extraMetadata: AotJson.Serialize(new Dictionary<string, object?>
                         {
                             ["tool_call_id"] = output.Call.Id,
                             ["tool_name"] = output.Call.Name
-                        },
-                        BridgeJson.SerializerOptions),
+                        }),
                     subTaskId: request.ToolId));
             }
 
@@ -2007,17 +1732,6 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
         {
             _mutex.Release();
         }
-    }
-
-    private void RegisterActiveChat(string sessionId, ActiveChatOperation active)
-    {
-        if (_activeChats.TryRemove(sessionId, out var previous))
-        {
-            previous.UserCancelled = true;
-            previous.Cancellation.Cancel();
-        }
-
-        _activeChats[sessionId] = active;
     }
 
     private async ValueTask EnsureNovelExistsAsync(long novelId, CancellationToken cancellationToken)
@@ -2070,7 +1784,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
                 BridgeErrorCodes.LlmProviderError,
                 $"模型未找到或未配置: {key}",
                 retryable: false,
-                details: new { provider_name = providerName, model_id = modelId });
+                details: new Dictionary<string, string> { ["provider_name"] = providerName, ["model_id"] = modelId });
         }
 
         return model;
@@ -2274,14 +1988,15 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
     }
 
     private async ValueTask<int> EmitAgentEventAsync(
-        int turnId,
+        string sessionId, int turnId,
         int currentSeq,
         int type,
         string? data,
         JsonElement? usage,
         string? error,
         string? subTaskId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? agentType = null)
     {
         var seq = currentSeq;
         foreach (var chunk in SplitEventData(data))
@@ -2291,9 +2006,10 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
                 $"agent:{turnId.ToString(CultureInfo.InvariantCulture)}",
                 new AgentEventPayload
                 {
-                    TurnId = turnId,
+                    SessionId = sessionId, TurnId = turnId,
                     SubTaskId = string.IsNullOrWhiteSpace(subTaskId) ? null : subTaskId,
                     Seq = seq,
+                    AgentType = agentType,
                     Type = type,
                     Data = chunk,
                     Usage = usage,
@@ -2310,9 +2026,10 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
                 $"agent:{turnId.ToString(CultureInfo.InvariantCulture)}",
                 new AgentEventPayload
                 {
-                    TurnId = turnId,
+                    SessionId = sessionId, TurnId = turnId,
                     SubTaskId = string.IsNullOrWhiteSpace(subTaskId) ? null : subTaskId,
                     Seq = seq,
+                    AgentType = agentType,
                     Type = type,
                     Usage = usage,
                     Error = error,
@@ -2341,7 +2058,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
         var args = ParseToolArguments(call.ArgumentsJson);
         var activeDisplay = ToolDisplay.For(call.Name, args, active: true);
         var seq = await EmitToolEventAsync(
-            turnId,
+            sessionId, turnId,
             currentSeq,
             call,
             phase: "selected",
@@ -2350,9 +2067,10 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
             error: null,
             display: activeDisplay,
             subTaskId,
-            cancellationToken);
+            cancellationToken,
+            agentType);
         seq = await EmitToolEventAsync(
-            turnId,
+            sessionId, turnId,
             seq,
             call,
             phase: "executing",
@@ -2361,7 +2079,8 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
             error: null,
             display: activeDisplay,
             subTaskId,
-            cancellationToken);
+            cancellationToken,
+            agentType);
 
         ChatToolExecutionResult result;
         if (allowedToolNames is not null && !allowedToolNames.Contains(call.Name))
@@ -2405,7 +2124,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
 
         var completedDisplay = ToolDisplay.For(call.Name, args, active: false);
         seq = await EmitToolEventAsync(
-            turnId,
+            sessionId, turnId,
             seq,
             call,
             result.Success ? "completed" : "failed",
@@ -2414,7 +2133,8 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
             result.Error,
             completedDisplay,
             subTaskId,
-            cancellationToken);
+            CancellationToken.None,
+            agentType);
 
         return new ExecutedChatToolCall(
             call,
@@ -2426,7 +2146,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
     }
 
     private async ValueTask<int> EmitToolEventAsync(
-        int turnId,
+        string sessionId, int turnId,
         int currentSeq,
         ChatToolCall call,
         string phase,
@@ -2435,16 +2155,18 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
         string? error,
         ToolDisplay display,
         string? subTaskId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? agentType = null)
     {
         var seq = currentSeq + 1;
         await _events.EmitAsync(
             $"agent:{turnId.ToString(CultureInfo.InvariantCulture)}",
             new AgentEventPayload
             {
-                TurnId = turnId,
+                SessionId = sessionId, TurnId = turnId,
                 SubTaskId = string.IsNullOrWhiteSpace(subTaskId) ? null : subTaskId,
                 Seq = seq,
+                AgentType = subTaskId is null ? null : agentType,
                 Type = 3,
                 ToolName = call.Name,
                 ToolId = call.Id,
@@ -2504,13 +2226,11 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
                     toFrontend: true,
                     eventType: null,
                     agentType: "main",
-                    extraMetadata: JsonSerializer.Serialize(
-                        new Dictionary<string, object?>
+                    extraMetadata: AotJson.Serialize(new Dictionary<string, object?>
                         {
                             ["tool_call_id"] = output.Call.Id,
                             ["tool_name"] = output.Call.Name
-                        },
-                        BridgeJson.SerializerOptions)));
+                        })));
             }
 
             if (usage is not null)
@@ -2558,13 +2278,11 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
             return display;
         }).ToArray();
 
-        return JsonSerializer.Serialize(
-            new Dictionary<string, object?>
+        return AotJson.Serialize(new Dictionary<string, object?>
             {
                 ["tool_calls"] = toolCalls,
                 ["tool_displays"] = toolDisplays
-            },
-            BridgeJson.SerializerOptions);
+            });
     }
 
     private static string FormatToolResultJson(ChatToolExecutionResult result)
@@ -2583,7 +2301,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
             payload["data"] = result.Data.Value;
         }
 
-        return JsonSerializer.Serialize(payload, BridgeJson.SerializerOptions);
+        return AotJson.Serialize(payload);
     }
 
     private static JsonElement ParseToolArguments(string argumentsJson)
@@ -2593,11 +2311,11 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
             using var document = JsonDocument.Parse(string.IsNullOrWhiteSpace(argumentsJson) ? "{}" : argumentsJson);
             return document.RootElement.ValueKind == JsonValueKind.Object
                 ? document.RootElement.Clone()
-                : JsonSerializer.SerializeToElement(new { }, BridgeJson.SerializerOptions);
+                : AotJson.EmptyObjectElement();
         }
         catch (JsonException)
         {
-            return JsonSerializer.SerializeToElement(new { }, BridgeJson.SerializerOptions);
+            return AotJson.EmptyObjectElement();
         }
     }
 
@@ -2685,7 +2403,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
     {
         await PersistSystemEventAsync(sessionId, turnId, "system_interrupted", message, cancellationToken);
         await EmitAgentEventAsync(
-            turnId,
+            sessionId, turnId,
             seq,
             type: 5,
             data: null,
@@ -2756,7 +2474,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
 
         await _events.EmitAsync(
             "chat:title_updated",
-            new { session_id = sessionId, title },
+            new ChatTitleUpdatedEventPayload(sessionId, title),
             cancellationToken);
     }
 
@@ -2771,7 +2489,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
         }
 
         await using var stream = File.OpenRead(path);
-        var store = await JsonSerializer.DeserializeAsync<ChatSessionStoreDocument>(stream, JsonOptions, cancellationToken)
+        var store = await JsonSerializer.DeserializeAsync(stream, FileSystemJsonContext.Default.ChatSessionStore, cancellationToken)
             ?? throw new InvalidOperationException("Chat session store is empty or malformed.");
         ValidateStore(store);
         return store;
@@ -2788,7 +2506,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
         {
             await using (var stream = File.Create(tempPath))
             {
-                await JsonSerializer.SerializeAsync(stream, store, JsonOptions, cancellationToken);
+                await JsonSerializer.SerializeAsync(stream, store, FileSystemJsonContext.Default.ChatSessionStore, cancellationToken);
             }
 
             File.Move(tempPath, path, overwrite: true);
@@ -3324,6 +3042,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
             {
                 "review" => "审核章节内容",
                 "memory" => "探索故事记忆",
+                "memory_review" => "检索记忆并审稿",
                 _ => "调度AI子任务"
             };
             return (text, "plan", new Dictionary<string, object?> { ["agent_type"] = agentType });
@@ -3389,7 +3108,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
         public bool UserCancelled { get; set; }
     }
 
-    private sealed class ChatSessionStoreDocument
+    internal sealed class ChatSessionStoreDocument
     {
         [JsonPropertyName("version")]
         public int Version { get; set; } = 1;
@@ -3404,7 +3123,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
         public List<ChatMessageDocument> Messages { get; set; } = [];
     }
 
-    private sealed class ChatSessionDocument
+    internal sealed class ChatSessionDocument
     {
         [JsonPropertyName("session_id")]
         public string SessionId { get; set; } = string.Empty;
@@ -3446,7 +3165,7 @@ public sealed class FileSystemChatSessionService : IChatSessionService, ISubagen
         public DateTimeOffset UpdatedAt { get; set; }
     }
 
-    private sealed class ChatMessageDocument
+    internal sealed class ChatMessageDocument
     {
         [JsonPropertyName("id")]
         public long Id { get; set; }

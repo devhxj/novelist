@@ -171,6 +171,31 @@ Assert.Equal(claim.LeaseToken, lease.LeaseToken);
  }
 
  [Fact]
+ public async Task ReservationExtendsOnlyTheClaimingWorkersLiveLease()
+ {
+     await using var fixture = await JobStoreFixture.CreateAsync();
+     var start = DateTimeOffset.Parse("2026-07-10T01:02:03Z");
+     var lease = TimeSpan.FromSeconds(45);
+     const string id = "job-renew";
+     await fixture.Store.EnqueueAsync(CreateSnapshot("snapshot-renew", 2, start), CreateWorkItems(),
+         CreateEnqueue(id, "run-renew", "snapshot-renew", 2, start));
+     var claim = await fixture.Store.ClaimNextAsync("worker-1", start, lease);
+     Assert.NotNull(claim);
+     var now = start.AddSeconds(40);
+     await Assert.ThrowsAsync<ReferenceCorpusAnalysisJobConflictException>(() =>
+         fixture.Store.ReserveNextWorkItemAsync(id, "worker-2", claim.LeaseToken, 400, now, renewLeaseFor: lease).AsTask());
+     Assert.Equal(start + lease, (await fixture.Store.GetAsync(id))!.LeaseExpiresAt);
+
+     Assert.NotNull(await fixture.Store.ReserveNextWorkItemAsync(id, "worker-1", claim.LeaseToken, 400, now, renewLeaseFor: lease));
+     var job = await fixture.Store.GetAsync(id);
+     Assert.NotNull(job);
+     Assert.Equal(now + lease, job.LeaseExpiresAt);
+     Assert.Equal(now, job.HeartbeatAt);
+     Assert.Equal(400, job.TokensReserved);
+     Assert.Equal(0, await fixture.Store.ReclaimExpiredLeasesAsync(start.AddSeconds(46), start.AddMinutes(2)));
+ }
+
+ [Fact]
  public async Task ReclaimExpiredRunningLeaseSchedulesRetry()
  {
  await using var fixture = await JobStoreFixture.CreateAsync();

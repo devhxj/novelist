@@ -130,7 +130,7 @@ public sealed class RagStoryMemorySearchService : IStoryMemorySearchService
 
         var message = state.Status switch
         {
-            "missing_config" => "Embeddings 配置缺失，请先在设置中配置 Embeddings API。",
+            "missing_config" => "请先在设置中选择本地 ONNX 或在线向量模型。",
             "stale" => "语义索引已过期，请先重建小说索引。",
             "failed" when !string.IsNullOrWhiteSpace(state.LastError) => $"语义索引不可用: {state.LastError}",
             "failed" => "语义索引不可用，请重建索引后重试。",

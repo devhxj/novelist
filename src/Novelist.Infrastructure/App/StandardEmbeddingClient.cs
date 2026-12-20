@@ -146,7 +146,7 @@ public sealed class StandardEmbeddingClient : IEmbeddingClient
         var request = new HttpRequestMessage(HttpMethod.Post, options.EndpointUrl)
         {
             Content = new StringContent(
-                JsonSerializer.Serialize(payload, JsonOptions),
+                JsonSerializer.Serialize(payload, HttpClientJsonContext.Default.EmbeddingRequestBody),
                 Encoding.UTF8,
                 "application/json")
         };
@@ -229,7 +229,7 @@ public sealed class StandardEmbeddingClient : IEmbeddingClient
         EmbeddingResponseBody? response;
         try
         {
-            response = JsonSerializer.Deserialize<EmbeddingResponseBody>(body, JsonOptions);
+            response = JsonSerializer.Deserialize(body, HttpClientJsonContext.Default.EmbeddingResponseBody);
         }
         catch (JsonException ex)
         {
@@ -351,7 +351,7 @@ public sealed class StandardEmbeddingClient : IEmbeddingClient
         return normalized;
     }
 
-    private sealed class EmbeddingRequestBody
+    internal sealed class EmbeddingRequestBody
     {
         [JsonPropertyName("model")]
         public string Model { get; init; } = string.Empty;
@@ -371,7 +371,7 @@ public sealed class StandardEmbeddingClient : IEmbeddingClient
         public string? User { get; init; }
     }
 
-    private sealed class EmbeddingResponseBody
+    internal sealed class EmbeddingResponseBody
     {
         [JsonPropertyName("model")]
         public string Model { get; set; } = string.Empty;
@@ -383,7 +383,7 @@ public sealed class StandardEmbeddingClient : IEmbeddingClient
         public EmbeddingUsageBody? Usage { get; set; }
     }
 
-    private sealed class EmbeddingResponseItem
+    internal sealed class EmbeddingResponseItem
     {
         [JsonPropertyName("index")]
         public int Index { get; set; }
@@ -392,7 +392,7 @@ public sealed class StandardEmbeddingClient : IEmbeddingClient
         public List<float> Embedding { get; set; } = [];
     }
 
-    private sealed class EmbeddingUsageBody
+    internal sealed class EmbeddingUsageBody
     {
         [JsonPropertyName("prompt_tokens")]
         public int PromptTokens { get; set; }

@@ -6,6 +6,7 @@ using AwAUI.Platform;
 using AwAUI.UI;
 using Microsoft.Data.Sqlite;
 using Novelist.App.Desktop;
+using Novelist.App.UI.Components.Git;
 using Novelist.App.UI.State;
 using Novelist.App.UI.Theme;
 using Novelist.App.UI.Views;
@@ -19,6 +20,7 @@ namespace Novelist.IntegrationTests;
 /// 覆盖数据目录迁移后 AppState 全局重载、自定义大模型服务商/模型/温度/接口模式持久化、
 /// 更新忽略版本同步防覆写、Git >50 次提交分页与头像保存，以及 6 大核心场景 AwAUI.Headless 视觉回归。
 /// </summary>
+[Collection("AwAUI desktop")]
 public sealed class Wave4PolishAndReleaseIntegrationTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "novelist-wave4-" + Guid.NewGuid().ToString("N"));
@@ -37,7 +39,7 @@ public sealed class Wave4PolishAndReleaseIntegrationTests : IDisposable
             new CreateChapterPayload(novelA.Id, "第一章 旧稿"),
             CancellationToken.None);
 
-        var state = new AppState(runtime);
+        var state = HeadlessAppState.Create(runtime);
         await state.EnterWorkspaceAsync(fromInit: false);
         await state.OpenFileTabAsync(chapterA.FilePath, "第1章 旧稿");
         Assert.Single(state.EditorTabsCell.Value);
@@ -117,7 +119,7 @@ public sealed class Wave4PolishAndReleaseIntegrationTests : IDisposable
         await using var runtime = DesktopAppRuntime.Create(options);
         await runtime.Initialization.InitializeAsync(options.DefaultDataDirectory, CancellationToken.None);
 
-        var state = new AppState(runtime);
+        var state = HeadlessAppState.Create(runtime);
         var syncedDismissed = string.Empty;
         using var sub = state.UpdateDismissedVersionCell.Subscribe(v =>
         {
@@ -143,6 +145,44 @@ public sealed class Wave4PolishAndReleaseIntegrationTests : IDisposable
         var persisted = await runtime.Phase15Settings.GetUpdateCheckSettingsAsync(CancellationToken.None);
         Assert.False(persisted.Enabled);
         Assert.Equal("2.1.0", persisted.DismissedVersion);
+    }
+
+    [Fact]
+    public async Task GitHistoryIgnoresLateDiffAfterSwitchingFilesEvenWhenReaderIgnoresCancellation()
+    {
+        NovelistAwApplication.EnsureLibrariesRegistered();
+        var options = CreateOptions();
+        await using var runtime = DesktopAppRuntime.Create(options);
+        await runtime.Initialization.InitializeAsync(options.DefaultDataDirectory, default);
+        var state = HeadlessAppState.Create(runtime);
+        var view = new GitHistoryView();
+        var platform = new HeadlessPlatform();
+        using var builder = AwAppBuilder.Create().UsePlatform(platform).UseSoftwareRenderer()
+            .UseDefaultTextEngine().UseTableLayout().UseInlineFormatting()
+            .UseWindowOptions(new WindowOptions { Title = "Git History", Size = new Size(1100, 720) });
+        using var host = builder.CreateHost(Context.Provide(runtime, Context.Provide(state, view)));
+        ArcTheme.Attach(host.Root);
+        NovelistTheme.Apply(host.Root, isDark: false);
+        host.RunFrame();
+
+        var slow = new TaskCompletionSource<GitFileDiffPayload>();
+        CancellationToken firstToken = default;
+        var first = view.LoadFileDiffAsync("a.md", (_, token) =>
+        {
+            firstToken = token;
+            return new(slow.Task);
+        });
+        var latest = new GitFileDiffPayload("", "b.md", null, "modified", "", false, false, "旧稿", "新稿");
+        await view.LoadFileDiffAsync("b.md", (_, _) => ValueTask.FromResult(latest));
+        Assert.True(firstToken.IsCancellationRequested);
+        Assert.Same(latest, view.DisplayedDiff);
+        slow.SetResult(latest with { Path = "a.md" });
+        await first;
+        Assert.Same(latest, view.DisplayedDiff);
+        host.RunFrame();
+        using var shot = host.CaptureSnapshot(1f);
+        Assert.NotNull(shot);
+        Assert.Equal(1100, shot.Width);
     }
 
     [Fact]
@@ -214,7 +254,7 @@ public sealed class Wave4PolishAndReleaseIntegrationTests : IDisposable
         await runtime.Planning.CreateStoryArcAsync(
             novel.Id, new CreateStoryArcPayload("灯塔秘密", StoryArcTypes.Main, "查清失踪货轮", 5), CancellationToken.None);
 
-        var state = new AppState(runtime);
+        var state = HeadlessAppState.Create(runtime);
         state.NovelsCell.Value = await runtime.Novels.GetNovelsAsync(CancellationToken.None);
         state.ActiveNovelIdCell.Value = novel.Id;
         await state.OpenFileTabAsync(chapter.FilePath, "第1章 雾中回响");
@@ -306,6 +346,7 @@ public sealed class Wave4PolishAndReleaseIntegrationTests : IDisposable
     private static AwAppBuilder CreateHeadlessBuilder(int width, int height)
     {
         var platform = new HeadlessPlatform();
+        Reactive.DefaultDispatcher = platform.Dispatcher;
         return AwAppBuilder.Create()
             .UsePlatform(platform)
             .UseSoftwareRenderer()

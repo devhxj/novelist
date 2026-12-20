@@ -79,7 +79,7 @@ public static class BridgeHandlerRegistration
         throw new BridgeRequestException(
             BridgeErrorCodes.MethodNotImplemented,
             $"Bridge method '{context.Method}' is registered but not implemented yet.",
-            new { method = context.Method });
+            new Dictionary<string, string> { ["method"] = context.Method });
     }
 
     private static Uri ReadHttpsUrl(JsonElement? payload)

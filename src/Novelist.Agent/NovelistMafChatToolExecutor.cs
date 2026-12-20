@@ -7,7 +7,6 @@ namespace Novelist.Agent;
 
 public sealed class NovelistMafChatToolExecutor : IChatToolExecutor
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly NovelistMafToolRegistry _registry;
 
     public NovelistMafChatToolExecutor(NovelistMafToolRegistry registry)
@@ -56,7 +55,7 @@ public sealed class NovelistMafChatToolExecutor : IChatToolExecutor
             var result = await function.InvokeAsync(arguments, cancellationToken);
             var data = result is JsonElement element
                 ? element.Clone()
-                : JsonSerializer.SerializeToElement(result, JsonOptions);
+                : JsonSerializer.SerializeToElement(result!, NovelistMafToolRegistry.AgentJsonContext.Default.Object);
             int? lastSequence = result is ISequencedChatToolResult sequenced
                 ? sequenced.LastSequence
                 : null;
@@ -65,6 +64,10 @@ public sealed class NovelistMafChatToolExecutor : IChatToolExecutor
         catch (OperationCanceledException)
         {
             throw;
+        }
+        catch (SubagentRunException ex)
+        {
+            return ChatToolExecutionResult.Failure(ex.Message, ex.LastSequence);
         }
         catch (Exception ex)
         {

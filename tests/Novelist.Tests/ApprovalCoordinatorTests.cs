@@ -9,6 +9,29 @@ namespace Novelist.Tests;
 public sealed class ApprovalCoordinatorTests
 {
     [Fact]
+    public async Task SameToolIdAcrossSessionsRequiresMatchingLiveApproval()
+    {
+        var events = new RecordingBridgeEventSink();
+        var coordinator = new ToolApprovalCoordinator(events);
+        var first = coordinator.RequestApprovalAsync(CreateRequest("a", "edit"), default).AsTask();
+        var second = coordinator.RequestApprovalAsync(CreateRequest("b", "edit"), default).AsTask();
+        var a = events.Events[0].Payload.GetProperty("approval_id").GetGuid();
+        var b = events.Events[1].Payload.GetProperty("approval_id").GetGuid();
+        Assert.NotEqual(a, b);
+        Assert.Equal("a", events.Events[0].Payload.GetProperty("session_id").GetString());
+        Assert.Equal("b", events.Events[1].Payload.GetProperty("session_id").GetString());
+        Assert.False(await coordinator.CompleteAsync(new("edit", true, ""), default));
+        Assert.False(await coordinator.CompleteAsync(new("other", true, "", b), default));
+        Assert.True(await coordinator.CompleteAsync(new("edit", false, "", b), default));
+        Assert.False((await second).Approved);
+        Assert.False(await coordinator.CompleteAsync(new("edit", true, "", b), default));
+        Assert.False(first.IsCompleted);
+        Assert.True(await coordinator.CompleteAsync(new("edit", true, "", a), default));
+        Assert.True((await first).Approved);
+        Assert.Equal(0, coordinator.PendingCount);
+    }
+
+    [Fact]
     public async Task RequestApprovalEmitsLegacyAwaitingApprovalAgentEventAndResumesOnDecision()
     {
         var events = new RecordingBridgeEventSink();

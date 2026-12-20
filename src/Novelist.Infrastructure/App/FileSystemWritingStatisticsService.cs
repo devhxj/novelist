@@ -8,11 +8,6 @@ namespace Novelist.Infrastructure.App;
 
 public sealed class FileSystemWritingStatisticsService : IWritingStatisticsService, IWritingDeltaRecorder
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true
-    };
-
     private readonly AppInitializationOptions _options;
     private readonly INovelService _novels;
     private readonly TimeProvider _timeProvider;
@@ -143,7 +138,7 @@ public sealed class FileSystemWritingStatisticsService : IWritingStatisticsServi
             }
 
             await using var stream = File.OpenRead(path);
-            var store = await JsonSerializer.DeserializeAsync<ChapterStoreDocument>(stream, JsonOptions, cancellationToken);
+            var store = await JsonSerializer.DeserializeAsync(stream, FileSystemJsonContext.Default.WritingStatisticsChapterStore, cancellationToken);
             count += store?.Items.Count ?? 0;
         }
 
@@ -161,7 +156,7 @@ public sealed class FileSystemWritingStatisticsService : IWritingStatisticsServi
         }
 
         await using var stream = File.OpenRead(path);
-        var store = await JsonSerializer.DeserializeAsync<WritingLogDocument>(stream, JsonOptions, cancellationToken)
+        var store = await JsonSerializer.DeserializeAsync(stream, FileSystemJsonContext.Default.WritingLog, cancellationToken)
             ?? throw new InvalidOperationException("Writing log store is empty or malformed.");
         ValidateStore(store);
         return store;
@@ -179,7 +174,7 @@ public sealed class FileSystemWritingStatisticsService : IWritingStatisticsServi
         {
             await using (var stream = File.Create(tempPath))
             {
-                await JsonSerializer.SerializeAsync(stream, store, JsonOptions, cancellationToken);
+                await JsonSerializer.SerializeAsync(stream, store, FileSystemJsonContext.Default.WritingLog, cancellationToken);
             }
 
             File.Move(tempPath, path, overwrite: true);
@@ -321,7 +316,7 @@ public sealed class FileSystemWritingStatisticsService : IWritingStatisticsServi
         return fullPath;
     }
 
-    private sealed class WritingLogDocument
+    internal sealed class WritingLogDocument
     {
         [JsonPropertyName("version")]
         public int Version { get; set; } = 1;
@@ -333,7 +328,7 @@ public sealed class FileSystemWritingStatisticsService : IWritingStatisticsServi
         public List<WritingLogRecord> Items { get; set; } = [];
     }
 
-    private sealed class WritingLogRecord
+    internal sealed class WritingLogRecord
     {
         [JsonPropertyName("id")]
         public long Id { get; set; }
@@ -354,7 +349,7 @@ public sealed class FileSystemWritingStatisticsService : IWritingStatisticsServi
         public DateTimeOffset CreatedAt { get; set; }
     }
 
-    private sealed class ChapterStoreDocument
+    internal sealed class ChapterStoreDocument
     {
         [JsonPropertyName("items")]
         public List<ChapterPayload> Items { get; set; } = [];

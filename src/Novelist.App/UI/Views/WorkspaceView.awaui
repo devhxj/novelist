@@ -363,7 +363,7 @@
     {
         var r = App.StartupRecoveryCell.Value;
         if (r is null) return;
-        await App.CopyToClipboardAsync(JsonSerializer.Serialize(r, new JsonSerializerOptions { WriteIndented = true }));
+        await App.CopyToClipboardAsync(JsonSerializer.Serialize(r, DesktopJsonContext.Indented.NovelImportReconciliationResultPayload));
         RecoveryCopied = true;
         await Task.Delay(1600);
         if (IsMounted) RecoveryCopied = false;

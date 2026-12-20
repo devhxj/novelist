@@ -391,5 +391,5 @@ public static class ReferencePayloadSanitizer
         return sanitized;
     }
 
-    private readonly record struct TextPreview(string Text, bool Truncated);
+    internal readonly record struct TextPreview(string Text, bool Truncated);
 }

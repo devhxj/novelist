@@ -9,44 +9,33 @@ using Novelist.Core.Bridge;
 
 namespace Novelist.Infrastructure.App;
 
-public sealed class FileSystemChapterContentService : IChapterContentService
+public sealed partial class FileSystemChapterContentService : IChapterContentService
 {
     private const int MaxTitleLength = 200;
     private const int MaxContentPathLength = 512;
     private const int MaxChapterNumber = 999_999;
 
-    private static readonly Regex AllowedContentPathPattern = new(
-        @"^(novelist\.md|chapters/\d{3,6}\.md|outlines/\d{3,6}\.md|skills/[^/\\]+\.md|plans/(大纲|部纲|细纲)\.md)$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    [GeneratedRegex(@"^(novelist\.md|chapters/\d{3,6}\.md|outlines/\d{3,6}\.md|skills/[^/\\]+\.md|plans/(大纲|部纲|细纲)\.md)$", RegexOptions.CultureInvariant)]
+    private static partial Regex AllowedContentPathPattern { get; }
 
     // 计划镜像文件由 PlanningService 在保存槽位时单向写出；编辑器可读，改动以时间线面板保存为准。
     public static readonly string[] PlanMirrorPaths = ["plans/大纲.md", "plans/部纲.md", "plans/细纲.md"];
 
-    private static readonly Regex ChapterPathPattern = new(
-        @"^chapters/(\d{3,6})\.md$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    [GeneratedRegex(@"^chapters/(\d{3,6})\.md$", RegexOptions.CultureInvariant)]
+    private static partial Regex ChapterPathPattern { get; }
 
     // 大纲伴生文件与正文同生命周期：删除章节时两者一并移除，守卫也须一并覆盖（R3）。
-    private static readonly Regex OutlinePathPattern = new(
-        @"^outlines/(\d{3,6})\.md$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    [GeneratedRegex(@"^outlines/(\d{3,6})\.md$", RegexOptions.CultureInvariant)]
+    private static partial Regex OutlinePathPattern { get; }
 
-    private static readonly Regex UserSkillPathPattern = new(
-        @"^~/\.novelist/skills/([^/\\:]+)\.md$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    [GeneratedRegex(@"^~/\.novelist/skills/([^/\\:]+)\.md$", RegexOptions.CultureInvariant)]
+    private static partial Regex UserSkillPathPattern { get; }
 
-    private static readonly Regex BuiltinSkillPathPattern = new(
-        @"^/builtin/skills/([^/\\:]+)\.md$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    [GeneratedRegex(@"^/builtin/skills/([^/\\:]+)\.md$", RegexOptions.CultureInvariant)]
+    private static partial Regex BuiltinSkillPathPattern { get; }
 
-    private static readonly Regex EnglishWordPattern = new(
-        "[a-zA-Z]+(?:'[a-zA-Z]+)?",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
-
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true
-    };
+    [GeneratedRegex("[a-zA-Z]+(?:'[a-zA-Z]+)?", RegexOptions.CultureInvariant)]
+    private static partial Regex EnglishWordPattern { get; }
 
     private readonly AppInitializationOptions _options;
     private readonly INovelService _novels;
@@ -468,7 +457,7 @@ public sealed class FileSystemChapterContentService : IChapterContentService
         }
 
         await using var stream = File.OpenRead(path);
-        var store = await JsonSerializer.DeserializeAsync<ChapterStoreDocument>(stream, JsonOptions, cancellationToken)
+        var store = await JsonSerializer.DeserializeAsync(stream, FileSystemJsonContext.Default.ChapterStore, cancellationToken)
             ?? throw new InvalidOperationException("Chapter store is empty or malformed.");
 
         ValidateStore(store);
@@ -490,7 +479,7 @@ public sealed class FileSystemChapterContentService : IChapterContentService
         {
             await using (var stream = File.Create(tempPath))
             {
-                await JsonSerializer.SerializeAsync(stream, store, JsonOptions, cancellationToken);
+                await JsonSerializer.SerializeAsync(stream, store, FileSystemJsonContext.Default.ChapterStore, cancellationToken);
             }
 
             File.Move(tempPath, path, overwrite: true);
@@ -724,8 +713,16 @@ public sealed class FileSystemChapterContentService : IChapterContentService
 
     private static int ComputeWordCount(string content)
     {
-        var chineseChars = content.Count(IsChineseCharacter);
-        return chineseChars + EnglishWordPattern.Matches(content).Count;
+        var chineseChars = 0;
+        foreach (var ch in content)
+        {
+            if (IsChineseCharacter(ch))
+            {
+                chineseChars++;
+            }
+        }
+
+        return chineseChars + EnglishWordPattern.Count(content);
     }
 
     private static bool IsChineseCharacter(char value)
@@ -823,7 +820,7 @@ public sealed class FileSystemChapterContentService : IChapterContentService
         }
     }
 
-    private sealed class ChapterStoreDocument
+    internal sealed class ChapterStoreDocument
     {
         [JsonPropertyName("version")]
         public int Version { get; set; } = 1;

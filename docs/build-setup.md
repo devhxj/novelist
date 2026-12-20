@@ -1,137 +1,53 @@
-# Novelist 构建环境搭建
+# 开发环境与本地运行
 
-本文档记录当前 Novelist 桌面应用的构建、测试和发布路径。桌面宿主为 .NET 11 + Photino.NET，前端为 React/Vite，语义检索使用标准 Embeddings API 或本地 ONNX embedding + sqlite-vec。
+[文档导航](architecture/README.md) · [使用指南](architecture/03-ux-information-architecture-and-workflows.md) · [发布与打包](releases/release-process.md)
 
-当前发版路径先只维护 Windows 安装包。Linux/macOS 打包脚本可以作为后续恢复跨平台分发时的参考，但不进入当前 GitHub Release workflow。
+## 准备环境
 
-## 本地依赖
+从仓库根目录运行命令。使用 [global.json](../global.json) 选定的 .NET 11 SDK，基准为 `11.0.100`，允许同一主、次版本内更新功能带，禁用预发布版。通过 `dotnet --version` 检查实际选择的 SDK。
 
-| 依赖 | 推荐版本 | 用途 |
-| --- | --- | --- |
-| .NET SDK | `global.json` 固定的 `11.0.100-rc.1`（RC，需 `allowPrerelease`） | 编译和发布 `Novelist.App` |
-| Node.js | 24.x | 安装前端依赖并运行 Vite 构建 |
-| npm | 随 Node.js | 前端依赖锁定安装 |
-| Git Bash | Git for Windows 自带 | 运行 `scripts/*.sh` |
-| Git | 任意近期版本 | 本地开发和 release workflow/tag 操作；应用运行时版本历史使用 LibGit2Sharp，不依赖系统 Git |
-| Inno Setup | 6.x | 生成 Windows 安装包 |
+[桌面项目](../src/Novelist.App/Novelist.App.csproj) 根据宿主系统或目标 RID 引入 Windows、macOS 或 Linux 后端。还原 NuGet 包后，构建会处理 `.awaui` 组件和 [Tailwind 样式](../src/Novelist.App/Styles/app.css)。启动桌面程序需要图形会话。应用内的本地历史使用 LibGit2Sharp。
 
-## 依赖安装
+## 从干净工作区开始
 
-从仓库根目录运行：
-
-```bash
+```sh
 dotnet restore Novelist.slnx
-npm --prefix frontend ci
-```
-
-ONNX Runtime 和 sqlite-vec 已通过 `Novelist.Infrastructure` 的 NuGet 引用进入项目：`dotnet publish` 会把 `Microsoft.ML.OnnxRuntime.dll`、`onnxruntime.*` 和 `vec0.*` 这些平台运行时资产放进发布输出。随包提供本地 ONNX embedding 时，只需要把固定 BGE 模型放到 `build/runtime/models/`；发布脚本会复制到应用的 `runtime/models/`。
-
-```text
-build/runtime/
-└── models/
-    ├── model.onnx                   # Xenova/bge-small-zh-v1.5 onnx/model_int8.onnx
-    └── vocab.txt
-```
-
-本地 ONNX 模式在设置中选择 `ONNX` 即可，模型固定为 `bge-small-zh-v1.5` int8、512 维、512 token、CLS pooling + L2 归一化；该模式不会回退到在线 Embeddings API。在线 Embeddings API 模式不限制供应商、模型或维度。
-
-通常不需要手工放置 sqlite-vec 原生库。仅在需要覆盖 NuGet 自带 sqlite-vec 运行时资产时，才使用这些可选目录或环境变量：
-
-```text
-build/runtime/sqlite-vec/
-└── {rid}/
-    └── vec0.{dll|so|dylib}
-```
-
-也可以在运行时用 `NOVELIST_SQLITE_VEC_PATH` 指向明确的 sqlite-vec 扩展文件。ONNX Runtime 不提供手工覆盖路径；请以 `Microsoft.ML.OnnxRuntime` NuGet 发布资产为准。
-
-## 开发模式
-
-启动桌面应用：
-
-```bash
-npm --prefix frontend run build
+dotnet build Novelist.slnx --no-restore
 dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop
 ```
 
-桌面启动不隐式执行前端构建；如果 `frontend/dist/index.html` 不存在，Photino 会提示先构建前端。需要热更新前端时，先运行 Vite，再用 `--start-url=http://localhost:5173/` 的桌面启动配置加载 Vite 页面。
+在首次启动时选择本地创作目录。调试应用时，请使用专门的测试作品。普通桌面启动会读取当前用户的设置和数据。要在隔离工作区验证发布包，请运行[原生自检](releases/release-process.md)。
 
-只启动前端开发服务器：
+| 需求 | 启动命令 |
+|---|---|
+| 使用内置 F12 开发工具 | `dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop --devtools` |
+| 排查 GPU 或驱动问题 | `dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop --software` |
+
+## 本地向量模型
+
+源码运行时，构建和启动命令不会自动下载权重。Windows x64 发布脚本默认准备 Small。开发时可以在 Git Bash 中独立运行模型准备脚本。
 
 ```bash
-npm --prefix frontend run dev
+bash scripts/novelist-bge-small.sh build/tmp/dev-models
 ```
 
-只启动前端时，桌面桥接 API 不可用；它适合做纯界面调试。
+这会把校验过的 `model.onnx`、`vocab.txt` 和许可文件放入 `build/tmp/dev-models/`。在「设置 → 向量 Embedding」选「本地 ONNX」和 BGE Small，填入两个文件的绝对路径。也可让本地客户端从 `build/runtime/models/` 查找缓存和词表。切换后先保存配置，再重建当前作品的索引。
 
-## 构建与测试
+| 设置 | 用途 |
+|---|---|
+| `NOVELIST_BGE_SMALL_CACHE` | 准备脚本使用的模型文件缓存，默认 `build/runtime/models/model.onnx` |
+| `HF_ENDPOINT` | 准备脚本下载 Small 的 HTTPS 源。下载的模型与仓库词表都需要通过固定 SHA-256 校验。 |
+| `NOVELIST_ONNX_MODEL_PATH`、`NOVELIST_ONNX_VOCAB_PATH`、`NOVELIST_ONNX_MODELS_DIR` | 本地 Small 模型文件、词表和搜索目录。显式配置优先。 |
+| `NOVELIST_BGE_M3_DIR` | 指向单独准备的 M3 目录。包含 `model.onnx`、导出图引用的外部权重和 `tokenizer.json`。自检检测到此变量时也会验证 M3。 |
 
-常用验证命令：
+使用 M3 时需要在设置里选择相应模型，Small 的词表不适用于 M3。不要将用户配置、密钥、模型权重或书稿提交到仓库。
 
-```bash
-npm --prefix frontend run build
+## 测试与诊断
+
+```sh
 dotnet test Novelist.slnx --no-restore -v minimal
 ```
 
-发布桌面输出：
+全量测试包含单元测试、SQLite 和 Git 集成测试以及 AwAUI 无头界面测试。测试项目与场景对应关系见[验收要求](architecture/05-development-roadmap-and-acceptance-gates.md)。语料调度性能测试另有[脚本与判定标准](corpus-driven-writing/development-plan.md)。
 
-```bash
-npm --prefix frontend run build
-bash scripts/novelist-publish.sh win-x64
-```
-
-发布输出位于 `build/bin/novelist/`。发布安装包时应使用 `win-x64` 的自包含输出。
-
-## 发布产物
-
-当前发布脚本入口：
-
-```bash
-bash scripts/novelist-publish.sh win-x64
-```
-
-发布脚本会：
-
-- 调用 `dotnet publish src/Novelist.App/Novelist.App.csproj`；
-- 要求 `frontend/dist/index.html` 已存在；
-- 复制前端静态资源到 `build/bin/novelist/frontend/dist/`；
-- 保留 `dotnet publish` 产生的 NuGet 运行时资产，包括 ONNX Runtime 和 sqlite-vec；
-- 复制可选的 `build/runtime/models/` 到发布目录；
-- 复制可选的 `build/runtime/sqlite-vec/` 覆盖目录；
-- 生成 `novelist` 或 `novelist.exe` 入口别名。
-
-Windows 打包入口：
-
-```bash
-VERSION=1.0.0 bash scripts/novelist-package-windows.sh
-```
-
-输出目录为 `build/dist/`，当前发版产物为：
-
-- Windows: `novelist-v{VERSION}-windows-amd64.exe`
-
-不显式传 `VERSION` 时，脚本由 MinVer 根据 Git tag 解析版本。Release tag 使用 `vX.Y.Z` 或 `vX.Y.Z-prerelease`，安装包文件名会去掉前缀 `v`。
-
-## CI 路径
-
-`.github/workflows/test.yml` 执行：
-
-1. 按 `global.json` 安装 .NET SDK；
-2. 安装 Node.js；
-3. `dotnet restore Novelist.slnx`；
-4. `npm --prefix frontend ci`；
-5. `npm --prefix frontend run build`；
-6. `dotnet test Novelist.slnx --no-restore -v minimal`。
-
-`.github/workflows/release.yml` 只构建 Windows 安装器。workflow 使用完整 Git history/tag 运行 MinVer，校验 `v*` release tag 与 MinVer 解析结果一致，然后上传 `.exe` 和 `sha256sums.txt` 到 GitHub Release。安装包不内置 Git 可执行文件；应用内版本历史通过 `LibGit2Sharp` 和 NuGet 发布的 native libgit2 运行时资产工作，不要求用户系统安装 Git。
-
-两个 workflow 的 `actions/setup-dotnet` 都同时使用 `global-json-file: global.json` 和 `include-prerelease: true`，因为 `global.json` 目前固定的是 RC SDK；runner 基础镜像只带正式版 SDK，不开这个开关会解析失败。`.NET 11` 转正式后应把 `global.json` 的 `version` 改成正式版，并可删掉 `include-prerelease` 与 `allowPrerelease`。
-
-## 清理
-
-```bash
-git clean -fdX -- frontend/dist frontend/node_modules build/runtime build/dist build/bin build/version novelist novelist.exe
-rm -rf build/*.AppDir
-```
-
-`git clean -fdX` 只删除上述路径内被 Git 忽略的前端构建输出、依赖、发布目录和运行时缓存，因此会保留已跟踪的 `build/runtime/models/vocab.txt`。第二行只清理 Linux 打包目录。用户数据目录不在仓库内，不会被清理；运行前仍应先用 `git status --short` 确认工作树。
+Windows 启动日志优先写到 `%LOCALAPPDATA%\Novelist\logs\desktop.log`，失败时尝试系统临时目录下的 `Novelist/logs/`。排查启动问题时先检查 SDK、桌面后端和原生库是否匹配，再尝试软件渲染。

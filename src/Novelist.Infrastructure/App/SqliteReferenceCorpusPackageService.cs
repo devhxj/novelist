@@ -11,7 +11,7 @@ namespace Novelist.Infrastructure.App;
 // - 导出：观察与标本全量行 + 证据节点原文，逐行 JSON 写入作者选择的目标文件。
 // - 导入：按主键 INSERT OR IGNORE——已存在的 observation_id/specimen_id 跳过；
 //   外键目标（文本树节点）缺失的行同样跳过，保证不会破坏引用完整性。
-// 跨设备迁移需要连同文本树一起重建，属后续工作（见 user-perspective-review F5）。
+// 导入前需要目标库已有对应的文本树节点。
 public sealed partial class SqliteReferenceCorpusAnalysisService
 {
     private const long PackageMaxBytes = 200L * 1024L * 1024L;
@@ -218,13 +218,13 @@ public sealed partial class SqliteReferenceCorpusAnalysisService
         payload[evidenceColumn] = reader.IsDBNull(reader.FieldCount - 1)
             ? null
             : reader.GetString(reader.FieldCount - 1);
-        return JsonSerializer.Serialize(payload);
+        return AotJson.Serialize(payload);
     }
 
     // System.Text.Json 反序列化 object? 得到 JsonElement 装箱值；转成 CLR 原语便于后续绑定与判断。
     private static Dictionary<string, object?>? DeserializeRow(JsonElement data)
     {
-        var raw = JsonSerializer.Deserialize<Dictionary<string, object?>>(data.GetRawText());
+        var raw = SqliteJson.Deserialize<Dictionary<string, object?>>(data.GetRawText());
         if (raw is null)
         {
             return null;

@@ -1,0 +1,52 @@
+@using AwAUI.Shadcn
+@using DiffEditor = AwA.Arc.DiffEditor
+
+<div class="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+    <div class="flex items-center gap-1 px-2 py-1 border-b border-border shrink-0">
+        <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Ghost" OnClick="@(_ => Move(false))">上一处</Button>
+        <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Ghost" OnClick="@(_ => Move(true))">下一处</Button>
+        <Button Size="ButtonSize.Xs" Variant="@(SideBySide ? ButtonVariant.Secondary : ButtonVariant.Ghost)" OnClick="@(_ => SideBySide = !SideBySide)">并排</Button>
+        <Button Size="ButtonSize.Xs" Variant="@(HideUnchanged ? ButtonVariant.Secondary : ButtonVariant.Ghost)" OnClick="@(_ => HideUnchanged = !HideUnchanged)">折叠未改动</Button>
+    </div>
+    <div class="flex-1 min-h-0 min-w-0 flex overflow-hidden">
+        <DiffEditor
+            OriginalText="@Original"
+            ModifiedText="@Modified"
+            LanguageId="@("markdown")"
+            RenderSideBySide="SideBySide"
+            HideUnchangedRegions="HideUnchanged"
+            IsReadOnly="true"
+            FontSize="14"
+            InlineStyle="@("flex: 1; min-width: 0; height: 100%;")"
+            OnReady="HandleReady" />
+    </div>
+</div>
+
+@code {
+    public string Original { get; set; } = "";
+    public string Modified { get; set; } = "";
+    [State] private bool _sideBySide;
+    [State] private bool _hideUnchanged;
+    private DiffEditor? _editor;
+
+    private void HandleReady(DiffEditor editor)
+    {
+        if (ReferenceEquals(_editor, editor)) return;
+        _editor = editor;
+        // OnReady runs on the UI thread. A delayed jump can race with closing the tab.
+        editor.GoToNextDiff();
+    }
+
+    private void Move(bool next)
+    {
+        if (!IsMounted || _editor is not { IsMounted: true } current) return;
+        if (next) current.GoToNextDiff();
+        else current.GoToPreviousDiff();
+    }
+
+    protected override void OnUnmount()
+    {
+        _editor = null;
+        base.OnUnmount();
+    }
+}

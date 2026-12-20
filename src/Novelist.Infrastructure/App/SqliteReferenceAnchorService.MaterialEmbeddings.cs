@@ -383,7 +383,7 @@ AddMaterialScopeParameters(command, novelId);
  }
 
  var source = batch[item.Index];
- var embeddingJson = JsonSerializer.Serialize(item.Vector);
+ var embeddingJson = SqliteJson.Serialize(item.Vector);
  var updatedAt = DateTimeOffset.UtcNow;
  var row = new MaterialEmbeddingRow(
  source.MaterialId, source.AnchorId, source.NodeId, options.ProviderKey, options.ModelId,
@@ -448,7 +448,7 @@ AddMaterialScopeParameters(command, novelId);
  var vectors = group.Select(material => new SqliteVecVectorRecord(
  material.RowId,
  material.MaterialId,
- JsonSerializer.Deserialize<float[]>(rows[material.MaterialId].EmbeddingJson) ?? [])).ToArray();
+ SqliteJson.Deserialize<float[]>(rows[material.MaterialId].EmbeddingJson) ?? [])).ToArray();
  if (vectors.Any(vector => vector.Vector.Count != dimensions))
  {
  throw new InvalidOperationException("Stored reference material embedding dimensions are inconsistent.");

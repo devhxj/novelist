@@ -16,7 +16,7 @@ public sealed class BridgeDispatcherTests
             Assert.Equal("Echo", context.Method);
             Assert.Equal(TimeSpan.FromMilliseconds(5000), context.Deadline);
             Assert.Equal("hello", context.Payload!.Value.GetProperty("text").GetString());
-            return ValueTask.FromResult<object?>(new { text = "hello" });
+            return ValueTask.FromResult<object?>(context.Payload.Value);
         });
 
         var result = await dispatcher.DispatchAsync("""

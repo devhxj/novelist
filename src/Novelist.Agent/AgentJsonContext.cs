@@ -1,0 +1,90 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Novelist.Contracts.App;
+using Novelist.Core.App;
+
+namespace Novelist.Agent;
+
+public sealed partial class NovelistMafToolRegistry
+{
+    /// <summary>
+    /// MAF 工具参数与结果使用的源生成 JSON 元数据，保证 NativeAOT 下不触发反射序列化。
+    /// </summary>
+    [JsonSourceGenerationOptions(
+        JsonSerializerDefaults.Web,
+        WriteIndented = false,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]
+    [JsonSerializable(typeof(SearchStoryMemoryResultPayload))]
+    [JsonSerializable(typeof(ReadFileToolResult))]
+    [JsonSerializable(typeof(EditFileToolResult))]
+    [JsonSerializable(typeof(SubagentRunResult))]
+    [JsonSerializable(typeof(WebSearchResultPayload))]
+    [JsonSerializable(typeof(WebFetchResultPayload))]
+    [JsonSerializable(typeof(IReadOnlyList<ReferenceMaterialSourceSummaryPayload>))]
+    [JsonSerializable(typeof(PageResultPayload<ReferenceMaterialSummaryPayload>))]
+    [JsonSerializable(typeof(ReferenceMaterialDetailPayload))]
+    [JsonSerializable(typeof(ReferenceSourceSegmentDetailPayload))]
+    [JsonSerializable(typeof(ReferenceSourceProcessingDetailPayload))]
+    [JsonSerializable(typeof(Dictionary<string, object?>))]
+    [JsonSerializable(typeof(Dictionary<string, int>))]
+    [JsonSerializable(typeof(IReadOnlyDictionary<string, object?>))]
+    [JsonSerializable(typeof(IReadOnlyDictionary<string, int>))]
+    [JsonSerializable(typeof(JsonElement))]
+    [JsonSerializable(typeof(JsonElement?))]
+    [JsonSerializable(typeof(object))]
+    [JsonSerializable(typeof(string))]
+    [JsonSerializable(typeof(int))]
+    [JsonSerializable(typeof(long))]
+    [JsonSerializable(typeof(double))]
+    [JsonSerializable(typeof(bool))]
+    [JsonSerializable(typeof(DateTimeOffset))]
+    [JsonSerializable(typeof(bool?))]
+    [JsonSerializable(typeof(int?))]
+    [JsonSerializable(typeof(long?))]
+    [JsonSerializable(typeof(double?))]
+    [JsonSerializable(typeof(TimeSpan))]
+    [JsonSerializable(typeof(TimeSpan?))]
+    [JsonSerializable(typeof(DateTimeOffset?))]
+    [JsonSerializable(typeof(decimal))]
+    [JsonSerializable(typeof(decimal?))]
+    [JsonSerializable(typeof(string[]))]
+    [JsonSerializable(typeof(int[]))]
+    [JsonSerializable(typeof(long[]))]
+    [JsonSerializable(typeof(double[]))]
+    [JsonSerializable(typeof(IReadOnlyList<long>))]
+    [JsonSerializable(typeof(IReadOnlyList<string>))]
+    [JsonSerializable(typeof(StructuredMafTools.BatchIdsResult))]
+    [JsonSerializable(typeof(StructuredMafTools.IdResult))]
+    [JsonSerializable(typeof(StructuredMafTools.IdActionResult))]
+    [JsonSerializable(typeof(StructuredMafTools.PreferenceIdResult))]
+    [JsonSerializable(typeof(StructuredMafTools.ScopeResult))]
+    [JsonSerializable(typeof(StructuredMafTools.ReaderPerspectiveUpdateResult))]
+    [JsonSerializable(typeof(StructuredMafTools.ContentResult))]
+    [JsonSerializable(typeof(StructuredMafTools.ContentWithCountsResult))]
+    [JsonSerializable(typeof(StructuredMafTools.DeleteRecordResult))]
+    [JsonSerializable(typeof(StructuredMafTools.ChapterListItem))]
+    [JsonSerializable(typeof(StructuredMafTools.CharacterToolItemResult))]
+    [JsonSerializable(typeof(StructuredMafTools.LocationListItem))]
+    [JsonSerializable(typeof(StructuredMafTools.ChapterListItem[]))]
+    [JsonSerializable(typeof(StructuredMafTools.CharacterToolItemResult[]))]
+    [JsonSerializable(typeof(StructuredMafTools.LocationListItem[]))]
+    [JsonSerializable(typeof(TimelineEntryPayload[]))]
+    [JsonSerializable(typeof(StoryArcPayload[]))]
+    [JsonSerializable(typeof(StructuredMafTools.CreatePreferenceItem))]
+    [JsonSerializable(typeof(StructuredMafTools.CreateCharacterItem))]
+    [JsonSerializable(typeof(StructuredMafTools.CreateLocationItem))]
+    [JsonSerializable(typeof(StructuredMafTools.CreateLocationRelationItem))]
+    [JsonSerializable(typeof(StructuredMafTools.CreateTimelineEntryItem))]
+    [JsonSerializable(typeof(StructuredMafTools.CreateStoryArcItem))]
+    [JsonSerializable(typeof(StructuredMafTools.CreateArcNodeItem))]
+    [JsonSerializable(typeof(StructuredMafTools.CreateReaderPerspectiveEntryItem))]
+    [JsonSerializable(typeof(StructuredMafTools.CreatePreferenceItem[]))]
+    [JsonSerializable(typeof(StructuredMafTools.CreateCharacterItem[]))]
+    [JsonSerializable(typeof(StructuredMafTools.CreateLocationItem[]))]
+    [JsonSerializable(typeof(StructuredMafTools.CreateLocationRelationItem[]))]
+    [JsonSerializable(typeof(StructuredMafTools.CreateTimelineEntryItem[]))]
+    [JsonSerializable(typeof(StructuredMafTools.CreateStoryArcItem[]))]
+    [JsonSerializable(typeof(StructuredMafTools.CreateArcNodeItem[]))]
+    [JsonSerializable(typeof(StructuredMafTools.CreateReaderPerspectiveEntryItem[]))]
+    internal sealed partial class AgentJsonContext : JsonSerializerContext;
+}

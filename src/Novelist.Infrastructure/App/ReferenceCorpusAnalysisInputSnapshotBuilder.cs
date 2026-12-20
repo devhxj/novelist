@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Novelist.Contracts.App;
 using Novelist.Core.App;
@@ -191,7 +190,7 @@ request.CreatedAt);
  DateTimeOffset createdAt)
  {
  var nodeSetHash = HashJson(nodes.OrderBy(item => item.NodeId, StringComparer.Ordinal).ToArray());
- var familySetJson = JsonSerializer.Serialize(families.Order(StringComparer.Ordinal));
+ var familySetJson = SqliteJson.Serialize(families.Order(StringComparer.Ordinal).ToArray());
  return new(
  new(
  snapshotId,
@@ -416,7 +415,7 @@ command.Parameters.AddWithValue("$confidence", request.MinObservationConfidence)
 
  private static string HashJson<T>(T value)
  {
- var bytes = JsonSerializer.SerializeToUtf8Bytes(value);
+ var bytes = SqliteJson.SerializeToUtf8Bytes(value);
  return Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
  }
 

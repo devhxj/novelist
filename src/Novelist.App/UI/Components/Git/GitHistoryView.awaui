@@ -1,6 +1,5 @@
 @using ArcIcons = AwA.Arc.ArcIcons
 @using AwAUI.Shadcn
-@using DiffEditor = AwA.Arc.DiffEditor
 @using Novelist.App.UI.Components.Common
 @using Novelist.App.UI.Localization
 @using Novelist.App.UI.State
@@ -88,14 +87,7 @@
             }
             else if (ActiveDiff.OriginalContent is not null && ActiveDiff.ModifiedContent is not null)
             {
-                <DiffEditor
-                    OriginalText="@ActiveDiff.OriginalContent"
-                    ModifiedText="@ActiveDiff.ModifiedContent"
-                    LanguageId="@("markdown")"
-                    RenderSideBySide="false"
-                    IsReadOnly="true"
-                    FontSize="14"
-                    InlineStyle="@("flex: 1; height: 100%;")" />
+                <ReviewDiff @key="@((SelectedCommitId, SelectedFilePath))" Original="@ActiveDiff.OriginalContent" Modified="@ActiveDiff.ModifiedContent" />
             }
             else
             {
@@ -155,107 +147,137 @@
         Refresh();
     }
 
+    private CancellationTokenSource? _commitsRequest;
+    private CancellationTokenSource? _filesRequest;
+    private CancellationTokenSource? _diffRequest;
+
     protected override void OnUnmount()
     {
-        foreach (var sub in _subs)
-        {
-            sub.Dispose();
-        }
+        foreach (var sub in _subs) sub.Dispose();
         _subs.Clear();
+        Cancel(ref _commitsRequest);
+        Cancel(ref _filesRequest);
+        Cancel(ref _diffRequest);
         base.OnUnmount();
+    }
+
+    private static void Cancel(ref CancellationTokenSource? current)
+    {
+        var previous = current;
+        current = null;
+        previous?.Cancel();
+        previous?.Dispose();
+    }
+
+    private static CancellationToken Begin(ref CancellationTokenSource? current)
+    {
+        Cancel(ref current);
+        current = new CancellationTokenSource();
+        return current.Token;
     }
 
     private void Refresh()
     {
         _lastNovelId = App.ActiveNovelIdCell.Peek();
-        _ = LoadCommitsAsync(_lastNovelId, page: 1, append: false);
+        Cancel(ref _commitsRequest);
+        Cancel(ref _filesRequest);
+        Cancel(ref _diffRequest);
+        SelectedCommitId = SelectedFilePath = "";
+        Files = [];
+        ActiveDiff = null;
+        Commits = [];
+        TotalCommits = 0;
+        Loading = LoadingMore = false;
+        ErrorMessage = "";
+        if (_lastNovelId > 0) _ = LoadCommitsAsync(_lastNovelId, 1);
     }
 
     private void LoadMoreCommits(PointerEvent e)
     {
-        if (LoadingMore || !HasMoreCommits)
-        {
-            return;
-        }
-
-        _ = LoadCommitsAsync(App.ActiveNovelIdCell.Peek(), page: CurrentPage + 1, append: true);
+        if (!Loading && !LoadingMore && HasMoreCommits)
+            _ = LoadCommitsAsync(_lastNovelId, CurrentPage + 1);
     }
 
-    private async Task LoadCommitsAsync(long novelId, int page, bool append)
+    private async Task LoadCommitsAsync(long novelId, int page)
     {
-        if (novelId <= 0) return;
-        App.PostUi(() =>
-        {
-            if (append) LoadingMore = true;
-            else Loading = true;
-            ErrorMessage = string.Empty;
-        });
-
+        var app = App;
+        var token = Begin(ref _commitsRequest);
+        var append = page > 1;
+        if (append) LoadingMore = true;
+        else Loading = true;
+        ErrorMessage = "";
         try
         {
-            var result = await App.Runtime.VersionControl.GetCommitSummariesAsync(
-                new GetGitCommitsPayload(novelId, page, PageSize),
-                CancellationToken.None);
-
-            var merged = append
-                ? Commits.Concat(result.Items).DistinctBy(c => c.CommitId, StringComparer.Ordinal).ToArray()
-                : result.Items;
-
-            App.PostUi(() =>
+            var result = await app.Runtime.VersionControl.GetCommitSummariesAsync(
+                new GetGitCommitsPayload(novelId, page, PageSize), token);
+            app.PostUi(() =>
             {
-                Commits = merged;
+                if (token.IsCancellationRequested || novelId != app.ActiveNovelIdCell.Peek()) return;
+                Commits = append
+                    ? Commits.Concat(result.Items).DistinctBy(c => c.CommitId, StringComparer.Ordinal).ToArray()
+                    : result.Items;
                 CurrentPage = page;
-                TotalCommits = Math.Max((int)result.Total, merged.Count);
-                if (!append)
-                {
-                    Files = Array.Empty<GitCommitFilePayload>();
-                    ActiveDiff = null;
-                }
+                TotalCommits = Math.Max((int)result.Total, Commits.Count);
+                if (!append && Commits.Count > 0) SelectCommit(Commits[0].CommitId);
             });
-
-            if (!append && result.Items.Count > 0)
-            {
-                await LoadCommitFilesAsync(novelId, result.Items[0].CommitId);
-            }
         }
-        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+        catch (Exception ex) { app.PostUi(() => { if (!token.IsCancellationRequested) ErrorMessage = ex.Message; }); }
         finally
         {
-            App.PostUi(() =>
+            app.PostUi(() =>
             {
-                Loading = false;
-                LoadingMore = false;
+                if (!token.IsCancellationRequested) Loading = LoadingMore = false;
             });
         }
     }
 
-    private void SelectCommit(string commitId) => _ = LoadCommitFilesAsync(App.ActiveNovelIdCell.Value, commitId);
-
-    private async Task LoadCommitFilesAsync(long novelId, string commitId)
+    private async void SelectCommit(string commitId)
     {
-        App.PostUi(() => { SelectedCommitId = commitId; SelectedFilePath = ""; ActiveDiff = null; });
+        var app = App;
+        var novelId = app.ActiveNovelIdCell.Peek();
+        var token = Begin(ref _filesRequest);
+        Cancel(ref _diffRequest);
+        SelectedCommitId = commitId;
+        SelectedFilePath = "";
+        Files = [];
+        ActiveDiff = null;
+        ErrorMessage = "";
         try
         {
-            var list = await App.Runtime.VersionControl.GetCommitFilesAsync(new GetGitCommitFilesPayload(novelId, commitId), CancellationToken.None);
-            App.PostUi(() => Files = list);
-            if (list.Count > 0)
+            var list = await app.Runtime.VersionControl.GetCommitFilesAsync(new(novelId, commitId), token);
+            app.PostUi(() =>
             {
-                await LoadFileDiffAsync(novelId, commitId, list[0].Path);
-            }
+                if (token.IsCancellationRequested || novelId != app.ActiveNovelIdCell.Peek() || SelectedCommitId != commitId) return;
+                Files = list;
+                if (list.Count > 0) SelectFile(list[0].Path);
+            });
         }
-        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+        catch (Exception ex) { app.PostUi(() => { if (!token.IsCancellationRequested) ErrorMessage = ex.Message; }); }
     }
 
-    private void SelectFile(string path) => _ = LoadFileDiffAsync(App.ActiveNovelIdCell.Value, SelectedCommitId, path);
+    private void SelectFile(string path) => _ = LoadFileDiffAsync(path, App.Runtime.VersionControl.GetFileDiffAsync);
 
-    private async Task LoadFileDiffAsync(long novelId, string commitId, string path)
+    internal GitFileDiffPayload? DisplayedDiff => ActiveDiff;
+
+    internal async Task LoadFileDiffAsync(string path,
+        Func<GetGitFileDiffPayload, CancellationToken, ValueTask<GitFileDiffPayload>> read)
     {
-        App.PostUi(() => SelectedFilePath = path);
+        var app = App;
+        var novelId = app.ActiveNovelIdCell.Peek();
+        var commitId = SelectedCommitId;
+        var token = Begin(ref _diffRequest);
+        SelectedFilePath = path;
+        ActiveDiff = null;
+        ErrorMessage = "";
         try
         {
-            var diff = await App.Runtime.VersionControl.GetFileDiffAsync(new GetGitFileDiffPayload(novelId, commitId, path), CancellationToken.None);
-            App.PostUi(() => ActiveDiff = diff);
+            var diff = await read(new(novelId, commitId, path), token);
+            app.PostUi(() =>
+            {
+                if (!token.IsCancellationRequested && novelId == app.ActiveNovelIdCell.Peek() &&
+                    SelectedCommitId == commitId && SelectedFilePath == path) ActiveDiff = diff;
+            });
         }
-        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+        catch (Exception ex) { app.PostUi(() => { if (!token.IsCancellationRequested) ErrorMessage = ex.Message; }); }
     }
 }

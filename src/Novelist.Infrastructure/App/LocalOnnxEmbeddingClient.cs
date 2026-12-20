@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using Microsoft.ML.Tokenizers;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 using Novelist.Contracts.Bridge;
@@ -19,8 +19,9 @@ public sealed class LocalOnnxEmbeddingClient : IEmbeddingClient, IDisposable
     private const string ProviderTypeOnnx = "onnx";
 
     private readonly ILocalOnnxEmbeddingRunnerFactory _runnerFactory;
-    private readonly ConcurrentDictionary<string, Lazy<LocalOnnxModel>> _models = new(StringComparer.Ordinal);
-    private readonly object _modelGate = new();
+    // A single M3 session holds over two GiB of weights. Do not retain old models after switching.
+    private readonly SemaphoreSlim _modelGate = new(1, 1);
+    private LocalOnnxModel? _model;
     private bool _disposed;
 
     public LocalOnnxEmbeddingClient(ILocalOnnxEmbeddingRunnerFactory? runnerFactory = null)
@@ -29,90 +30,86 @@ public sealed class LocalOnnxEmbeddingClient : IEmbeddingClient, IDisposable
     }
 
     public async ValueTask<EmbeddingBatchResult> EmbedAsync(
-        IReadOnlyList<string> inputs,
-        EmbeddingRequestOptions options,
-        CancellationToken cancellationToken)
+        IReadOnlyList<string> inputs, EmbeddingRequestOptions options, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(inputs);
         ArgumentNullException.ThrowIfNull(options);
+        cancellationToken.ThrowIfCancellationRequested();
         var normalizedInputs = NormalizeInputs(inputs);
         var normalizedOptions = NormalizeOptions(options);
-        LocalOnnxModel model;
-        lock (_modelGate)
+        await _modelGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            model = _models.GetOrAdd(
-                normalizedOptions.CacheKey,
-                _ => new Lazy<LocalOnnxModel>(() => CreateModel(normalizedOptions))).Value;
+            // Loading and running ONNX are synchronous native calls. Keep them off the desktop UI thread.
+            return await Task.Run(() => RunBatchAsync(normalizedInputs, normalizedOptions, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
         }
-
-        var encoded = normalizedInputs
-            .Select(input => model.Tokenizer.Encode(PrepareInput(input, normalizedOptions), normalizedOptions.MaxSequenceLength))
-            .ToArray();
-        var tensorInputs = LocalOnnxTensorInputs.From(encoded);
-        var output = await model.Runner.RunAsync(tensorInputs, cancellationToken);
-        if (!IsValidOutputShape(output, normalizedInputs.Count, tensorInputs.SequenceLength))
+        finally
         {
-            throw ProviderError("ONNX embedding output shape is invalid.", retryable: false);
+            _modelGate.Release();
         }
+    }
 
-        if (normalizedOptions.Dimensions is not null && normalizedOptions.Dimensions.Value != output.HiddenSize)
+    private async Task<EmbeddingBatchResult> RunBatchAsync(
+        IReadOnlyList<string> inputs, LocalOnnxEmbeddingOptions options, CancellationToken cancellationToken)
+    {
+        var m3 = BuiltinOnnxEmbeddingModel.IsM3(options.ModelId);
+        if (_model?.Key != options.CacheKey)
         {
-            throw ProviderError(
-                $"ONNX embedding dimensions mismatch: expected {normalizedOptions.Dimensions.Value}, got {output.HiddenSize}.",
-                retryable: false);
+            _model?.Dispose();
+            _model = null;
+            Func<string, int, BertTokenizedInput> encode = m3
+                ? new BgeM3Tokenizer(options.VocabPath).Encode
+                : BertWordPieceTokenizer.Load(options.VocabPath).Encode;
+            cancellationToken.ThrowIfCancellationRequested();
+            _model = new(options.CacheKey, encode, _runnerFactory.Create(options));
         }
 
-        var items = new List<EmbeddingItemResult>(normalizedInputs.Count);
-        for (var batch = 0; batch < normalizedInputs.Count; batch++)
+        var items = new List<EmbeddingItemResult>(inputs.Count);
+        var tokens = 0;
+        var width = options.Dimensions;
+        var small = IsBuiltinModelId(options.ModelId);
+        foreach (var chunk in inputs.Chunk(m3 ? 8 : small ? 16 : inputs.Count))
         {
-            var vector = ProjectVector(
-                output,
-                encoded[batch].AttentionMask,
-                batch,
-                normalizedOptions.NormalizeEmbeddings,
-                normalizedOptions.PoolingStrategy);
-            items.Add(new EmbeddingItemResult(batch, vector));
-        }
+            cancellationToken.ThrowIfCancellationRequested();
+            var encoded = chunk.Select(input => _model.Encode(PrepareInput(input, options), options.MaxSequenceLength)).ToArray();
+            var tensorInputs = LocalOnnxTensorInputs.From(encoded, m3 ? 1L : null,
+                trimPadding: small && _model.Runner.SupportsDynamicSequence);
+            var output = await _model.Runner.RunAsync(tensorInputs, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!IsValidOutputShape(output, chunk.Length, tensorInputs.SequenceLength))
+                throw ProviderError("ONNX embedding output shape is invalid.", retryable: false);
+            width ??= output.HiddenSize;
+            if (width != output.HiddenSize)
+                throw ProviderError($"ONNX embedding dimensions mismatch: expected {width}, got {output.HiddenSize}.", retryable: false);
 
-        return new EmbeddingBatchResult(
-            normalizedOptions.ModelId,
-            output.HiddenSize,
-            items,
-            new EmbeddingUsage(
-                encoded.Sum(item => item.TokenCount),
-                encoded.Sum(item => item.TokenCount)));
+            for (var batch = 0; batch < chunk.Length; batch++)
+            {
+                var vector = ProjectVector(output, encoded[batch].AttentionMask, batch,
+                    options.NormalizeEmbeddings, options.PoolingStrategy);
+                if (vector.Any(v => !float.IsFinite(v)) || (m3 && vector.All(v => v == 0)))
+                    throw ProviderError("ONNX 模型返回无效向量。", retryable: false);
+                items.Add(new EmbeddingItemResult(items.Count, vector));
+                tokens += encoded[batch].TokenCount;
+            }
+        }
+        return new(options.ModelId, width!.Value, items, new EmbeddingUsage(tokens, tokens));
     }
 
     public void Dispose()
     {
-        Lazy<LocalOnnxModel>[] models;
-        lock (_modelGate)
+        _modelGate.Wait();
+        try
         {
-            if (_disposed)
-            {
-                return;
-            }
-
             _disposed = true;
-            models = _models.Values.ToArray();
-            _models.Clear();
+            _model?.Dispose();
+            _model = null;
         }
-
-        foreach (var model in models)
+        finally
         {
-            if (model.IsValueCreated && model.Value.Runner is IDisposable disposable)
-            {
-                disposable.Dispose();
-            }
+            _modelGate.Release();
         }
-    }
-
-    private LocalOnnxModel CreateModel(LocalOnnxEmbeddingOptions options)
-    {
-        var tokenizer = BertWordPieceTokenizer.Load(options.VocabPath);
-        var runner = _runnerFactory.Create(options);
-        return new LocalOnnxModel(tokenizer, runner);
     }
 
     private static IReadOnlyList<string> NormalizeInputs(IReadOnlyList<string> inputs)
@@ -164,6 +161,22 @@ public sealed class LocalOnnxEmbeddingClient : IEmbeddingClient, IDisposable
             ? BuiltinOnnxEmbeddingModel.ModelId
             : NormalizeRequiredText(options.ModelId, nameof(options.ModelId), MaxModelIdLength);
         var isBuiltinModel = IsBuiltinModelId(modelId);
+        if (BuiltinOnnxEmbeddingModel.IsM3(modelId))
+        {
+            var directory = Environment.GetEnvironmentVariable("NOVELIST_BGE_M3_DIR");
+            var path = !string.IsNullOrWhiteSpace(options.OnnxModelPath) ? options.OnnxModelPath
+                : !string.IsNullOrWhiteSpace(directory) ? Path.Combine(directory, "model.onnx")
+                : File.Exists(Path.Combine(AppContext.BaseDirectory, "runtime", "bge-m3", "model.onnx"))
+                    ? Path.Combine(AppContext.BaseDirectory, "runtime", "bge-m3", "model.onnx")
+                    : Path.Combine("build", "runtime", "bge-m3", "model.onnx");
+            var graph = NormalizeExistingFile(path, nameof(options.OnnxModelPath));
+            var tokenizer = NormalizeExistingFile(string.IsNullOrWhiteSpace(options.OnnxVocabPath)
+                ? Path.Combine(Path.GetDirectoryName(graph)!, "tokenizer.json")
+                : options.OnnxVocabPath, nameof(options.OnnxVocabPath));
+            return new(BuiltinOnnxEmbeddingModel.M3ModelId, graph, tokenizer,
+                BuiltinOnnxEmbeddingModel.MaxSequenceLength, BuiltinOnnxEmbeddingModel.M3Dimensions,
+                true, BuiltinOnnxEmbeddingModel.PoolingStrategy, NormalizeInputKind(options.InputKind));
+        }
         var modelPath = ResolveOnnxModelFile(
             options.OnnxModelPath,
             "model.onnx",
@@ -371,8 +384,10 @@ public sealed class LocalOnnxEmbeddingClient : IEmbeddingClient, IDisposable
         {
             roots.Add(Path.GetFullPath(ExpandLocalPath(configuredDirectory)));
         }
-
-        roots.AddRange(CandidateBuiltinModelDirectories());
+        else
+        {
+            roots.AddRange(CandidateBuiltinModelDirectories());
+        }
         foreach (var root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             yield return Path.Combine(root, fileName);
@@ -524,7 +539,11 @@ public sealed class LocalOnnxEmbeddingClient : IEmbeddingClient, IDisposable
             retryable: retryable);
     }
 
-    private sealed record LocalOnnxModel(BertWordPieceTokenizer Tokenizer, ILocalOnnxEmbeddingRunner Runner);
+    private sealed record LocalOnnxModel(string Key, Func<string, int, BertTokenizedInput> Encode,
+        ILocalOnnxEmbeddingRunner Runner) : IDisposable
+    {
+        public void Dispose() => (Runner as IDisposable)?.Dispose();
+    }
 }
 
 public sealed record LocalOnnxEmbeddingOptions(
@@ -555,6 +574,8 @@ public interface ILocalOnnxEmbeddingRunnerFactory
 
 public interface ILocalOnnxEmbeddingRunner
 {
+    bool SupportsDynamicSequence => false;
+
     ValueTask<LocalOnnxTensorOutput> RunAsync(
         LocalOnnxTensorInputs inputs,
         CancellationToken cancellationToken);
@@ -567,27 +588,34 @@ public sealed record LocalOnnxTensorInputs(
     int BatchSize,
     int SequenceLength)
 {
-    public static LocalOnnxTensorInputs From(IReadOnlyList<BertTokenizedInput> inputs)
+    public static LocalOnnxTensorInputs From(IReadOnlyList<BertTokenizedInput> inputs,
+        long? padId = null, bool trimPadding = false)
     {
         if (inputs.Count == 0)
         {
             throw new ArgumentException("At least one tokenized input is required.", nameof(inputs));
         }
 
-        var sequenceLength = inputs[0].InputIds.Count;
-        if (inputs.Any(input => input.InputIds.Count != sequenceLength ||
-            input.AttentionMask.Count != sequenceLength ||
-            input.TokenTypeIds.Count != sequenceLength))
+        var sequenceLength = inputs.Max(input => input.InputIds.Count);
+        if (inputs.Any(input => (padId is null && input.InputIds.Count != sequenceLength) ||
+            input.AttentionMask.Count != input.InputIds.Count ||
+            input.TokenTypeIds.Count != input.InputIds.Count))
         {
             throw new ArgumentException("Tokenized inputs must have equal sequence lengths.", nameof(inputs));
         }
 
+        if (trimPadding)
+        {
+            // WordPiece right-pads to 512. Dynamic graphs only need the longest non-padding prefix.
+            sequenceLength = inputs.Max(input => input.TokenCount);
+        }
         var inputIds = new long[inputs.Count * sequenceLength];
+        if (padId.HasValue) Array.Fill(inputIds, padId.Value);
         var attentionMask = new long[inputIds.Length];
         var tokenTypeIds = new long[inputIds.Length];
         for (var batch = 0; batch < inputs.Count; batch++)
         {
-            for (var index = 0; index < sequenceLength; index++)
+            for (var index = 0; index < Math.Min(sequenceLength, inputs[batch].InputIds.Count); index++)
             {
                 var offset = batch * sequenceLength + index;
                 inputIds[offset] = inputs[batch].InputIds[index];
@@ -613,6 +641,30 @@ public sealed record BertTokenizedInput(
     IReadOnlyList<long> TokenTypeIds)
 {
     public int TokenCount => AttentionMask.Count(value => value != 0);
+}
+
+internal sealed class BgeM3Tokenizer
+{
+    private readonly SentencePieceTokenizer _tokenizer;
+
+    public BgeM3Tokenizer(string path)
+    {
+        using var file = File.OpenRead(path);
+        _tokenizer = SentencePieceTokenizer.CreateFromTokenizerJson(file, false, false);
+    }
+
+    public BertTokenizedInput Encode(string text, int maxLength)
+    {
+        // tokenizer.json already has XLM-R vocabulary offsets. Reserve both special tokens even on truncation.
+        var pieces = _tokenizer.EncodeToIds(text, false, false, maxLength - 2, out _, out _);
+        var ids = new long[pieces.Count + 2];
+        ids[0] = 0; // <s>
+        for (var i = 0; i < pieces.Count; i++) ids[i + 1] = pieces[i];
+        ids[^1] = 2; // </s>
+        var mask = new long[ids.Length];
+        Array.Fill(mask, 1L);
+        return new(ids, mask, new long[ids.Length]);
+    }
 }
 
 public sealed class BertWordPieceTokenizer
@@ -818,7 +870,9 @@ internal sealed class LocalOnnxEmbeddingRunnerFactory : ILocalOnnxEmbeddingRunne
 
 internal sealed class LocalOnnxEmbeddingRunner : ILocalOnnxEmbeddingRunner, IDisposable
 {
+    public bool SupportsDynamicSequence { get; }
     private readonly InferenceSession _session;
+    private readonly string[]? _denseOutputs;
     private readonly LocalOnnxSessionInputNames _inputNames;
     private readonly object _sync = new();
 
@@ -827,7 +881,23 @@ internal sealed class LocalOnnxEmbeddingRunner : ILocalOnnxEmbeddingRunner, IDis
         try
         {
             _session = new InferenceSession(options.ModelPath);
-            _inputNames = LocalOnnxSessionInputNames.From(ReadSessionInputNames(_session));
+            try
+            {
+                _inputNames = LocalOnnxSessionInputNames.From(ReadSessionInputNames(_session));
+                SupportsDynamicSequence = _session.InputMetadata.Values.All(input =>
+                    input.Dimensions is [_, < 0]);
+                if (BuiltinOnnxEmbeddingModel.IsM3(options.ModelId))
+                {
+                    var name = new[] { "dense_vecs", "sentence_embedding", "token_embeddings", "last_hidden_state" }
+                        .FirstOrDefault(_session.OutputMetadata.ContainsKey);
+                    _denseOutputs = [name ?? throw ProviderError("BGE-M3 模型缺少稠密向量输出。", retryable: false)];
+                }
+            }
+            catch
+            {
+                _session.Dispose();
+                throw;
+            }
         }
         catch (BridgeRequestException)
         {
@@ -863,7 +933,9 @@ internal sealed class LocalOnnxEmbeddingRunner : ILocalOnnxEmbeddingRunner, IDis
 
             try
             {
-                using var results = _session.Run(requestItems);
+                using var run = new RunOptions();
+                using var registration = cancellationToken.Register(static state => ((RunOptions)state!).Terminate = true, run);
+                using var results = _session.Run(requestItems, _denseOutputs ?? _session.OutputNames, run);
                 var output = ExtractOutput(results);
                 var values = ExtractFloatValues(output.Tensor);
                 var shape = ExtractTensorDimensions(output.Tensor);
@@ -875,6 +947,7 @@ internal sealed class LocalOnnxEmbeddingRunner : ILocalOnnxEmbeddingRunner, IDis
             }
             catch (Exception ex)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 throw ProviderError($"ONNX inference failed: {SanitizeRuntimeError(ex)}", retryable: false);
             }
         }

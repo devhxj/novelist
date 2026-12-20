@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Novelist.Agent;
+using Novelist.App.UI.Components.Chat;
 using Novelist.Contracts.App;
 using Novelist.Contracts.Bridge;
 using Novelist.Core.App;
@@ -92,6 +93,8 @@ public sealed class ChatSessionServiceTests : IDisposable
             ["chat:session_created", "chat:started", "agent:1", "agent:1", "agent:1", "agent:1", "chat:title_updated"],
             events.Events.Select(item => item.Name).ToArray());
         Assert.Equal(1, events.Events[1].Payload.GetProperty("turn_id").GetInt32());
+        Assert.All(events.Events.Where(e => e.Name == "agent:1"), e =>
+            Assert.Equal(result.SessionId, e.Payload.GetProperty("session_id").GetString()));
         Assert.Equal(1, events.Events[2].Payload.GetProperty("seq").GetInt32());
         Assert.Equal(0, events.Events[2].Payload.GetProperty("type").GetInt32());
         Assert.Equal(2, events.Events[3].Payload.GetProperty("type").GetInt32());
@@ -572,6 +575,58 @@ public sealed class ChatSessionServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ActiveSessionRejectsConcurrentInputAndCompressionBeforeWritingHistory()
+    {
+        var options = CreateOptions();
+        await InitializeAsync(options);
+        var settings = new FileSystemAppSettingsService(options);
+        var novels = new FileSystemNovelService(options, settings);
+        var novel = await novels.CreateNovelAsync(new("并发对话", "", ""), default);
+        var other = await novels.CreateNovelAsync(new("另一本", "", ""), default);
+        var events = new RecordingBridgeEventSink();
+        var service = CreateService(options, novels, settings, new BlockingChatCompletionClient(), events);
+        var input = new ChatInputPayload("", novel.Id, "持续生成", "test", "model-a", "");
+        var first = service.ChatAsync(input, default).AsTask();
+        var started = await events.WaitForEventAsync("chat:started", TimeSpan.FromSeconds(5));
+        var session = started.Payload.GetProperty("session_id").GetString()!;
+        var duplicate = input with { SessionId = session, Message = "不应保存" };
+        try
+        {
+            await Assert.ThrowsAsync<BridgeRequestException>(() => service.ChatAsync(duplicate, default).AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
+            await Assert.ThrowsAsync<BridgeRequestException>(() => service.CompressContextAsync(new(session, "test", "model-a"), default).AsTask());
+            Assert.False(first.IsCompleted);
+        }
+        finally { await service.CancelChatAsync(session, default); }
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        await Assert.ThrowsAsync<BridgeRequestException>(() =>
+            service.ChatAsync(duplicate with { NovelId = other.Id }, default).AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
+        var user = Assert.Single(await service.GetSessionMessagesAsync(session, default), m => m.Role == "user");
+        Assert.Equal(input.Message, user.Content);
+    }
+
+    [Fact]
+    public async Task CancellationAfterToolExecutionPersistsOnlyCompletedCalls()
+    {
+        var options = CreateOptions();
+        await InitializeAsync(options);
+        var settings = new FileSystemAppSettingsService(options);
+        var novels = new FileSystemNovelService(options, settings);
+        var novel = await novels.CreateNovelAsync(new("工具中断", "", ""), default);
+        using var cts = new CancellationTokenSource();
+        var tools = new RecordingChatToolExecutor { AfterCall = cts.Cancel };
+        var client = new ToolLoopChatCompletionClient([[Search("finished"), Search("skipped")]], "标题");
+        var service = CreateService(options, novels, settings, client, new RecordingBridgeEventSink(), tools);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.ChatAsync(new("", novel.Id, "查找", "test", "model-a", ""), cts.Token).AsTask());
+        Assert.Equal(["finished"], tools.Invocations);
+        var session = (await settings.GetSettingsAsync(default)).LastSessionId!;
+        var history = await service.GetSessionMessagesAsync(session, default);
+        Assert.Contains("finished", Assert.Single(history, m => m.Role == "tool").ExtraMetadata);
+        Assert.Contains(history, m => m.EventType == "system_interrupted");
+        Assert.Single(client.Requests);
+    }
+
+    [Fact]
     public async Task CancelChatStopsActiveStreamAndPersistsUserStoppedMarker()
     {
         var options = CreateOptions();
@@ -1018,6 +1073,10 @@ public sealed class ChatSessionServiceTests : IDisposable
             CancellationToken.None);
 
         Assert.Equal("已根据审稿报告整理。", result.FinalText);
+        var seq = events.Events.Where(e => e.Name == "agent:1").Select(e => e.Payload.GetProperty("seq").GetInt32()).ToArray();
+        Assert.Equal(Enumerable.Range(1, seq.Length), seq);
+        Assert.Contains(events.Events, e => e.Name == "agent:1" &&
+            e.Payload.GetProperty("type").GetInt32() == 1 && e.Payload.GetProperty("sub_task_id").GetString() == "call_sub_1");
         Assert.Equal(4, completion.Requests.Count);
         Assert.Contains(completion.Requests[0].Tools!, tool => tool.Name == "run_subagent");
         Assert.DoesNotContain(completion.Requests[1].Tools!, tool => tool.Name == "run_subagent");
@@ -1093,6 +1152,189 @@ public sealed class ChatSessionServiceTests : IDisposable
             message.AgentType == "main" &&
             message.ExtraMetadata?.Contains("run_subagent", StringComparison.Ordinal) == true);
     }
+
+    [Fact]
+    public async Task WorkflowHandsEvidenceToReadOnlyReviewerAndReturnsOnlyFinalReport()
+    {
+        var options = CreateOptions();
+        await InitializeAsync(options);
+        var settings = new FileSystemAppSettingsService(options);
+        var novels = new FileSystemNovelService(options, settings);
+        var novel = await novels.CreateNovelAsync(new CreateNovelPayload("记忆审稿", "", ""), default);
+        var events = new RecordingBridgeEventSink();
+        var subagents = new DeferredSubagentRunner();
+        var tools = new NovelistMafChatToolExecutor(new NovelistMafToolRegistry(
+            new EmptyStoryMemorySearchService(), null, null, events, subagents));
+        var client = new ToolLoopChatCompletionClient(
+        [
+            [new(ChatCompletionStreamEventKind.ToolCall, ToolCall: new("task-73", "run_subagent",
+                """{"agent_type":"memory_review","instruction":"先检索再审阅渡口章节"}"""))],
+            [new(ChatCompletionStreamEventKind.Content, "第五章，船票已遗失。")],
+            [new(ChatCompletionStreamEventKind.Content, "补充购票过程。")],
+            [new(ChatCompletionStreamEventKind.Content, "已核对渡口伏笔。")]
+        ], "审稿");
+        var service = CreateService(options, novels, settings, client, events, tools);
+        subagents.SetTarget(service);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var result = await service.ChatAsync(new("", novel.Id, "先查跨章记忆再审稿", "test", "model-a", ""), timeout.Token);
+        Assert.Equal("已核对渡口伏笔。", result.FinalText);
+        Assert.Equal(4, client.Requests.Count);
+        Assert.Contains(client.Requests[1].Messages, m => m.Content.Contains("审阅渡口章节"));
+        Assert.Contains(client.Requests[2].Messages, m => m.Content.Contains("船票已遗失"));
+        foreach (var child in client.Requests.Skip(1).Take(2))
+            Assert.Equal(["search_story_memory"], child.Tools!.Select(t => t.Name));
+        var report = Assert.Single(client.Requests[3].Messages, m => m.Role == "tool");
+        Assert.DoesNotContain("船票已遗失", report.Content);
+        Assert.Equal("补充购票过程。", JsonElement.Parse(report.Content).GetProperty("data").GetProperty("report").GetString());
+        var stream = events.Events.Where(e => e.Name == "agent:1").Select(e => e.Payload).ToArray();
+        Assert.Equal(Enumerable.Range(1, stream.Length), stream.Select(e => e.GetProperty("seq").GetInt32()));
+        Assert.Equal(["memory", "review"], stream.Where(e => e.GetProperty("type").GetInt32() == 1)
+            .Select(e => e.GetProperty("agent_type").GetString()));
+        var replay = ChatHistoryReplayer.Replay(await service.GetSessionMessagesAsync(result.SessionId, default));
+        var assistant = Assert.Single(replay, item => item.Role == "assistant");
+        Assert.Equal(["task-73/memory", "task-73/review"], assistant.Subagents.Select(s => s.SubTaskId));
+        Assert.Equal(["记忆检索员", "章节审稿人"], assistant.Subagents.Select(s => s.DisplayTitle));
+        Assert.Equal(result.FinalText, assistant.Content);
+    }
+
+    [Theory]
+    [InlineData("review", "child")]
+    [InlineData("memory_review", "child/memory")]
+    public async Task RejectedSubagentWriteEndsOnlyThatTaskAndReturnsFailureToParent(string role, string taskId)
+    {
+        var options = CreateOptions();
+        await InitializeAsync(options);
+        var settings = new FileSystemAppSettingsService(options);
+        var novels = new FileSystemNovelService(options, settings);
+        var novel = await novels.CreateNovelAsync(new CreateNovelPayload("只读子代理", "", ""), default);
+        var content = new FileSystemChapterContentService(options, novels);
+        var chapter = await content.CreateChapterAsync(new(novel.Id, "序章"), default);
+        var baseline = await content.GetContentAsync(novel.Id, chapter.FilePath, default);
+        var events = new RecordingBridgeEventSink();
+        var approvals = new ToolApprovalCoordinator(events);
+        var subagents = new DeferredSubagentRunner();
+        var tools = new NovelistMafChatToolExecutor(new NovelistMafToolRegistry(
+            new EmptyStoryMemorySearchService(), content, approvals, events, subagents));
+        var client = new ToolLoopChatCompletionClient(
+        [
+            [new(ChatCompletionStreamEventKind.ToolCall, ToolCall: new("child", "run_subagent",
+                $$"""{"agent_type":"{{role}}","instruction":"只审阅"}"""))],
+            [new(ChatCompletionStreamEventKind.Content, "检查正文"),
+             new(ChatCompletionStreamEventKind.ToolCall, ToolCall: new("no-write", "edit",
+                """{"path":"chapters/001.md","change_type":"full_replace","new_content":"不应写入"}"""))],
+            [new(ChatCompletionStreamEventKind.Content, "子任务未获写入权限")]
+        ], "审阅");
+        var service = CreateService(options, novels, settings, client, events, tools, approvals, content);
+        subagents.SetTarget(service);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var result = await service.ChatAsync(new("", novel.Id, "审阅", "test", "model-a", ""), timeout.Token);
+        Assert.Equal("子任务未获写入权限", result.FinalText);
+        Assert.Equal(baseline, await content.GetContentAsync(novel.Id, chapter.FilePath, default));
+        Assert.Equal(0, approvals.PendingCount);
+        var response = client.Requests[2].Messages.Single(m => m.ToolCallId == "child");
+        Assert.False(JsonElement.Parse(response.Content).GetProperty("success").GetBoolean());
+        var updates = events.Events.Where(e => e.Name == "agent:1").Select(e => e.Payload).ToList();
+        Assert.Equal(Enumerable.Range(1, updates.Count), updates.Select(e => e.GetProperty("seq").GetInt32()));
+        Assert.Single(updates, e => e.GetProperty("type").GetInt32() == 5 && e.GetProperty("sub_task_id").GetString() == taskId);
+        Assert.DoesNotContain(updates, e => e.TryGetProperty("tool_id", out var id) && id.GetString() == "no-write");
+        var replay = ChatHistoryReplayer.Replay(await service.GetSessionMessagesAsync(result.SessionId, default));
+        var assistant = Assert.Single(replay, m => m.Role == "assistant");
+        Assert.NotNull(Assert.Single(assistant.Subagents).Error);
+        Assert.False(Assert.Single(assistant.ToolCalls).Success);
+    }
+
+    [Fact]
+    public async Task HarnessPreservesMultiToolOrderAndHistoryOverCompressionAndNextTurn()
+    {
+        var options = CreateOptions();
+        await InitializeAsync(options);
+        var settings = new FileSystemAppSettingsService(options);
+        var novels = new FileSystemNovelService(options, settings);
+        var novel = await novels.CreateNovelAsync(new CreateNovelPayload("多轮调用", "", ""), default);
+        var events = new RecordingBridgeEventSink();
+        var tools = new RecordingChatToolExecutor();
+        var client = new ToolLoopChatCompletionClient(
+        [
+            [
+                new(ChatCompletionStreamEventKind.Thinking, "先查两次"),
+                new(ChatCompletionStreamEventKind.Content, "检索中"),
+                Search("first"), Search("second"),
+                new(ChatCompletionStreamEventKind.Usage, Usage: JsonElement.Parse("""{"total_tokens":30000}"""))
+            ],
+            [new(ChatCompletionStreamEventKind.Thinking, "再查一次"), Search("third")],
+            [new(ChatCompletionStreamEventKind.Content, "最终回复")],
+            [new(ChatCompletionStreamEventKind.Content, "续写")]
+        ], "压缩后摘要");
+        var service = CreateService(options, novels, settings, client, events, tools);
+        var result = await service.ChatAsync(new("", novel.Id, "检查旧城伏笔", "test", "model-a", "high"), default);
+        Assert.Equal("最终回复", result.FinalText);
+        Assert.Equal(3, client.Requests.Count);
+        Assert.Equal(["first", "second", "third"], tools.Invocations);
+        foreach (var next in client.Requests.Skip(1))
+        {
+            Assert.Single(next.Messages, m => m.Content.Contains("压缩后摘要"));
+            Assert.Equal(2, next.Messages.Count(m => m.Role == "tool" && m.ToolCallId is "first" or "second"));
+            Assert.Equal("先查两次", next.Messages.Single(m => m.Content == "检索中").ThinkingContent);
+        }
+        Assert.Equal("再查一次", client.Requests[2].Messages.Single(m => m.ToolCalls?.First().Id == "third").ThinkingContent);
+        Assert.Single(events.Events, e => e.Name == "agent:1" && e.Payload.TryGetProperty("compression_phase", out var phase)
+            && phase.GetString() == "done");
+        await service.ChatAsync(new(result.SessionId, novel.Id, "续写", "test", "model-a", ""), default);
+        Assert.Equal(["first", "second", "third"], client.Requests[^1].Messages.Where(m => m.Role == "tool").Select(m => m.ToolCallId));
+        Assert.Equal(3, tools.Invocations.Count);
+    }
+
+    [Fact]
+    public async Task HarnessStopsAfterEightToolRoundsAndPersistsLastResult()
+    {
+        var options = CreateOptions();
+        await InitializeAsync(options);
+        var settings = new FileSystemAppSettingsService(options);
+        var novels = new FileSystemNovelService(options, settings);
+        var novel = await novels.CreateNovelAsync(new CreateNovelPayload("次数上限", "", ""), default);
+        var events = new RecordingBridgeEventSink();
+        var tools = new RecordingChatToolExecutor();
+        var client = new ToolLoopChatCompletionClient(
+            Enumerable.Range(1, 9).Select(i => new[] { Search($"call-{i}") }).ToArray(), "标题");
+        var service = CreateService(options, novels, settings, client, events, tools);
+        var error = await Assert.ThrowsAsync<BridgeRequestException>(() =>
+            service.ChatAsync(new("", novel.Id, "查找", "test", "model-a", ""), default).AsTask());
+        Assert.Contains("轮次过多", error.Message);
+        Assert.Equal(8, client.Requests.Count);
+        Assert.Equal(8, tools.Invocations.Count);
+        var session = (await settings.GetSettingsAsync(default)).LastSessionId;
+        var messages = await service.GetSessionMessagesAsync(session!, default);
+        Assert.Equal(8, messages.Count(m => m.Role == "tool"));
+        Assert.Contains("call-8", messages.Last(m => m.Role == "tool").ExtraMetadata);
+    }
+
+    [Theory]
+    [InlineData("first", "search_story_memory", "{}")]
+    [InlineData("second", "web_search", "{}")]
+    [InlineData("second", "search_story_memory", "[]")]
+    [InlineData("second", "search_story_memory", "{\"query\":1,\"query\":2}")]
+    public async Task HarnessRefusesInvalidBatchBeforeExecutingAnyTool(string id, string name, string json)
+    {
+        var options = CreateOptions();
+        await InitializeAsync(options);
+        var settings = new FileSystemAppSettingsService(options);
+        var novels = new FileSystemNovelService(options, settings);
+        var novel = await novels.CreateNovelAsync(new CreateNovelPayload("工具授权", "", ""), default);
+        var events = new RecordingBridgeEventSink();
+        var tools = new RecordingChatToolExecutor();
+        var client = new ToolLoopChatCompletionClient(
+            [[Search("first"), new(ChatCompletionStreamEventKind.ToolCall, ToolCall: new(id, name, json))]], "标题");
+        var service = CreateService(options, novels, settings, client, events, tools);
+        await Assert.ThrowsAsync<BridgeRequestException>(() =>
+            service.ChatAsync(new("", novel.Id, "查找", "test", "model-a", ""), default).AsTask());
+        Assert.Empty(tools.Invocations);
+        Assert.Single(client.Requests);
+        Assert.Single(events.Events, e => e.Name == "agent:1" && e.Payload.GetProperty("type").GetInt32() == 5);
+    }
+
+    private static ChatCompletionStreamEvent Search(string id) =>
+        new(ChatCompletionStreamEventKind.ToolCall,
+            ToolCall: new ChatToolCall(id, "search_story_memory", """{"query":"旧城"}"""));
 
     [Fact]
     public async Task SubagentToolDefinitionsAllowReadOnlyStructuredToolsOnly()
@@ -1171,8 +1413,10 @@ public sealed class ChatSessionServiceTests : IDisposable
         Assert.DoesNotContain("delete_record", subagentTools);
     }
 
-    [Fact]
-    public async Task CancelChatStopsActiveSubagentRunAndPersistsUserStoppedMarker()
+    [Theory]
+    [InlineData("memory", "call_sub_blocking")]
+    [InlineData("memory_review", "call_sub_blocking/memory")]
+    public async Task CancelChatStopsActiveSubagentRunAndPersistsUserStoppedMarker(string role, string childId)
     {
         var options = CreateOptions();
         await InitializeAsync(options);
@@ -1188,7 +1432,7 @@ public sealed class ChatSessionServiceTests : IDisposable
             approvals: null,
             events,
             subagents));
-        var completion = new SubagentBlockingChatCompletionClient();
+        var completion = new SubagentBlockingChatCompletionClient(role);
         var service = CreateService(
             options,
             novelService,
@@ -1208,14 +1452,18 @@ public sealed class ChatSessionServiceTests : IDisposable
         await events.WaitForEventAsync(
             "agent:1",
             item => item.Payload.TryGetProperty("sub_task_id", out var subTaskId) &&
-                subTaskId.GetString() == "call_sub_blocking" &&
+                subTaskId.GetString() == childId &&
                 item.Payload.GetProperty("type").GetInt32() == 2,
             TimeSpan.FromSeconds(3));
 
         await service.CancelChatAsync(sessionId, CancellationToken.None);
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await chatTask);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => chatTask.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal(2, completion.Requests.Count);
         var messages = await service.GetSessionMessagesAsync(sessionId, CancellationToken.None);
+        var stopped = Assert.Single(ChatHistoryReplayer.Replay(messages).SelectMany(message => message.Subagents));
+        Assert.Equal(childId, stopped.SubTaskId);
+        Assert.Equal("已停止", stopped.Status);
         Assert.Contains(messages, message =>
             message.Role == "system" &&
             message.EventType == "user_stopped" &&
@@ -1492,6 +1740,7 @@ public sealed class ChatSessionServiceTests : IDisposable
             settings,
             new StaticLlmConfigurationService(),
             completion,
+            new MafChatAgentRunner(),
             events,
             approvals,
             tools,
@@ -1771,7 +2020,7 @@ public sealed class ChatSessionServiceTests : IDisposable
         }
     }
 
-    private sealed class SubagentBlockingChatCompletionClient : IChatCompletionClient
+    private sealed class SubagentBlockingChatCompletionClient(string role) : IChatCompletionClient
     {
         private int _streamCount;
 
@@ -1790,7 +2039,7 @@ public sealed class ChatSessionServiceTests : IDisposable
                     ToolCall: new ChatToolCall(
                         "call_sub_blocking",
                         "run_subagent",
-                        """{"agent_type":"memory","instruction":"持续检索"}"""));
+                        $$"""{"agent_type":"{{role}}","instruction":"持续检索"}"""));
                 yield break;
             }
 
@@ -1809,6 +2058,8 @@ public sealed class ChatSessionServiceTests : IDisposable
 
     private sealed class RecordingChatToolExecutor : IChatToolExecutor
     {
+        public Action? AfterCall { get; init; }
+        public List<string> Invocations { get; } = [];
         public long LastNovelId { get; private set; }
 
         public ChatToolCall? LastCall { get; private set; }
@@ -1839,7 +2090,9 @@ public sealed class ChatSessionServiceTests : IDisposable
         {
             cancellationToken.ThrowIfCancellationRequested();
             LastNovelId = context.NovelId;
+            Invocations.Add(call.Id);
             LastCall = call;
+            AfterCall?.Invoke();
             var data = JsonSerializer.SerializeToElement(new
             {
                 query = "旧城门暗号",

@@ -101,6 +101,40 @@ public sealed class MafStructuredToolIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task LocationDetailToleratesNonJsonStructuredFields()
+    {
+        var options = CreateOptions();
+        await InitializeAsync(options);
+        var settings = new FileSystemAppSettingsService(options);
+        var novelService = new FileSystemNovelService(options, settings);
+        var novel = await novelService.CreateNovelAsync(new CreateNovelPayload("长夜档案", "旧城疑案", "悬疑"), CancellationToken.None);
+        var chapters = new FileSystemChapterContentService(options, novelService);
+        var world = new FileSystemWorldEntityService(options, novelService);
+        var location = await world.CreateLocationAsync(
+            novel.Id,
+            new CreateLocationPayload("旧城", "城市", "雾中的旧城", "not-json", null, "raw-tags"),
+            CancellationToken.None);
+        var executor = new NovelistMafChatToolExecutor(new NovelistMafToolRegistry(
+            new EmptyStoryMemorySearchService(),
+            chapters,
+            approvals: null,
+            events: null,
+            subagents: null,
+            preferences: null,
+            world: world,
+            planning: null));
+
+        var detail = await ExecuteAsync(
+            executor,
+            novel.Id,
+            "get_locations",
+            $$"""{"mode":"detail","location_id":{{location.Id}}}""");
+
+        var content = detail.GetProperty("content").GetString();
+        Assert.Contains("not-json", content, StringComparison.Ordinal);
+        Assert.Contains("raw-tags", content, StringComparison.Ordinal);
+    }
+    [Fact]
     public async Task DeleteRecordRequestsApprovalAndRejectsImpactedRecords()
     {
         var options = CreateOptions();

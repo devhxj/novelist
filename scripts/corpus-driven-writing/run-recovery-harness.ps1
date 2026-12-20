@@ -34,7 +34,7 @@ Push-Location $repoRoot
 try {
  & dotnet build $hostProject -c $Configuration -v minimal
  if ($LASTEXITCODE -ne 0) { throw "Harness host build failed." }
- $hostDll = Join-Path $PSScriptRoot "CorpusHarnessHost/bin/$Configuration/net10.0/Novelist.IntegrationTests.dll"
+ $hostDll = Join-Path $PSScriptRoot "CorpusHarnessHost/bin/$Configuration/net11.0/Novelist.IntegrationTests.dll"
  $results = @()
  for ($round = 1; $round -le $Rounds; $round++) {
  foreach ($point in $points) {

@@ -47,20 +47,13 @@ public sealed class ReferenceMaterializationChapterDiagnosticsTests
     }
 
     [Fact]
-    public async Task SinkDerivesOtherMsFromRemainingTime()
+    public void DerivesOtherMsFromRemainingTime()
     {
-        var sink = new ReferenceMaterializationChapterDiagnosticsSink();
+        var diagnostics = new ReferenceMaterializationChapterDiagnostics(
+            "run-3", 2, PlanMs: 10, RoundMs: 20, RoundCount: 1, QualifyMs: 3,
+            EmbedMs: 4, IndexMs: 5, TotalMs: 60, ModelCallCount: 1);
 
-        // 先制造一段真实墙钟，让差值落在未夹紧区间；
-        // 注入值必须小于它，否则 other_ms 会被夹到 0（那是另一个用例的职责）。
-        await Task.Delay(60);
-        sink.AddPlan(10d);
-        sink.AddRound(20d);
-
-        var diagnostics = sink.Complete("run-3", 2);
-
-        Assert.True(diagnostics.TotalMs >= 60d);
-        Assert.InRange(diagnostics.OtherMs, diagnostics.TotalMs - 31d, diagnostics.TotalMs - 29d);
+        Assert.Equal(18d, diagnostics.OtherMs);
     }
 
     [Fact]

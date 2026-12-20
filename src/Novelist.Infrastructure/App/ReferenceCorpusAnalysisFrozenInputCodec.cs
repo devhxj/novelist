@@ -1,17 +1,14 @@
 using System.Security.Cryptography;
-using System.Text.Json;
 using Novelist.Core.App;
 
 namespace Novelist.Infrastructure.App;
 
 internal static class ReferenceCorpusAnalysisFrozenInputCodec
 {
- private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-
  public static (string Json, string Hash) Serialize<T>(T payload)
  {
  ArgumentNullException.ThrowIfNull(payload);
- var json = JsonSerializer.Serialize(payload, JsonOptions);
+ var json = SqliteJson.Serialize(payload);
  return (json, SqliteReferenceCorpusAnalysisJobStore.ComputeInputPayloadHash(json));
  }
 
@@ -25,7 +22,7 @@ internal static class ReferenceCorpusAnalysisFrozenInputCodec
  throw new ReferenceCorpusAnalysisJobConflictException("analysis_snapshot_corrupt: frozen payload hash does not match.");
  }
 
- return JsonSerializer.Deserialize<T>(json, JsonOptions)
+ return SqliteJson.Deserialize<T>(json)
  ?? throw new ReferenceCorpusAnalysisJobConflictException("analysis_snapshot_corrupt: frozen payload is empty.");
  }
 
@@ -40,7 +37,7 @@ internal static class ReferenceCorpusAnalysisFrozenInputCodec
  var canonical = observations
  .OrderBy(item => item.ObservationId, StringComparer.Ordinal)
  .ToArray();
- var bytes = JsonSerializer.SerializeToUtf8Bytes(canonical, JsonOptions);
+ var bytes = SqliteJson.SerializeToUtf8Bytes(canonical);
  return Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
  }
 }

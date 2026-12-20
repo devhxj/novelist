@@ -29,11 +29,6 @@ public sealed class FileSystemStyleSkillExtractionService : IStyleSkillExtractio
     private const string StatusFailed = "failed";
     private const string StatusCancelled = "cancelled";
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true
-    };
-
     private readonly AppInitializationOptions _options;
     private readonly INovelService _novels;
     private readonly IStyleSampleService _samples;
@@ -517,7 +512,7 @@ public sealed class FileSystemStyleSkillExtractionService : IStyleSkillExtractio
         }
 
         await using var stream = File.OpenRead(path);
-        var store = await JsonSerializer.DeserializeAsync<StyleSkillExtractionStoreDocument>(stream, JsonOptions, cancellationToken)
+        var store = await JsonSerializer.DeserializeAsync(stream, FileSystemJsonContext.Default.StyleSkillExtractionStore, cancellationToken)
             ?? throw new InvalidOperationException("Style skill extraction store is empty or malformed.");
         ValidateStore(store);
         return store;
@@ -536,7 +531,7 @@ public sealed class FileSystemStyleSkillExtractionService : IStyleSkillExtractio
         {
             await using (var stream = File.Create(tempPath))
             {
-                await JsonSerializer.SerializeAsync(stream, store, JsonOptions, cancellationToken);
+                await JsonSerializer.SerializeAsync(stream, store, FileSystemJsonContext.Default.StyleSkillExtractionStore, cancellationToken);
             }
 
             File.Move(tempPath, path, overwrite: true);
@@ -622,7 +617,7 @@ public sealed class FileSystemStyleSkillExtractionService : IStyleSkillExtractio
 
         foreach (var sample in samples)
         {
-            var stats = JsonSerializer.Serialize(sample.Stats, JsonOptions);
+            var stats = JsonSerializer.Serialize(sample.Stats, FileSystemJsonContext.Default.StyleSampleStats);
             prompt.AppendLine();
             prompt.AppendLine(CultureInfo.InvariantCulture, $"## sample_id={sample.SampleId}");
             prompt.AppendLine(CultureInfo.InvariantCulture, $"name: {sample.Name}");
@@ -847,7 +842,7 @@ public sealed class FileSystemStyleSkillExtractionService : IStyleSkillExtractio
 
     private sealed record ResolvedSkillDestination(string SkillName, string FilePath);
 
-    private sealed class StyleSkillExtractionStoreDocument
+    internal sealed class StyleSkillExtractionStoreDocument
     {
         [JsonPropertyName("version")]
         public int Version { get; set; } = 1;
@@ -856,7 +851,7 @@ public sealed class FileSystemStyleSkillExtractionService : IStyleSkillExtractio
         public List<StyleSkillExtractionRunStoreItem> Runs { get; set; } = [];
     }
 
-    private sealed class StyleSkillExtractionRunStoreItem
+    internal sealed class StyleSkillExtractionRunStoreItem
     {
         [JsonPropertyName("task_id")]
         public string TaskId { get; set; } = string.Empty;

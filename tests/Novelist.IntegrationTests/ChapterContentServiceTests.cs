@@ -57,6 +57,22 @@ public sealed class ChapterContentServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task LongChapterCountsCjkRangesAndEnglishContractionsWithoutCountingPunctuation()
+    {
+        var options = CreateOptions();
+        await InitializeAsync(options);
+        var novels = new FileSystemNovelService(options);
+        var novel = await novels.CreateNovelAsync(new CreateNovelPayload("字数统计", "", ""), default);
+        var chapters = new FileSystemChapterContentService(options, novels);
+        var chapter = await chapters.CreateChapterAsync(new CreateChapterPayload(novel.Id, "混排"), default);
+        const string line = "汉\u3400\uF900，don't re-enter 123 🌊\r\n";
+        var text = string.Concat(Enumerable.Repeat(line, 5000));
+        await chapters.SaveContentAsync(new SaveContentPayload(novel.Id, chapter.FilePath, text), default);
+
+        Assert.Equal(6 * 5000, Assert.Single(await chapters.GetChaptersAsync(novel.Id, default)).WordCount);
+    }
+
+    [Fact]
     public async Task SaveContentMarksRagIndexStaleAfterChapterMetadataIsPersisted()
     {
         var options = CreateOptions();

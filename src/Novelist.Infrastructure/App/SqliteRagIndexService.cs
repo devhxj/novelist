@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -14,6 +15,8 @@ public sealed class SqliteRagIndexService : IRagIndexService, IRagSemanticSearch
 {
     private const string ChunkerVersion = "paragraph-v1";
     private const int MaxChunkChars = 1800;
+    private const int LocalChunkChars = 480;
+    private const string LocalChunkerVersion = "paragraph-bge-480-v2";
     private const int EmbeddingBatchSize = 64;
     private static readonly Regex BlankLinePattern = new(@"\n\s*\n", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
@@ -26,6 +29,7 @@ public sealed class SqliteRagIndexService : IRagIndexService, IRagSemanticSearch
     private readonly ISqliteVecQueryProvider _vecQuery;
     private readonly SemaphoreSlim _mutex = new(1, 1);
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
+    private readonly ConcurrentDictionary<long, byte> _rebuilding = new();
 
     public SqliteRagIndexService(
         AppInitializationOptions? options = null,
@@ -51,6 +55,13 @@ public sealed class SqliteRagIndexService : IRagIndexService, IRagSemanticSearch
         CancellationToken cancellationToken)
     {
         ValidateNovelId(novelId);
+        var options = await _embeddingConfiguration.GetActiveEmbeddingOptionsAsync(cancellationToken);
+        return await ReadIndexStateAsync(novelId, options, cancellationToken);
+    }
+
+    private async ValueTask<RagIndexStatePayload?> ReadIndexStateAsync(long novelId, EmbeddingRequestOptions? options,
+        CancellationToken cancellationToken)
+    {
         await _mutex.WaitAsync(cancellationToken);
         try
         {
@@ -60,13 +71,26 @@ public sealed class SqliteRagIndexService : IRagIndexService, IRagSemanticSearch
             await using var command = connection.CreateCommand();
             command.CommandText = """
                 SELECT novel_id, provider_key, model_id, dimensions, chunker_version, status,
-                       chunk_count, vector_table, last_error, updated_at
+                       chunk_count, vector_table, last_error, updated_at,
+                       (SELECT profile_hash FROM rag_embedding_profiles WHERE novel_id = $novel_id)
                 FROM rag_index_state
                 WHERE novel_id = $novel_id;
                 """;
             command.Parameters.AddWithValue("$novel_id", novelId);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            return await reader.ReadAsync(cancellationToken) ? ReadState(reader) : null;
+            if (!await reader.ReadAsync(cancellationToken)) return null;
+            var state = ReadState(reader);
+            if (state.Status == "building")
+                return state with { Status = "stale", LastError = "上次索引重建中断，请重新建立索引。" };
+            if (state.Status != "ready") return state;
+            if (options is null)
+                return state with { Status = "missing_config", LastError = "请配置本地或在线向量模型。" };
+            if (!string.Equals(options.ProviderKey, state.ProviderKey, StringComparison.OrdinalIgnoreCase) ||
+                options.ModelId != state.ModelId || (options.Dimensions is int width && state.Dimensions != width) ||
+                state.ChunkerVersion != (SqliteVecSearchRecord.IsLocalBge(options) ? LocalChunkerVersion : ChunkerVersion) ||
+                (!reader.IsDBNull(10) && reader.GetString(10) != ProfileHash(options)))
+                return state with { Status = "stale", LastError = "向量配置已变化，请重建当前作品索引。" };
+            return state;
         }
         finally
         {
@@ -109,154 +133,115 @@ public sealed class SqliteRagIndexService : IRagIndexService, IRagSemanticSearch
         }
     }
 
-    public async ValueTask<RagIndexStatePayload> RebuildNovelAsync(
-        long novelId,
-        CancellationToken cancellationToken)
+    public async ValueTask<RagIndexStatePayload> RebuildNovelAsync(long novelId, CancellationToken cancellationToken)
     {
         ValidateNovelId(novelId);
-        await EnsureNovelExistsAsync(novelId, cancellationToken);
-        var chunks = await BuildChunksAsync(novelId, cancellationToken);
-        var embeddingOptions = await _embeddingConfiguration.GetActiveEmbeddingOptionsAsync(cancellationToken);
-
-        if (embeddingOptions is null)
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!_rebuilding.TryAdd(novelId, 0))
+            throw new InvalidOperationException("当前作品正在重建检索索引。");
+        try
         {
-            var state = new RagIndexStatePayload(
-                novelId,
-                ProviderKey: string.Empty,
-                ModelId: string.Empty,
-                Dimensions: 0,
-                ChunkerVersion,
-                Status: "missing_config",
-                ChunkCount: chunks.Count,
-                VectorTable: string.Empty,
-                LastError: "Embedding provider is not configured.",
-                UpdatedAt: DateTimeOffset.UtcNow);
-            await ReplaceChunksAndStateAsync(chunks, state, cancellationToken);
+            return await RebuildCoreAsync(novelId, cancellationToken);
+        }
+        finally
+        {
+            _rebuilding.TryRemove(novelId, out _);
+        }
+    }
+
+    private async ValueTask<RagIndexStatePayload> RebuildCoreAsync(long novelId, CancellationToken cancellationToken)
+    {
+        var database = await DatabasePathAsync(cancellationToken);
+        await EnsureNovelExistsAsync(novelId, cancellationToken);
+        var options = await _embeddingConfiguration.GetActiveEmbeddingOptionsAsync(cancellationToken);
+        var local = options is not null && SqliteVecSearchRecord.IsLocalBge(options);
+        var chunkLimit = local ? LocalChunkChars : MaxChunkChars;
+        var chunks = await BuildChunksAsync(novelId, chunkLimit, cancellationToken);
+        var state = new RagIndexStatePayload(novelId, options?.ProviderKey ?? "", options?.ModelId ?? "",
+            options?.Dimensions ?? 0, local ? LocalChunkerVersion : ChunkerVersion, "ready", chunks.Count,
+            "", "", DateTimeOffset.UtcNow);
+        if (options is null)
+        {
+            state = state with { Status = "missing_config", LastError = "Embedding provider is not configured." };
+            if (await GetIndexStateAsync(novelId, cancellationToken) is null)
+                await ReplaceChunksAndStateAsync(database, chunks, state, null, null, cancellationToken);
             return state;
         }
 
-        if (chunks.Count == 0)
-        {
-            await _refreshGate.WaitAsync(cancellationToken);
-            try
-            {
-                var currentChunks = await BuildChunksAsync(novelId, cancellationToken);
-                if (!ChunksMatch(chunks, currentChunks))
-                {
-                    var staleState = BuildContentChangedDuringRebuildState(novelId, embeddingOptions, currentChunks);
-                    await ReplaceChunksAndStateAsync(currentChunks, staleState, cancellationToken);
-                    return staleState;
-                }
-
-                var emptyState = new RagIndexStatePayload(
-                    novelId,
-                    embeddingOptions.ProviderKey,
-                    embeddingOptions.ModelId,
-                    embeddingOptions.Dimensions ?? 0,
-                    ChunkerVersion,
-                    Status: "ready",
-                    ChunkCount: 0,
-                    VectorTable: string.Empty,
-                    LastError: string.Empty,
-                    UpdatedAt: DateTimeOffset.UtcNow);
-                await ReplaceChunksAndStateAsync(chunks, emptyState, cancellationToken);
-                return emptyState;
-            }
-            finally
-            {
-                _refreshGate.Release();
-            }
-        }
-
+        var profile = ProfileHash(options);
         try
         {
-            var embeddingItems = await EmbedChunksAsync(chunks, embeddingOptions, cancellationToken);
-            var dimensions = embeddingItems[0].Vector.Count;
-            var vectorTable = SqliteVecTableProvisioner.BuildVectorTableName(novelId, dimensions);
+            IReadOnlyList<EmbeddingItemResult> items = chunks.Count == 0 ? [] :
+                await EmbedChunksAsync(chunks, options, cancellationToken);
+            if (items.Count > 0)
+            {
+                var width = items[0].Vector.Count;
+                state = state with { Dimensions = width, VectorTable = SqliteVecTableProvisioner.BuildVectorTableName(novelId, width) };
+            }
+
             await _refreshGate.WaitAsync(cancellationToken);
             try
             {
-                var currentChunks = await BuildChunksAsync(novelId, cancellationToken);
+                var currentChunks = await BuildChunksAsync(novelId, chunkLimit, cancellationToken);
+                if (!await MatchesSourceAsync(database, profile, cancellationToken))
+                    return state with { Status = "stale", LastError = "数据目录或向量配置已变化，请重新建立索引。" };
                 if (!ChunksMatch(chunks, currentChunks))
                 {
-                    var staleState = BuildContentChangedDuringRebuildState(novelId, embeddingOptions, currentChunks);
-                    await ReplaceChunksAndStateAsync(currentChunks, staleState, cancellationToken);
-                    return staleState;
+                    var stale = BuildContentChangedDuringRebuildState(novelId, options, currentChunks);
+                    await ReplaceChunksAndStateAsync(database, currentChunks, stale, null, null, cancellationToken);
+                    return stale;
                 }
 
-                var state = new RagIndexStatePayload(
-                    novelId,
-                    embeddingOptions.ProviderKey,
-                    embeddingOptions.ModelId,
-                    dimensions,
-                    ChunkerVersion,
-                    Status: "building",
-                    ChunkCount: chunks.Count,
-                    vectorTable,
-                    LastError: string.Empty,
-                    UpdatedAt: DateTimeOffset.UtcNow);
-
-                var rowIds = await ReplaceChunksAndStateAsync(chunks, state, cancellationToken);
-                var vectors = embeddingItems
-                    .Select((item, index) => new SqliteVecVectorRecord(rowIds[chunks[index].ChunkId], chunks[index].ChunkId, item.Vector))
-                    .ToArray();
-                var databasePath = await DatabasePathAsync(cancellationToken);
-                var provisionRequest = new SqliteVecProvisionRequest(
-                    vectorTable,
-                    dimensions,
-                    SqliteVecTableProvisioner.BuildCreateTableSql(vectorTable, dimensions),
-                    vectors);
-                await _vecProvisioner.ProvisionAsync(databasePath, provisionRequest, cancellationToken);
-
-                var readyState = state with
-                {
-                    Status = "ready",
-                    UpdatedAt = DateTimeOffset.UtcNow
-                };
-                await UpsertStateAsync(readyState, cancellationToken);
-                return readyState;
+                state = state with { UpdatedAt = DateTimeOffset.UtcNow };
+                await ReplaceChunksAndStateAsync(database, chunks, state, items, profile, cancellationToken);
+                return state;
             }
             finally
             {
                 _refreshGate.Release();
             }
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (BridgeRequestException ex)
-        {
-            var failed = new RagIndexStatePayload(
-                novelId,
-                embeddingOptions.ProviderKey,
-                embeddingOptions.ModelId,
-                embeddingOptions.Dimensions ?? 0,
-                ChunkerVersion,
-                Status: "failed",
-                ChunkCount: chunks.Count,
-                VectorTable: string.Empty,
-                LastError: ex.Message,
-                UpdatedAt: DateTimeOffset.UtcNow);
-            await ReplaceChunksAndStateAsync(chunks, failed, CancellationToken.None);
-            throw;
-        }
+        catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            var failed = new RagIndexStatePayload(
-                novelId,
-                embeddingOptions.ProviderKey,
-                embeddingOptions.ModelId,
-                embeddingOptions.Dimensions ?? 0,
-                ChunkerVersion,
-                Status: "failed",
-                ChunkCount: chunks.Count,
-                VectorTable: string.Empty,
-                LastError: ex.Message,
-                UpdatedAt: DateTimeOffset.UtcNow);
-            await ReplaceChunksAndStateAsync(chunks, failed, CancellationToken.None);
+            // A failed replacement must never discard a previously usable generation.
+            var failed = state with { Status = "failed", VectorTable = "", LastError = ex.Message, UpdatedAt = DateTimeOffset.UtcNow };
+            if (await DatabasePathAsync(CancellationToken.None) == database &&
+                await GetIndexStateAsync(novelId, CancellationToken.None) is null)
+                await ReplaceChunksAndStateAsync(database, chunks, failed, null, null, CancellationToken.None);
+            if (ex is BridgeRequestException) throw;
             return failed;
         }
+    }
+
+    private async ValueTask<bool> MatchesSourceAsync(string database, string profile, CancellationToken cancellationToken)
+    {
+        var active = await _embeddingConfiguration.GetActiveEmbeddingOptionsAsync(cancellationToken);
+        return active is not null && ProfileHash(active) == profile && await DatabasePathAsync(cancellationToken) == database;
+    }
+
+    private static string ProfileHash(EmbeddingRequestOptions options)
+    {
+        // Do not store API credentials, endpoints or local model paths in the index.
+        var local = SqliteVecSearchRecord.IsLocalBge(options);
+        var model = options.OnnxModelPath;
+        var vocabulary = options.OnnxVocabPath;
+        if (local && string.IsNullOrWhiteSpace(model))
+        {
+            if (BuiltinOnnxEmbeddingModel.IsM3(options.ModelId))
+                model = Environment.GetEnvironmentVariable("NOVELIST_BGE_M3_DIR") ?? "";
+            else
+            {
+                model = Environment.GetEnvironmentVariable("NOVELIST_ONNX_MODEL_PATH") ??
+                    Environment.GetEnvironmentVariable("NOVELIST_ONNX_MODELS_DIR") ?? "";
+                if (string.IsNullOrWhiteSpace(vocabulary))
+                    vocabulary = Environment.GetEnvironmentVariable("NOVELIST_ONNX_VOCAB_PATH") ?? "";
+            }
+        }
+        return HashContent(string.Join("\n", options.ProviderType, options.ProviderKey.ToLowerInvariant(),
+            HashContent(options.EndpointUrl), HashContent(options.ModelId), HashContent(model), HashContent(vocabulary),
+            options.Dimensions?.ToString(CultureInfo.InvariantCulture), options.MaxSequenceLength?.ToString(CultureInfo.InvariantCulture),
+            options.NormalizeEmbeddings ? "1" : "0"));
     }
 
     public async ValueTask<IReadOnlyList<RagSearchHitPayload>> SearchAsync(
@@ -277,8 +262,11 @@ public sealed class SqliteRagIndexService : IRagIndexService, IRagSemanticSearch
             return [];
         }
 
-        var state = await GetIndexStateAsync(novelId, cancellationToken);
+        var databasePath = await DatabasePathAsync(cancellationToken);
+        var embeddingOptions = await _embeddingConfiguration.GetActiveEmbeddingOptionsAsync(cancellationToken);
+        var state = await ReadIndexStateAsync(novelId, embeddingOptions, cancellationToken);
         if (state is null ||
+            embeddingOptions is null ||
             state.Status != "ready" ||
             state.Dimensions <= 0 ||
             string.IsNullOrWhiteSpace(state.VectorTable))
@@ -286,14 +274,7 @@ public sealed class SqliteRagIndexService : IRagIndexService, IRagSemanticSearch
             return [];
         }
 
-        var embeddingOptions = await _embeddingConfiguration.GetActiveEmbeddingOptionsAsync(cancellationToken);
-        if (embeddingOptions is null ||
-            !string.Equals(embeddingOptions.ProviderKey, state.ProviderKey, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(embeddingOptions.ModelId, state.ModelId, StringComparison.Ordinal))
-        {
-            return [];
-        }
-
+        var profile = ProfileHash(embeddingOptions);
         var queryEmbedding = await _embeddings.EmbedAsync(
             [normalizedQuery],
             embeddingOptions with
@@ -309,7 +290,7 @@ public sealed class SqliteRagIndexService : IRagIndexService, IRagSemanticSearch
             return [];
         }
 
-        var databasePath = await DatabasePathAsync(cancellationToken);
+        if (!await MatchesSourceAsync(databasePath, profile, cancellationToken)) return [];
         var vectorResults = await _vecQuery.SearchAsync(
             databasePath,
             new SqliteVecSearchRequest(
@@ -327,6 +308,9 @@ public sealed class SqliteRagIndexService : IRagIndexService, IRagSemanticSearch
             novelId,
             vectorResults.Select(item => item.RowId).ToArray(),
             cancellationToken);
+        // Rowids may be recycled by a concurrent rebuild while the query vector is being computed.
+        if (await GetIndexStateAsync(novelId, cancellationToken) != state ||
+            await DatabasePathAsync(cancellationToken) != databasePath) return [];
         var hits = new List<RagSearchHitPayload>(vectorResults.Count);
         foreach (var result in vectorResults.OrderBy(item => item.Distance).ThenBy(item => item.RowId))
         {
@@ -346,7 +330,7 @@ public sealed class SqliteRagIndexService : IRagIndexService, IRagSemanticSearch
                 chunk.FilePath,
                 chunk.Title,
                 result.Distance,
-                Math.Clamp(1.0 - result.Distance, 0, 1)));
+                result.Relevance(embeddingOptions)));
         }
 
         return hits;
@@ -361,7 +345,7 @@ public sealed class SqliteRagIndexService : IRagIndexService, IRagSemanticSearch
         await _refreshGate.WaitAsync(cancellationToken);
         try
         {
-            var state = await GetIndexStateAsync(novelId, cancellationToken);
+            var state = await ReadIndexStateAsync(novelId, null, cancellationToken);
             if (state is null)
             {
                 return;
@@ -399,14 +383,20 @@ public sealed class SqliteRagIndexService : IRagIndexService, IRagSemanticSearch
                 throw new InvalidOperationException("Embedding response count does not match the requested batch.");
             }
 
-            if (results.Count > 0 && response.Dimensions != results[0].Vector.Count)
+            if (response.Dimensions <= 0 ||
+                (options.Dimensions is int expected && expected != response.Dimensions) ||
+                (results.Count > 0 && response.Dimensions != results[0].Vector.Count))
             {
                 throw new InvalidOperationException("Embedding dimensions changed during a rebuild.");
             }
 
-            results.AddRange(response.Items
-                .OrderBy(item => item.Index)
-                .Select((item, index) => item with { Index = offset + index }));
+            foreach (var item in response.Items.OrderBy(item => item.Index))
+            {
+                if (item.Index != results.Count - offset || item.Vector.Count != response.Dimensions ||
+                    item.Vector.Any(value => !float.IsFinite(value)))
+                    throw new InvalidOperationException("向量批次的序号、维度或数值无效。");
+                results.Add(item with { Index = results.Count });
+            }
         }
 
         return results;
@@ -475,7 +465,7 @@ public sealed class SqliteRagIndexService : IRagIndexService, IRagSemanticSearch
             embeddingOptions.ProviderKey,
             embeddingOptions.ModelId,
             embeddingOptions.Dimensions ?? 0,
-            ChunkerVersion,
+            SqliteVecSearchRecord.IsLocalBge(embeddingOptions) ? LocalChunkerVersion : ChunkerVersion,
             Status: "stale",
             ChunkCount: currentChunks.Count,
             VectorTable: string.Empty,
@@ -497,6 +487,7 @@ public sealed class SqliteRagIndexService : IRagIndexService, IRagSemanticSearch
             var leftChunk = left[index];
             var rightChunk = right[index];
             if (!string.Equals(leftChunk.ChunkId, rightChunk.ChunkId, StringComparison.Ordinal) ||
+                !string.Equals(leftChunk.Title, rightChunk.Title, StringComparison.Ordinal) ||
                 !string.Equals(leftChunk.ContentHash, rightChunk.ContentHash, StringComparison.Ordinal) ||
                 !string.Equals(leftChunk.FilePath, rightChunk.FilePath, StringComparison.Ordinal) ||
                 leftChunk.ChapterNumber != rightChunk.ChapterNumber ||
@@ -512,6 +503,7 @@ public sealed class SqliteRagIndexService : IRagIndexService, IRagSemanticSearch
 
     private async ValueTask<IReadOnlyList<RagChunkPayload>> BuildChunksAsync(
         long novelId,
+        int chunkLimit,
         CancellationToken cancellationToken)
     {
         var chapters = await _chapters.GetChaptersAsync(novelId, cancellationToken);
@@ -519,9 +511,11 @@ public sealed class SqliteRagIndexService : IRagIndexService, IRagSemanticSearch
         var chunkIndex = 0;
         foreach (var chapter in chapters.OrderBy(item => item.ChapterNumber))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var content = await _chapters.GetContentAsync(novelId, chapter.FilePath, cancellationToken);
-            foreach (var segment in SplitContent(content))
+            foreach (var segment in SplitContent(content, chunkLimit))
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var hash = HashContent(segment.Text);
                 var chunkId = string.Create(
                     CultureInfo.InvariantCulture,
@@ -544,10 +538,11 @@ public sealed class SqliteRagIndexService : IRagIndexService, IRagSemanticSearch
         return chunks;
     }
 
-    private static IEnumerable<TextSegment> SplitContent(string content)
+    private static IEnumerable<TextSegment> SplitContent(string content, int chunkLimit)
     {
         var normalized = (content ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal);
         var searchStart = 0;
+        var runeOffset = 0;
         foreach (var raw in BlankLinePattern.Split(normalized))
         {
             var paragraph = raw.Trim();
@@ -562,36 +557,40 @@ public sealed class SqliteRagIndexService : IRagIndexService, IRagSemanticSearch
                 start = searchStart;
             }
 
-            foreach (var segment in SplitLongParagraph(paragraph, RuneCountBefore(normalized, start)))
+            runeOffset += RuneCount(normalized.AsSpan(searchStart, start - searchStart));
+            foreach (var segment in SplitLongParagraph(paragraph, runeOffset, chunkLimit))
             {
                 yield return segment;
             }
 
             searchStart = Math.Min(normalized.Length, start + paragraph.Length);
+            runeOffset += RuneCount(paragraph);
         }
     }
 
-    private static IEnumerable<TextSegment> SplitLongParagraph(string paragraph, int baseRunePosition)
+    private static IEnumerable<TextSegment> SplitLongParagraph(string paragraph, int baseRunePosition, int chunkLimit)
     {
         var runes = paragraph.EnumerateRunes().ToArray();
-        for (var index = 0; index < runes.Length; index += MaxChunkChars)
+        for (var index = 0; index < runes.Length; index += chunkLimit)
         {
-            var count = Math.Min(MaxChunkChars, runes.Length - index);
+            var count = Math.Min(chunkLimit, runes.Length - index);
             yield return new TextSegment(
                 RunesToString(runes, index, count),
                 baseRunePosition + index);
         }
     }
 
-    private async ValueTask<Dictionary<string, long>> ReplaceChunksAndStateAsync(
+    private async ValueTask ReplaceChunksAndStateAsync(
+        string databasePath,
         IReadOnlyList<RagChunkPayload> chunks,
         RagIndexStatePayload state,
+        IReadOnlyList<EmbeddingItemResult>? embeddings,
+        string? profile,
         CancellationToken cancellationToken)
     {
         await _mutex.WaitAsync(cancellationToken);
         try
         {
-            var databasePath = await DatabasePathAsync(cancellationToken);
             await EnsureSchemaAsync(databasePath, cancellationToken);
             await using var connection = await OpenConnectionAsync(databasePath, cancellationToken);
             await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
@@ -624,9 +623,31 @@ public sealed class SqliteRagIndexService : IRagIndexService, IRagSemanticSearch
                 rowIds[chunk.ChunkId] = rowId;
             }
 
+            if (embeddings is { Count: > 0 })
+            {
+                var records = embeddings.Select((item, i) =>
+                    new SqliteVecVectorRecord(rowIds[chunks[i].ChunkId], chunks[i].ChunkId, item.Vector)).ToArray();
+                var request = new SqliteVecProvisionRequest(state.VectorTable, state.Dimensions,
+                    SqliteVecTableProvisioner.BuildCreateTableSql(state.VectorTable, state.Dimensions), records);
+                if (_vecProvisioner is SqliteVecTableProvisioner sqlite)
+                    await sqlite.ProvisionInTransactionAsync(connection, transaction, request, cancellationToken);
+                else
+                    await _vecProvisioner.ProvisionAsync(databasePath, request, cancellationToken);
+            }
+            if (profile is not null)
+            {
+                if (!await MatchesSourceAsync(databasePath, profile, cancellationToken))
+                    throw new InvalidOperationException("向量配置或工作区已变化，请重新建立索引。");
+                await using var saveProfile = connection.CreateCommand();
+                saveProfile.Transaction = transaction;
+                saveProfile.CommandText = "INSERT OR REPLACE INTO rag_embedding_profiles(novel_id, profile_hash) VALUES ($novel, $profile);";
+                saveProfile.Parameters.AddWithValue("$novel", state.NovelId);
+                saveProfile.Parameters.AddWithValue("$profile", profile);
+                await saveProfile.ExecuteNonQueryAsync(cancellationToken);
+            }
             await UpsertStateAsync(connection, transaction, state, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             await transaction.CommitAsync(cancellationToken);
-            return rowIds;
         }
         finally
         {
@@ -710,6 +731,11 @@ public sealed class SqliteRagIndexService : IRagIndexService, IRagSemanticSearch
               vector_table TEXT NOT NULL,
               last_error TEXT NOT NULL,
               updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS rag_embedding_profiles (
+              novel_id INTEGER PRIMARY KEY,
+              profile_hash TEXT NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS rag_chunks (
@@ -807,9 +833,11 @@ public sealed class SqliteRagIndexService : IRagIndexService, IRagSemanticSearch
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content))).ToLowerInvariant();
     }
 
-    private static int RuneCountBefore(string content, int utf16Index)
+    private static int RuneCount(ReadOnlySpan<char> content)
     {
-        return content[..utf16Index].EnumerateRunes().Count();
+        var count = 0;
+        foreach (var rune in content.EnumerateRunes()) count++;
+        return count;
     }
 
     private static string RunesToString(Rune[] runes, int start, int count)

@@ -19,6 +19,7 @@ namespace Novelist.IntegrationTests;
 /// Wave 0 (W0-01 ~ W0-09) 端到端回归测试：
 /// 覆盖模型键解析、AppSignal 响应式订阅、.txt 参考书导入、读者认知枚举、故事弧枚举、用户级技能路径与安全切换作品。
 /// </summary>
+[Collection("AwAUI desktop")]
 public sealed class Wave0RegressionTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "novelist-wave0-" + Guid.NewGuid().ToString("N"));
@@ -119,7 +120,7 @@ public sealed class Wave0RegressionTests : IDisposable
         Assert.Contains("保持克制", loadedSkill);
 
         // W0-09: 验证 AppState 切换小说后触发 ActiveNovelIdCell 订阅且目标小说独立无串写
-        var state = new AppState(runtime);
+        var state = HeadlessAppState.Create(runtime);
         var switchedIds = new List<long>();
         using var sub = state.ActiveNovelIdCell.Subscribe(id => switchedIds.Add(id));
         await state.SelectNovelAsync(novelA.Id);
@@ -138,7 +139,7 @@ public sealed class Wave0RegressionTests : IDisposable
         await runtime.Initialization.InitializeAsync(options.DefaultDataDirectory, CancellationToken.None);
         var novel = await runtime.Novels.CreateNovelAsync(new CreateNovelPayload("信号联动测试书", "原简介", "科幻"), CancellationToken.None);
 
-        var state = new AppState(runtime);
+        var state = HeadlessAppState.Create(runtime);
         var settingsDialog = new SettingsDialog();
         var novelDialogs = new NovelDialogs();
 

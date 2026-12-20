@@ -16,7 +16,8 @@ public sealed record ToolApprovalRequestPayload(
 public sealed record ToolApprovalDecisionPayload(
     [property: JsonPropertyName("tool_id")] string ToolId,
     [property: JsonPropertyName("approved")] bool Approved,
-    [property: JsonPropertyName("feedback")] string Feedback);
+    [property: JsonPropertyName("feedback")] string Feedback,
+    [property: JsonPropertyName("approval_id")] Guid? ApprovalId = null);
 
 public sealed record ToolApprovalResultPayload(
     [property: JsonPropertyName("tool_id")] string ToolId,

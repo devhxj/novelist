@@ -180,7 +180,7 @@
             }
             else
             {
-                var parsedChoices = ChoiceBlockParser.Parse(msg.Content);
+                var parsedChoices = msg.ParsedContent;
                 <div @key="msg.Id" class="flex flex-col gap-2">
                     @if (!string.IsNullOrWhiteSpace(msg.Thinking))
                     {
@@ -216,11 +216,19 @@
                                             <span class="text-xs font-medium text-foreground truncate">@sub.DisplayTitle</span>
                                         </div>
                                         <span class="text-muted-foreground shrink-0" style="font-size: 10px;">
-                                            @(!string.IsNullOrWhiteSpace(sub.Error) ? "失败" : sub.Completed ? "已完成" : "推演中")
+                                            @sub.Status
                                         </span>
                                     </div>
                                     @if (subExpanded)
                                     {
+                                        @foreach (var action in sub.ToolCalls)
+                                        {
+                                            <div @key="action.ToolId" class="flex items-center gap-1.5 text-xs text-muted-foreground">
+                                                <IconView Document="ArcIcons.Wrench" Size="12" />
+                                                <span class="flex-1 truncate">@action.DisplayText</span>
+                                                <span>@ToolPhaseLabel(action.Phase, action.Success)</span>
+                                            </div>
+                                        }
                                         @if (!string.IsNullOrWhiteSpace(sub.Thinking))
                                         {
                                             <span class="text-muted-foreground" style="font-size: 11px; white-space: pre-wrap;">[思考] @sub.Thinking</span>
@@ -431,16 +439,19 @@
     [State] private bool _showSlashMenu;
     [State] private ChapterCorpusCoveragePayload? _coverage;
 
-    private IDisposable? _chatStartedSub;
-    private IDisposable? _sessionCreatedSub;
     private IDisposable? _titleUpdatedSub;
     private IDisposable? _activeTurnSub;
     private readonly List<IDisposable> _signalSubs = [];
     private CancellationTokenSource? _activeRequestCts;
+    private CancellationTokenSource? _panelLifetime;
+    private CancellationTokenSource? _coverageRequest;
+    private CancellationToken _panelToken;
     private ChatUiMessage? _streamingAssistant;
+    private ChatUiMessage? _pendingMarkdown;
     private long _lastNovelId;
     private int? _lastChapterNumber;
     private string _persistedLastSessionId = string.Empty;
+    private int _sessionRevision;
 
     private string SelectedModelLabel
     {
@@ -465,16 +476,9 @@
     protected override void OnMount()
     {
         base.OnMount();
-        _chatStartedSub = App.Runtime.Events.Subscribe("chat:started", HandleChatStarted);
-        _sessionCreatedSub = App.Runtime.Events.Subscribe<SessionDetailPayload>("chat:session_created", detail =>
-        {
-            App.PostUi(() =>
-            {
-                SessionId = detail.SessionId;
-                SessionTitle = string.IsNullOrWhiteSpace(detail.Title) ? "新对话" : detail.Title;
-            });
-        });
-        _titleUpdatedSub = App.Runtime.Events.Subscribe("chat:title_updated", HandleTitleUpdated);
+        _panelLifetime = new CancellationTokenSource();
+        _panelToken = _panelLifetime.Token;
+        _titleUpdatedSub = App.Runtime.Events.Subscribe<ChatTitleUpdatedEventPayload>("chat:title_updated", HandleTitleUpdated);
         App.ToolApprovalResolved += HandleExternalToolApprovalResolved;
 
         _signalSubs.Add(App.ActiveNovelIdCell.Subscribe(novelId =>
@@ -515,12 +519,18 @@
 
     protected override void OnUnmount()
     {
-        _chatStartedSub?.Dispose();
-        _sessionCreatedSub?.Dispose();
+        _sessionRevision++;
+        _panelLifetime?.Cancel();
+        _panelLifetime?.Dispose();
+        _panelLifetime = null;
+        _coverageRequest?.Dispose();
+        _coverageRequest = null;
         _titleUpdatedSub?.Dispose();
         _activeTurnSub?.Dispose();
         _activeRequestCts?.Cancel();
         _activeRequestCts?.Dispose();
+        _activeRequestCts = null;
+        _pendingMarkdown = _streamingAssistant = null;
         App.ToolApprovalResolved -= HandleExternalToolApprovalResolved;
         foreach (var sub in _signalSubs)
         {
@@ -541,10 +551,13 @@
 
     private void ResetSessionForNovelSwitch()
     {
+        _sessionRevision++;
+        _coverageRequest?.Cancel();
+        Coverage = null;
         _activeRequestCts?.Cancel();
         _activeTurnSub?.Dispose();
         _activeTurnSub = null;
-        _streamingAssistant = null;
+        _pendingMarkdown = _streamingAssistant = null;
         App.PostUi(() =>
         {
             SessionId = string.Empty;
@@ -557,12 +570,12 @@
         });
     }
 
-    private void HandleExternalToolApprovalResolved(string toolId, bool approved)
+    private void HandleExternalToolApprovalResolved(Guid approvalId, bool approved)
     {
         var changed = false;
         foreach (var msg in Messages)
         {
-            var tc = msg.ToolCalls.FirstOrDefault(t => t.ToolId == toolId);
+            var tc = msg.ToolCalls.FirstOrDefault(t => t.ApprovalId == approvalId);
             if (tc is not null && !tc.ApprovalResolved)
             {
                 tc.ApprovalResolved = true;
@@ -578,23 +591,12 @@
         }
     }
 
-    private void HandleTitleUpdated(object? payload)
+    private void HandleTitleUpdated(ChatTitleUpdatedEventPayload payload)
     {
-        if (payload is null) return;
-        try
+        if (!string.IsNullOrWhiteSpace(payload.Title) &&
+            (string.IsNullOrWhiteSpace(payload.SessionId) || string.Equals(payload.SessionId, SessionId, StringComparison.Ordinal)))
         {
-            var json = JsonSerializer.SerializeToElement(payload);
-            var sid = json.TryGetProperty("session_id", out var sp) ? sp.GetString() : null;
-            var title = json.TryGetProperty("title", out var tp) ? tp.GetString() : null;
-            if (!string.IsNullOrWhiteSpace(title) &&
-                (string.IsNullOrWhiteSpace(sid) || string.Equals(sid, SessionId, StringComparison.Ordinal)))
-            {
-                App.PostUi(() => SessionTitle = title);
-            }
-        }
-        catch (Exception ex)
-        {
-            DesktopLaunchLog.Write("HandleTitleUpdated parse error.", ex);
+            App.PostUi(() => SessionTitle = payload.Title);
         }
     }
 
@@ -620,25 +622,27 @@
 
     private async Task InitializeChatMetaAsync()
     {
+        var token = _panelToken;
+        var app = App;
         try
         {
-            var settings = await App.Runtime.Settings.GetSettingsAsync(CancellationToken.None);
-            var models = await App.Runtime.Llm.GetModelsAsync(CancellationToken.None);
-            _persistedLastSessionId = settings.LastSessionId ?? string.Empty;
-
-            App.PostUi(() =>
+            var settings = await app.Runtime.Settings.GetSettingsAsync(token);
+            var models = await app.Runtime.Llm.GetModelsAsync(token);
+            app.PostUi(() =>
             {
+                if (token.IsCancellationRequested) return;
+                _persistedLastSessionId = settings.LastSessionId ?? string.Empty;
                 Models = models;
                 SelectedModelKey = !string.IsNullOrWhiteSpace(settings.SelectedModelKey)
                     ? settings.SelectedModelKey
                     : models.FirstOrDefault()?.Key ?? string.Empty;
                 ReasoningEffort = string.IsNullOrWhiteSpace(settings.ReasoningEffort) ? "medium" : settings.ReasoningEffort;
                 ApprovalMode = string.IsNullOrWhiteSpace(settings.ApprovalMode) ? "manual" : settings.ApprovalMode;
+                _lastNovelId = app.ActiveNovelIdCell.Peek();
+                _ = LoadNovelContextAsync(_lastNovelId);
             });
-
-            _lastNovelId = App.ActiveNovelIdCell.Peek();
-            await LoadNovelContextAsync(_lastNovelId);
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
         catch (Exception ex)
         {
             DesktopLaunchLog.Write("InitializeChatMetaAsync failed.", ex);
@@ -647,10 +651,15 @@
 
     private async Task LoadNovelContextAsync(long novelId)
     {
+        var token = _panelToken;
+        var app = App;
+        var revision = _sessionRevision;
+        bool Current() => !token.IsCancellationRequested && novelId == app.ActiveNovelIdCell.Peek();
         if (novelId <= 0)
         {
-            App.PostUi(() =>
+            app.PostUi(() =>
             {
+                if (!Current()) return;
                 SlashCommands = Array.Empty<SlashCommandPayload>();
                 Sessions = Array.Empty<SessionMetaPayload>();
                 Coverage = null;
@@ -660,25 +669,23 @@
 
         try
         {
-            var cmds = await App.Runtime.Skills.ListSlashCommandsAsync(new ListSlashCommandsPayload(novelId), CancellationToken.None);
-            var sessions = await App.Runtime.Chat.GetSessionsAsync(new GetSessionsPayload(novelId, 1, 20, string.Empty), CancellationToken.None);
-            App.PostUi(() =>
+            var cmds = await app.Runtime.Skills.ListSlashCommandsAsync(new ListSlashCommandsPayload(novelId), token);
+            var sessions = await app.Runtime.Chat.GetSessionsAsync(new GetSessionsPayload(novelId, 1, 20, string.Empty), token);
+            app.PostUi(() =>
             {
+                if (!Current()) return;
                 SlashCommands = cmds;
                 Sessions = sessions.Items;
-            });
-
-            // W1-06：若目标作品存在匹配的上次会话则自动恢复（不串书）
-            if (string.IsNullOrWhiteSpace(SessionId) && !string.IsNullOrWhiteSpace(_persistedLastSessionId))
-            {
-                if (sessions.Items.Any(s => string.Equals(s.SessionId, _persistedLastSessionId, StringComparison.Ordinal)))
+                if (revision == _sessionRevision && !IsStreaming && string.IsNullOrWhiteSpace(SessionId) &&
+                    !string.IsNullOrWhiteSpace(_persistedLastSessionId) &&
+                    sessions.Items.Any(s => string.Equals(s.SessionId, _persistedLastSessionId, StringComparison.Ordinal)))
                 {
-                    await LoadSessionCoreAsync(_persistedLastSessionId);
+                    _ = LoadSessionCoreAsync(_persistedLastSessionId);
                 }
-            }
-
-            await LoadChapterCoverageAsync(novelId, App.ActiveChapterNumber, refresh: false);
+                _ = LoadChapterCoverageAsync(novelId, app.ActiveChapterNumber, refresh: false);
+            });
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
         catch (Exception ex)
         {
             DesktopLaunchLog.Write("LoadNovelContextAsync failed.", ex);
@@ -687,23 +694,32 @@
 
     private async Task LoadChapterCoverageAsync(long novelId, int? chapterNumber, bool refresh)
     {
+        _coverageRequest?.Cancel();
+        _coverageRequest?.Dispose();
+        _coverageRequest = null;
+        if (_panelToken.IsCancellationRequested) return;
+        var app = App;
         if (novelId <= 0 || chapterNumber is null)
         {
-            App.PostUi(() => Coverage = null);
+            Coverage = null;
             return;
         }
 
+        _coverageRequest = CancellationTokenSource.CreateLinkedTokenSource(_panelToken);
+        var token = _coverageRequest.Token;
+        bool Current() => !token.IsCancellationRequested && novelId == app.ActiveNovelIdCell.Peek() &&
+            chapterNumber == app.ActiveChapterNumber;
         try
         {
-            var cov = await App.Runtime.ChapterCorpusCoverage.ComputeCoverageAsync(
-                new GetChapterCorpusCoveragePayload(novelId, chapterNumber, refresh),
-                CancellationToken.None);
-            App.PostUi(() => Coverage = cov);
+            var cov = await app.Runtime.ChapterCorpusCoverage.ComputeCoverageAsync(
+                new GetChapterCorpusCoveragePayload(novelId, chapterNumber, refresh), token);
+            app.PostUi(() => { if (Current()) Coverage = cov; });
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
         catch (Exception ex)
         {
             DesktopLaunchLog.Write("LoadChapterCoverageAsync failed.", ex);
-            App.PostUi(() => Coverage = null);
+            app.PostUi(() => { if (Current()) Coverage = null; });
         }
     }
 
@@ -726,6 +742,12 @@
 
     private void StartNewSession(PointerEvent _)
     {
+        if (IsStreaming)
+        {
+            App.Toasts.Info("请先停止本轮生成再新建对话");
+            return;
+        }
+        _sessionRevision++;
         SessionId = string.Empty;
         SessionTitle = "新对话";
         TokenUsageText = string.Empty;
@@ -768,27 +790,47 @@
 
     private async Task LoadSessionCoreAsync(string sessionId)
     {
+        var app = App;
+        var token = _panelToken;
+        if (IsStreaming)
+        {
+            app.Toasts.Info("请先停止本轮生成再切换会话");
+            return;
+        }
+        var revision = ++_sessionRevision;
+        var novelId = app.ActiveNovelIdCell.Peek();
+        bool Current() => !token.IsCancellationRequested && revision == _sessionRevision && novelId == app.ActiveNovelIdCell.Peek();
         try
         {
-            var detail = await App.Runtime.Chat.GetSessionAsync(sessionId, CancellationToken.None);
-            var rawMsgs = await App.Runtime.Chat.GetSessionMessagesAsync(sessionId, CancellationToken.None);
-            await App.Runtime.Settings.SetLastSessionAsync(sessionId, CancellationToken.None);
-            _persistedLastSessionId = sessionId;
+            var detail = await app.Runtime.Chat.GetSessionAsync(sessionId, token);
+            if (!Current() || detail.NovelId != novelId) return;
+            var rawMsgs = await app.Runtime.Chat.GetSessionMessagesAsync(sessionId, token);
+            if (!Current()) return;
+            await app.Runtime.Settings.SetLastSessionAsync(sessionId, token);
 
             var uiMsgs = ChatHistoryReplayer.Replay(rawMsgs);
-            App.PostUi(() =>
+            app.PostUi(() =>
             {
-                SessionId = detail.SessionId;
-                SessionTitle = string.IsNullOrWhiteSpace(detail.Title) ? "历史会话" : detail.Title;
-                TokenUsageText = FormatUsageSummary(detail.Usage);
-                Messages = uiMsgs;
-                ShowHistory = false;
+                if (Current()) ApplyHistory(detail, uiMsgs);
             });
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
         catch (Exception ex)
         {
-            App.PostUi(() => App.Toasts.Error("加载历史会话失败", ex.Message));
+            app.PostUi(() => { if (Current()) app.Toasts.Error("加载历史会话失败", ex.Message); });
         }
+    }
+
+    internal void ApplyHistory(SessionDetailPayload detail, List<ChatUiMessage> messages)
+    {
+        _persistedLastSessionId = detail.SessionId;
+        SessionId = detail.SessionId;
+        SessionTitle = string.IsNullOrWhiteSpace(detail.Title) ? "历史会话" : detail.Title;
+        TokenUsageText = FormatUsageSummary(detail.Usage);
+        ExpandedSubagents = [];
+        ExpandedThinking = [];
+        Messages = messages;
+        ShowHistory = false;
     }
 
     private void QuickStartWrite(PointerEvent e)
@@ -861,6 +903,7 @@
         }
 
         var (providerName, modelId) = SplitModelKey(model);
+        _sessionRevision++;
         var assistantMsg = new ChatUiMessage { Role = "assistant" };
         _streamingAssistant = assistantMsg;
 
@@ -874,6 +917,24 @@
         _activeRequestCts?.Dispose();
         var requestCts = new CancellationTokenSource();
         _activeRequestCts = requestCts;
+        var app = App;
+        var requestId = Guid.NewGuid();
+        ChatStartedEventPayload? started = null;
+        // Subscribe before calling ChatAsync. The dispatcher may queue the entire first round before rendering.
+        _activeTurnSub = app.Runtime.Events.SubscribeAll((name, payload) =>
+        {
+            if (!ReferenceEquals(assistantMsg, _streamingAssistant)) return;
+            if (name == "chat:started" && payload is ChatStartedEventPayload turn && turn.RequestId == requestId)
+            {
+                started = turn;
+                SessionId = turn.SessionId;
+            }
+            else if (started is not null && payload is AgentEventPayload ev &&
+                ev.SessionId == started.SessionId && ev.TurnId == started.TurnId)
+            {
+                HandleAgentEvent(ev);
+            }
+        });
 
         try
         {
@@ -885,11 +946,12 @@
                     ProviderName: providerName,
                     ModelId: modelId,
                     ReasoningEffort: ReasoningEffort,
-                    ChapterNumber: App.ActiveChapterNumber),
+                    ChapterNumber: App.ActiveChapterNumber) { RequestId = requestId },
                 requestCts.Token);
 
-            App.PostUi(() =>
+            app.PostUi(() =>
             {
+                if (!ReferenceEquals(assistantMsg, _streamingAssistant)) return;
                 SessionId = result.SessionId;
                 _persistedLastSessionId = result.SessionId;
                 if (string.IsNullOrWhiteSpace(assistantMsg.Content) && !string.IsNullOrWhiteSpace(result.FinalText))
@@ -908,43 +970,35 @@
         }
         catch (OperationCanceledException)
         {
-            App.PostUi(() => App.Toasts.Info("已停止本轮生成"));
+            app.PostUi(() =>
+            {
+                if (!ReferenceEquals(assistantMsg, _streamingAssistant)) return;
+                foreach (var child in assistantMsg.Subagents.Where(child => !child.Completed)) child.Cancelled = true;
+                app.Toasts.Info("已停止本轮生成");
+            });
         }
         catch (Exception ex)
         {
-            App.PostUi(() =>
+            app.PostUi(() =>
             {
+                if (!ReferenceEquals(assistantMsg, _streamingAssistant)) return;
                 assistantMsg.Error = ex.Message;
                 Messages = Messages.ToList();
             });
         }
         finally
         {
-            _activeTurnSub?.Dispose();
-            _activeTurnSub = null;
-            _streamingAssistant = null;
-            App.PostUi(() =>
+            app.PostUi(() =>
             {
+                if (!ReferenceEquals(assistantMsg, _streamingAssistant)) return;
+                _activeTurnSub?.Dispose();
+                _activeTurnSub = null;
+                _pendingMarkdown = _streamingAssistant = null;
+                Messages = Messages.ToList();
                 IsStreaming = false;
                 CompressionStatus = string.Empty;
             });
         }
-    }
-
-    private void HandleChatStarted(object? payload)
-    {
-        if (payload is null) return;
-        var json = JsonSerializer.SerializeToElement(payload);
-        var turnId = json.TryGetProperty("turn_id", out var tProp) && tProp.TryGetInt32(out var tid) ? tid : 0;
-        var sid = json.TryGetProperty("session_id", out var sProp) ? sProp.GetString() : null;
-        if (!string.IsNullOrWhiteSpace(sid))
-        {
-            SessionId = sid;
-        }
-
-        if (turnId <= 0) return;
-        _activeTurnSub?.Dispose();
-        _activeTurnSub = App.Runtime.Events.Subscribe<AgentEventPayload>($"agent:{turnId}", HandleAgentEvent);
     }
 
     private void HandleAgentEvent(AgentEventPayload ev)
@@ -956,7 +1010,7 @@
         if (!string.IsNullOrWhiteSpace(ev.SubTaskId))
         {
             HandleSubagentEvent(msg, ev);
-            Messages = Messages.ToList();
+            RefreshMessage(msg, ev.Type);
             return;
         }
 
@@ -990,14 +1044,38 @@
             case 6: // Compression
                 CompressionStatus = ev.CompressionPhase switch
                 {
-                    "started" or "running" => "正在压缩上下文...",
+                    "started" or "running" or "compressing" => "正在压缩上下文...",
                     "completed" or "done" => string.Empty,
                     _ => ev.Summary ?? string.Empty
                 };
                 break;
         }
 
-        Messages = Messages.ToList();
+        RefreshMessage(msg, ev.Type);
+    }
+
+    // Batch Markdown and thinking deltas only. Approval requests and errors are immediate.
+    private void RefreshMessage(ChatUiMessage msg, int type)
+    {
+        if (type is not (0 or 2))
+        {
+            Messages = Messages.ToList();
+            return;
+        }
+        if (ReferenceEquals(_pendingMarkdown, msg)) return;
+        _pendingMarkdown = msg;
+        _ = FlushMarkdownAsync(App, msg);
+    }
+
+    private async Task FlushMarkdownAsync(AppState app, ChatUiMessage msg)
+    {
+        await Task.Delay(40);
+        app.PostUi(() =>
+        {
+            if (!ReferenceEquals(msg, _pendingMarkdown)) return;
+            _pendingMarkdown = null;
+            if (IsMounted && ReferenceEquals(msg, _streamingAssistant)) Messages = Messages.ToList();
+        });
     }
 
     private void HandleSubagentEvent(ChatUiMessage parentMsg, AgentEventPayload ev)
@@ -1006,18 +1084,14 @@
         var sub = parentMsg.Subagents.FirstOrDefault(s => s.SubTaskId == subId);
         if (sub is null)
         {
-            var inferredType = subId.Contains("review", StringComparison.OrdinalIgnoreCase)
-                ? "review"
-                : subId.Contains("memory", StringComparison.OrdinalIgnoreCase)
-                    ? "memory"
-                    : "subagent";
             sub = new ChatSubagentItem
             {
                 SubTaskId = subId,
-                AgentType = inferredType
+                AgentType = ev.AgentType ?? "subagent"
             };
             parentMsg.Subagents.Add(sub);
         }
+        if (ev.AgentType is not null) sub.AgentType = ev.AgentType;
 
         switch (ev.Type)
         {
@@ -1071,25 +1145,19 @@
             if (ev.Phase == "auto_approved") existing.ApprovalResolved = true;
         }
 
-        // 文件写入手动审批：自动在主编辑器区打开内联 DiffEditor 标签页
-        if (openDiffIfEdit && ev.Phase == "awaiting_approval" && ev.Metadata is not null)
+        if (ev.ApprovalId is { } id) existing.ApprovalId = id;
+        if (openDiffIfEdit && ev.Phase == "awaiting_approval" && ev.Metadata is not null && ev.ApprovalId is { } approvalId)
         {
-            TryOpenApprovalDiffTab(toolId, ev.Metadata);
+            TryOpenApprovalDiffTab(toolId, approvalId, ev.Metadata);
         }
     }
 
-    private void TryOpenApprovalDiffTab(string toolId, IReadOnlyDictionary<string, object?> metadata)
+    private void TryOpenApprovalDiffTab(string toolId, Guid approvalId, IReadOnlyDictionary<string, object?> metadata)
     {
         try
         {
-            var json = JsonSerializer.SerializeToElement(metadata);
-            if (!json.TryGetProperty("approval_type", out var typeProp) ||
-                typeProp.GetString() != "file_edit")
-            {
-                return;
-            }
-
-            if (!json.TryGetProperty("payload", out var payload))
+            if (ChatHistoryReplayer.GetApprovalType(metadata) != "file_edit" ||
+                metadata.GetValueOrDefault("payload") is not JsonElement { ValueKind: JsonValueKind.Object } payload)
             {
                 return;
             }
@@ -1101,7 +1169,7 @@
             var reason = payload.TryGetProperty("reason", out var r) ? r.GetString() ?? string.Empty : string.Empty;
             if (!string.IsNullOrWhiteSpace(path))
             {
-                App.OpenDiffTab(path, title, original, modified, toolId, reason);
+                App.OpenDiffTab(path, title, original, modified, toolId, reason, approvalId);
             }
         }
         catch (Exception ex)
@@ -1120,16 +1188,17 @@
     {
         try
         {
-            await App.Runtime.Approvals.CompleteAsync(
-                new ToolApprovalDecisionPayload(tc.ToolId, approved, tc.FeedbackInput.Trim()),
+            var accepted = tc.ApprovalId is { } approvalId && await App.Runtime.Approvals.CompleteAsync(
+                new ToolApprovalDecisionPayload(tc.ToolId, approved, tc.FeedbackInput.Trim(), approvalId),
                 CancellationToken.None);
             App.PostUi(() =>
             {
                 tc.ApprovalResolved = true;
-                tc.Phase = approved ? "completed" : "rejected";
-                tc.Success = approved;
+                tc.Phase = accepted && approved ? "completed" : "rejected";
+                tc.Success = accepted && approved;
+                if (!accepted) App.Toasts.Warning("审批已失效，请查看最新工具状态。");
                 tc.FeedbackInput = string.Empty;
-                App.CloseTab("diff:" + tc.ToolId);
+                App.CloseTab("diff:" + tc.ApprovalId);
                 Messages = Messages.ToList();
             });
         }
@@ -1234,7 +1303,7 @@
         ExpandedThinking = copy;
     }
 
-    private void ToggleSubagent(string key)
+    internal void ToggleSubagent(string key)
     {
         var copy = new HashSet<string>(ExpandedSubagents);
         if (!copy.Add(key)) copy.Remove(key);

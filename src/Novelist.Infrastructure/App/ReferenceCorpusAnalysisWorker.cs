@@ -340,16 +340,15 @@ if (current.Status is ReferenceCorpusAnalysisJobStatuses.PauseRequested or Refer
  ReferenceCorpusAnalysisWorkItemReservation? reservation;
  try
  {
- // Keep a fast sequence of work items fenced even when the periodic heartbeat is intentionally slow.
- await store.HeartbeatAsync(current.JobId, _workerId, claim.LeaseToken,
- DateTimeOffset.UtcNow, _leaseDuration, cancellationToken);
+ // Renew and reserve under the same lease fence. Long model calls still have a periodic heartbeat.
  reservation = await store.ReserveNextWorkItemAsync(
 current.JobId,
  _workerId,
  claim.LeaseToken,
  Math.Min(tokenPolicy.TokenReservation, remaining),
  DateTimeOffset.UtcNow,
- cancellationToken);
+ cancellationToken,
+ renewLeaseFor: _leaseDuration);
  }
  catch (ReferenceCorpusAnalysisJobConflictException exception) when (
  exception.Message.StartsWith("analysis_snapshot_", StringComparison.Ordinal) ||
@@ -486,9 +485,12 @@ finally
  if (details is null) return null;
  try
  {
- var element = details is JsonElement json
- ? json
- : JsonSerializer.SerializeToElement(details);
+ var element = details switch
+ {
+ JsonElement json => json,
+ IReadOnlyDictionary<string, object?> payload => AotJson.SerializeToElement(payload),
+ _ => default
+ };
  if (element.ValueKind != JsonValueKind.Object) return null;
  if (element.TryGetProperty("retry_after_ms", out var milliseconds) &&
  milliseconds.TryGetDouble(out var millisecondsValue) && millisecondsValue >= 0)
@@ -695,7 +697,7 @@ private async ValueTask<ReferenceCorpusAnalysisJob> FinalizeRecordedCompletionAs
  execution.OutputPayloadJson,
  ReferenceCorpusAnalysisCompletionCodec.Hash(execution.OutputPayloadJson),
  execution.TokensSpent,
- JsonSerializer.Serialize(new[] { execution.Diagnostics }),
+ SqliteJson.Serialize(new[] { execution.Diagnostics }),
  modelCompletedAt);
  }
 
@@ -793,8 +795,7 @@ WorkItemExecutionStatuses.Succeeded, featureResult.TokensSpent, string.Join(" | 
  if (!document.RootElement.TryGetProperty("tokenPolicy", out var tokenPolicyElement))
  throw new ReferenceCorpusAnalysisJobConflictException(
  $"legacy_snapshot_not_executable: analysis job '{job.JobId}' has no frozen token policy.");
- var policy = tokenPolicyElement.Deserialize<ReferenceCorpusFrozenTokenPolicy>(
- new JsonSerializerOptions(JsonSerializerDefaults.Web))
+ var policy = tokenPolicyElement.Deserialize(SqliteJsonContext.Default.FrozenTokenPolicy)
  ?? throw new ReferenceCorpusAnalysisJobConflictException(
  $"analysis_snapshot_corrupt: analysis job '{job.JobId}' has an invalid frozen token policy.");
  if (policy.MaxValidationAttempts is < 1 or > 4 ||

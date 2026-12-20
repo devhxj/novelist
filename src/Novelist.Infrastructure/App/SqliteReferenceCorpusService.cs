@@ -23,7 +23,6 @@ private const int TextSemanticRouteScanLimit = 2048;
     private const double ChapterContextRecallMinScore = 0.80;
     private const int MaxTextPreviewLength = 80;
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private static readonly PageRequestPolicy CandidateSearchPagePolicy = new(
         AllowedSortFields: ["score", "created_at", "candidate_id"],
@@ -852,10 +851,10 @@ ReferenceCorpusQueryContextPayload context,
  var filters = string.Join('\u001e', page.Filters.Select(item => item.Key + "=" + item.Value));
  return StableHash(
 "reference-corpus-candidate-cursor-v1",
-JsonSerializer.Serialize(context, JsonOptions),
- JsonSerializer.Serialize(feedback, JsonOptions),
- JsonSerializer.Serialize(weights, JsonOptions),
-JsonSerializer.Serialize(page.Filters, JsonOptions),
+SqliteJson.Serialize(context),
+ SqliteJson.Serialize(feedback),
+ SqliteJson.Serialize(weights),
+SqliteJson.Serialize(page.Filters),
 page.SortBy,
 page.SortDir,
  filters);
@@ -863,7 +862,7 @@ page.SortDir,
 
  private static string EncodeCandidateCursor(ReferenceCorpusCandidateCursor cursor)
  {
- return Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(cursor, JsonOptions))
+ return Convert.ToBase64String(SqliteJson.SerializeToUtf8Bytes(cursor))
  .TrimEnd('=')
  .Replace('+', '-')
  .Replace('/', '_');
@@ -883,9 +882,7 @@ page.SortDir,
  {
  var normalized = value.Replace('-', '+').Replace('_', '/');
  normalized += new string('=', (4 - normalized.Length % 4) % 4);
- var cursor = JsonSerializer.Deserialize<ReferenceCorpusCandidateCursor>(
- Convert.FromBase64String(normalized),
- JsonOptions);
+ var cursor = SqliteJson.Deserialize<ReferenceCorpusCandidateCursor>(Convert.FromBase64String(normalized));
  if (cursor is null ||
  !string.Equals(cursor.Fingerprint, fingerprint, StringComparison.Ordinal) ||
  cursor.Offset is < 1 ||
@@ -2651,7 +2648,7 @@ sceneNodeId = await scene.ExecuteScalarAsync(cancellationToken) as string;
         command.Parameters.AddWithValue("$model_id", embeddingOptions.ModelId);
         command.Parameters.AddWithValue("$dimensions", dimensions);
         command.Parameters.AddWithValue("$text_hash", candidate.TextHash);
-        command.Parameters.AddWithValue("$embedding_json", JsonSerializer.Serialize(vector, JsonOptions));
+        command.Parameters.AddWithValue("$embedding_json", SqliteJson.Serialize(vector));
         command.Parameters.AddWithValue("$updated_at", DateTimeOffset.UtcNow.ToString("O"));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
@@ -3635,7 +3632,7 @@ sceneNodeId = await scene.ExecuteScalarAsync(cancellationToken) as string;
         command.Parameters.AddWithValue("$model_id", embeddingOptions.ModelId);
         command.Parameters.AddWithValue("$dimensions", dimensions);
         command.Parameters.AddWithValue("$technique_hash", source.TechniqueHash);
-        command.Parameters.AddWithValue("$embedding_json", JsonSerializer.Serialize(vector, JsonOptions));
+        command.Parameters.AddWithValue("$embedding_json", SqliteJson.Serialize(vector));
         command.Parameters.AddWithValue("$updated_at", DateTimeOffset.UtcNow.ToString("O"));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
@@ -3736,7 +3733,7 @@ sceneNodeId = await scene.ExecuteScalarAsync(cancellationToken) as string;
         upsert.Parameters.AddWithValue("$provider_key", embeddingOptions.ProviderKey);
         upsert.Parameters.AddWithValue("$model_id", embeddingOptions.ModelId);
         upsert.Parameters.AddWithValue("$dimensions", dimensions);
-        upsert.Parameters.AddWithValue("$embedding_json", JsonSerializer.Serialize(vectorResult, JsonOptions));
+        upsert.Parameters.AddWithValue("$embedding_json", SqliteJson.Serialize(vectorResult));
         upsert.Parameters.AddWithValue("$updated_at", DateTimeOffset.UtcNow.ToString("O"));
         await upsert.ExecuteNonQueryAsync(cancellationToken);
 
@@ -4244,7 +4241,7 @@ Evidence: candidate.Observations
 
     private static IReadOnlyList<float> DeserializeVector(string json)
     {
-        return JsonSerializer.Deserialize<IReadOnlyList<float>>(json, JsonOptions) ?? [];
+        return SqliteJson.Deserialize<IReadOnlyList<float>>(json) ?? [];
     }
 
     private static HashSet<string> NormalizeTextSet(IReadOnlyList<string>? values)
@@ -4447,7 +4444,7 @@ IReadOnlyDictionary<string, double> ScoreComponents);
 
  private sealed record RouteOrder(string Route, IReadOnlyList<ScoredCorpusCandidate> Items);
 
- private sealed record ReferenceCorpusCandidateCursor(
+ internal sealed record ReferenceCorpusCandidateCursor(
  string Fingerprint,
  int Offset,
  string LastNodeId);

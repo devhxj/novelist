@@ -180,7 +180,7 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
                 insertCandidate.Parameters.AddWithValue("$text_hash", window.TextHash);
                 insertCandidate.Parameters.AddWithValue("$decision", window.InitialDecision);
                 insertCandidate.Parameters.AddWithValue("$decision_origin", window.DecisionOrigin);
-                insertCandidate.Parameters.AddWithValue("$reason_codes_json", JsonSerializer.Serialize(window.ReasonCodes));
+                insertCandidate.Parameters.AddWithValue("$reason_codes_json", SqliteJson.Serialize(window.ReasonCodes));
                 insertCandidate.Parameters.AddWithValue("$created_at", now);
                 await insertCandidate.ExecuteNonQueryAsync(cancellationToken);
             }

@@ -30,7 +30,7 @@ try {
  & $PSScriptRoot/generate-fixtures.ps1 -ScaleCharacterCount $MinimumCharacters -ScaleOutput $fixtureOutput -SkipGolden
  & dotnet build $hostProject -c $Configuration -v minimal
  if ($LASTEXITCODE -ne 0) { throw "Harness host build failed." }
- $hostDll = Join-Path $PSScriptRoot "CorpusHarnessHost/bin/$Configuration/net10.0/Novelist.IntegrationTests.dll"
+ $hostDll = Join-Path $PSScriptRoot "CorpusHarnessHost/bin/$Configuration/net11.0/Novelist.IntegrationTests.dll"
 New-Item -ItemType Directory -Force -Path (Split-Path $databasePath), (Split-Path $outputPath) | Out-Null
  Remove-Item -LiteralPath $outputPath, $progressPath -Force -ErrorAction SilentlyContinue
  $command = if ($Mode -eq "FullPipeline") { "scale-full" } else { "scale" }

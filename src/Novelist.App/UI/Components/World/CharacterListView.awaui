@@ -356,10 +356,10 @@
 
         var abilities = FormAbilitiesText
             .Split([',', '，', ';', '；'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var abilitiesJson = JsonSerializer.Serialize(abilities);
+        var abilitiesJson = JsonSerializer.Serialize(abilities, DesktopJsonContext.Default.StringArray);
         var personalityJson = string.IsNullOrWhiteSpace(FormPersonality)
             ? "{}"
-            : JsonSerializer.Serialize(new { summary = FormPersonality.Trim() });
+            : JsonSerializer.Serialize(new PersonalitySummary(FormPersonality.Trim()), DesktopJsonContext.Default.PersonalitySummary);
 
         Saving = true;
         try
@@ -489,7 +489,7 @@
         if (string.IsNullOrWhiteSpace(json)) return Array.Empty<string>();
         try
         {
-            return JsonSerializer.Deserialize<string[]>(json) ?? Array.Empty<string>();
+            return JsonSerializer.Deserialize(json, DesktopJsonContext.Default.StringArray) ?? Array.Empty<string>();
         }
         catch
         {

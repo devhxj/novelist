@@ -53,10 +53,10 @@ public static class NovelBridgeHandlers
                 throw new BridgeRequestException(
                     BridgeErrorCodes.CoverTooLargeForBridge,
                     "Cover image is too large to send through the bridge.",
-                    new
+                    new Dictionary<string, object?>
                     {
-                        cover.Length,
-                        max_bytes = NovelCoverConstraints.MaxBridgeBytes
+                        ["length"] = cover.Length,
+                        ["max_bytes"] = NovelCoverConstraints.MaxBridgeBytes
                     });
             }
 
@@ -102,7 +102,7 @@ public static class NovelBridgeHandlers
 
         try
         {
-            return JsonSerializer.Deserialize<T>(value.GetRawText(), BridgeJson.SerializerOptions)
+            return BridgePayloadJson.DeserializeObject<T>(value)
                 ?? throw Invalid(argumentName, "Value must not be null.");
         }
         catch (JsonException)

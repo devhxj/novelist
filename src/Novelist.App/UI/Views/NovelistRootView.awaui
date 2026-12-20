@@ -45,12 +45,6 @@
 @code {
     private AppState App => Use<AppState>();
 
-    protected override void OnMount()
-    {
-        base.OnMount();
-        _ = App.CheckStartupAsync();
-    }
-
     private void RetryStartup(PointerEvent e)
     {
         _ = App.CheckStartupAsync();

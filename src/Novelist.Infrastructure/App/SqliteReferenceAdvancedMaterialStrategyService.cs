@@ -12,7 +12,6 @@ namespace Novelist.Infrastructure.App;
 public sealed class SqliteReferenceAdvancedMaterialStrategyService : IReferenceAdvancedMaterialStrategyService
 {
     private const int MaxEvidenceRefs = 8;
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly IReferenceCorpusDatabasePathResolver _pathResolver;
 
@@ -129,7 +128,7 @@ public sealed class SqliteReferenceAdvancedMaterialStrategyService : IReferenceA
                     continue;
                 }
 
-                merged.Add(new JsonObject
+                merged.Add((JsonNode)new JsonObject
                 {
                     ["node_id"] = reference.NodeId,
                     ["material_id"] = reference.MaterialId,
@@ -158,7 +157,7 @@ public sealed class SqliteReferenceAdvancedMaterialStrategyService : IReferenceA
 
         try
         {
-            return JsonSerializer.Deserialize<List<EvidenceRef>>(json, JsonOptions) ?? [];
+            return SqliteJson.Deserialize<List<EvidenceRef>>(json) ?? [];
         }
         catch (JsonException)
         {
@@ -294,7 +293,7 @@ public sealed class SqliteReferenceAdvancedMaterialStrategyService : IReferenceA
         double Confidence,
         string EvidenceRefsJson);
 
-    private sealed record EvidenceRef(
+    internal sealed record EvidenceRef(
         [property: System.Text.Json.Serialization.JsonPropertyName("node_id")] string NodeId,
         [property: System.Text.Json.Serialization.JsonPropertyName("material_id")] string? MaterialId,
         [property: System.Text.Json.Serialization.JsonPropertyName("start_offset")] int StartOffset,

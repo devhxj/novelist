@@ -32,7 +32,7 @@ public static class ChapterCorpusBridgeHandlers
 
         try
         {
-            return value.Deserialize<T>(BridgeJson.SerializerOptions)
+            return BridgePayloadJson.DeserializeObject<T>(value)
                 ?? throw Invalid(argumentName, "Value must be a valid object.");
         }
         catch (JsonException)

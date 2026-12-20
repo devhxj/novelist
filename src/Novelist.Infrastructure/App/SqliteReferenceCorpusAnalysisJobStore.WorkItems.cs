@@ -12,12 +12,15 @@ public async ValueTask<ReferenceCorpusAnalysisWorkItemReservation?> ReserveNextW
  string leaseToken,
  int tokenReservation,
  DateTimeOffset now,
- CancellationToken cancellationToken = default)
+ CancellationToken cancellationToken = default,
+ TimeSpan? renewLeaseFor = null)
  {
  ValidateId(jobId, nameof(jobId));
  ValidateId(workerId, nameof(workerId));
  ValidateId(leaseToken, nameof(leaseToken));
  if (tokenReservation <= 0) throw new ArgumentOutOfRangeException(nameof(tokenReservation));
+ if (renewLeaseFor is { } duration && (duration <= TimeSpan.Zero || duration > TimeSpan.FromMinutes(10)))
+ throw new ArgumentOutOfRangeException(nameof(renewLeaseFor));
 
  await using var connection = await OpenConnectionAsync(cancellationToken);
  await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
@@ -109,12 +112,15 @@ if (!string.Equals(frozenHash, currentHash, StringComparison.Ordinal))
  updateJob.Transaction = transaction;
  updateJob.CommandText = """
  UPDATE reference_analysis_jobs
- SET tokens_reserved=tokens_reserved+$reserved_tokens,updated_at=$now,row_version=row_version+1
+ SET tokens_reserved=tokens_reserved+$reserved_tokens,updated_at=$now,row_version=row_version+1,
+     heartbeat_at=CASE WHEN $expires_at IS NULL THEN heartbeat_at ELSE $now END,
+     lease_expires_at=COALESCE($expires_at,lease_expires_at)
  WHERE job_id=$job_id AND status='running' AND lease_owner=$worker_id AND lease_token=$lease_token
  AND lease_expires_at>$now
  AND (token_budget IS NULL OR tokens_spent+tokens_reserved+$reserved_tokens<=token_budget);
  """;
  Add(updateJob, "$reserved_tokens", tokenReservation);
+ updateJob.Parameters.AddWithValue("$expires_at", renewLeaseFor is { } lease ? ToDb(now.Add(lease)) : DBNull.Value);
  Add(updateJob, "$now", ToDb(now));
  Add(updateJob, "$job_id", jobId);
  Add(updateJob, "$worker_id", workerId);

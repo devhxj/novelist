@@ -83,6 +83,7 @@ public sealed class ReferenceCorpusChatCompletionTechniqueSpecimenAnalyzerTests
                 Assert.Contains("\"node_id\":\"node-tech-1\"", user.Content, StringComparison.Ordinal);
                 Assert.Contains("\"node_text\":\"林岚捏了捏拳，没有说话。\"", user.Content, StringComparison.Ordinal);
                 Assert.Contains("\"observation_id\":\"obs-emotion\"", user.Content, StringComparison.Ordinal);
+                Assert.DoesNotContain("\"value_bool\"", user.Content, StringComparison.Ordinal);
                 Assert.Contains("\"schema_version\":\"reference-corpus-technique-specimen-v1\"", user.Content, StringComparison.Ordinal);
                 Assert.Contains("\"why_it_works\"", user.Content, StringComparison.Ordinal);
                 Assert.DoesNotContain("source_path", user.Content, StringComparison.OrdinalIgnoreCase);

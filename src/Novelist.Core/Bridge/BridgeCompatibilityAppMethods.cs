@@ -5,7 +5,6 @@ public static class BridgeCompatibilityAppMethods
     public static IReadOnlyList<string> MethodNames { get; } =
     [
 "ApproveTool",
-        "AnalyzeReferenceChapterSplit",
         "ArchiveReferenceStyleProfile",
 "BackfillReferenceCorpusTechniqueVectorIndex",
 "BuildReferenceStyleProfile",
@@ -126,7 +125,6 @@ public static class BridgeCompatibilityAppMethods
         "ListSlashCommands",
         "PickNovelImportFile",
         "PickReferenceSourceFile",
-        "PreviewReferenceChapterSplit",
         "PromoteReferenceAnchorsToWorkspaceCorpus",
         "PromoteReferenceAnchorToWorkspaceCorpus",
         "PumpReferenceCorpusTechniqueVectorMaintenance",

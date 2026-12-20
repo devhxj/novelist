@@ -29,7 +29,6 @@ public sealed class DeepSeekWebSearchOptions
 
 public sealed class DeepSeekWebSearchService : IWebSearchService, IDisposable
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly ILlmConfigurationService _configuration;
     private readonly HttpClient _httpClient;
@@ -79,7 +78,7 @@ public sealed class DeepSeekWebSearchService : IWebSearchService, IDisposable
 
         using var request = new HttpRequestMessage(HttpMethod.Post, _options.Endpoint)
         {
-            Content = new StringContent(JsonSerializer.Serialize(payload, JsonOptions), Encoding.UTF8, "application/json")
+            Content = new StringContent(AotJson.Serialize(payload), Encoding.UTF8, "application/json")
         };
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         request.Headers.TryAddWithoutValidation("x-api-key", provider.ApiKey.Trim());
@@ -153,7 +152,7 @@ public sealed class DeepSeekWebSearchService : IWebSearchService, IDisposable
         AnthropicSearchResponse response;
         try
         {
-            response = JsonSerializer.Deserialize<AnthropicSearchResponse>(body, JsonOptions)
+            response = JsonSerializer.Deserialize(body, HttpClientJsonContext.Default.AnthropicSearchResponse)
                 ?? throw new InvalidOperationException("搜索响应为空。");
         }
         catch (JsonException ex)
@@ -326,7 +325,7 @@ public sealed class DeepSeekWebSearchService : IWebSearchService, IDisposable
         return normalized;
     }
 
-    private sealed class AnthropicSearchResponse
+    internal sealed class AnthropicSearchResponse
     {
         [JsonPropertyName("content")]
         public IReadOnlyList<JsonElement> Content { get; set; } = [];

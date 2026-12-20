@@ -13,6 +13,7 @@ public sealed partial class SqliteReferenceMaterializationSemanticSearch
         long anchorId,
         ActiveGenerationSnapshot snapshot,
         IReadOnlyList<SqliteVecSearchRecord> vectorResults,
+        EmbeddingRequestOptions embeddingOptions,
         CancellationToken cancellationToken)
     {
         if (vectorResults.Count == 0)
@@ -38,7 +39,7 @@ public sealed partial class SqliteReferenceMaterializationSemanticSearch
             .ThenBy(result => result.RowId)
             .Select(result => new RouteMaterial(
                 materialsByEmbeddingRowId[result.RowId],
-                NormalizeRouteScore(1.0 - result.Distance, "semantic")))
+                NormalizeRouteScore(result.Relevance(embeddingOptions), "semantic")))
             .ToArray();
     }
 

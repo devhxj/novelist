@@ -28,11 +28,6 @@ public sealed class FileSystemEmbeddingSettingsService : IEmbeddingSettingsServi
         0x2e, 0x9c, 0x17, 0xd5, 0x4a, 0x8e, 0xd2, 0x06
     ];
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true
-    };
-
     private static readonly EmbeddingConfigPayload EmptyConfig = new(
         ProviderKey: string.Empty,
         EndpointUrl: string.Empty,
@@ -133,14 +128,21 @@ public sealed class FileSystemEmbeddingSettingsService : IEmbeddingSettingsServi
         var path = await StorePathAsync(cancellationToken);
         if (!File.Exists(path))
         {
+            var directory = Path.Combine(AppContext.BaseDirectory, "runtime", "models");
+            if (File.Exists(Path.Combine(directory, "model.onnx")) &&
+                File.Exists(Path.Combine(directory, "vocab.txt")))
+            {
+                return NormalizeConfig(EmptyConfig with { ProviderType = ProviderTypeOnnx }, allowDisabled: false);
+            }
             return EmptyConfig;
         }
 
         var encrypted = await File.ReadAllBytesAsync(path, cancellationToken);
         var plain = Decrypt(encrypted);
-        var config = JsonSerializer.Deserialize<EmbeddingConfigPayload>(plain, JsonOptions)
+        var config = JsonSerializer.Deserialize(plain, FileSystemJsonContext.Default.EmbeddingConfig)
             ?? throw new InvalidOperationException("Embedding config is empty or malformed.");
-        return NormalizeConfig(config, allowDisabled: true);
+        // Users must still be able to open settings and repair a relocated model.
+        return NormalizeConfig(config, allowDisabled: true, requireFiles: false);
     }
 
     private async ValueTask SaveAsync(
@@ -149,7 +151,7 @@ public sealed class FileSystemEmbeddingSettingsService : IEmbeddingSettingsServi
     {
         var path = await StorePathAsync(cancellationToken);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var plain = JsonSerializer.SerializeToUtf8Bytes(config, JsonOptions);
+        var plain = JsonSerializer.SerializeToUtf8Bytes(config, FileSystemJsonContext.Default.EmbeddingConfig);
         var encrypted = Encrypt(plain);
         var tempPath = $"{path}.{Guid.NewGuid():N}.tmp";
 
@@ -174,7 +176,7 @@ public sealed class FileSystemEmbeddingSettingsService : IEmbeddingSettingsServi
 
     private static EmbeddingConfigPayload NormalizeConfig(
         EmbeddingConfigPayload input,
-        bool allowDisabled)
+        bool allowDisabled, bool requireFiles = true)
     {
         if (allowDisabled && IsDisabled(input))
         {
@@ -184,18 +186,19 @@ public sealed class FileSystemEmbeddingSettingsService : IEmbeddingSettingsServi
         var providerType = NormalizeProviderType(input.ProviderType, input);
         if (providerType == ProviderTypeOnnx)
         {
+            var isM3 = BuiltinOnnxEmbeddingModel.IsM3(input.ModelId);
             var modelPath = string.IsNullOrWhiteSpace(input.OnnxModelPath)
                 ? string.Empty
-                : NormalizeLocalFilePath(input.OnnxModelPath, nameof(input.OnnxModelPath));
+                : NormalizeLocalFilePath(input.OnnxModelPath, nameof(input.OnnxModelPath), requireFiles);
             var vocabPath = string.IsNullOrWhiteSpace(input.OnnxVocabPath)
                 ? string.Empty
-                : NormalizeLocalFilePath(input.OnnxVocabPath, nameof(input.OnnxVocabPath));
+                : NormalizeLocalFilePath(input.OnnxVocabPath, nameof(input.OnnxVocabPath), requireFiles);
             return new EmbeddingConfigPayload(
                 BuiltinOnnxEmbeddingModel.ProviderKey,
                 string.Empty,
                 string.Empty,
-                BuiltinOnnxEmbeddingModel.ModelId,
-                BuiltinOnnxEmbeddingModel.Dimensions,
+                isM3 ? BuiltinOnnxEmbeddingModel.M3ModelId : BuiltinOnnxEmbeddingModel.ModelId,
+                isM3 ? BuiltinOnnxEmbeddingModel.M3Dimensions : BuiltinOnnxEmbeddingModel.Dimensions,
                 string.Empty,
                 BuiltinOnnxEmbeddingModel.ProviderType,
                 modelPath,
@@ -299,10 +302,10 @@ public sealed class FileSystemEmbeddingSettingsService : IEmbeddingSettingsServi
         return normalized;
     }
 
-    private static string NormalizeLocalFilePath(string? raw, string name)
+    private static string NormalizeLocalFilePath(string? raw, string name, bool requireFiles)
     {
-        var path = NormalizeLocalPath(raw, name, mustExist: true);
-        if (!File.Exists(path))
+        var path = NormalizeLocalPath(raw, name, mustExist: requireFiles);
+        if (requireFiles && !File.Exists(path))
         {
             throw new ArgumentException($"Local ONNX embedding file was not found: {path}", name);
         }

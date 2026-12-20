@@ -4,10 +4,16 @@ namespace Novelist.Contracts.App;
 
 public static class ReferenceChapterSplitModes
 {
-    public const string Auto = "auto";
-    public const string Manual = "manual";
+    public const string Agent = "agent";
+    public const string Agy = "agy";
 
-    public static IReadOnlyList<string> All { get; } = [Auto, Manual];
+    public static IReadOnlyList<string> All { get; } = [Agent, Agy];
+}
+
+public sealed record ReferenceChapterSplitProgress(
+    long NovelId, long AnchorId, Guid RequestId, int ThroughLine, int TotalLines, int HeadingCount, string Stage)
+{
+    public const string EventName = "corpus:chapter_split_progress";
 }
 
 public static class ReferenceChapterSplitProfileStates
@@ -153,15 +159,6 @@ public static class ReferenceMaterializationCandidateReviewActions
     public static IReadOnlyList<string> All { get; } = [Confirm, Reject, AdjustBoundary];
 }
 
-public sealed record AnalyzeReferenceChapterSplitPayload(
-    [property: JsonPropertyName("novel_id")] long NovelId,
-    [property: JsonPropertyName("anchor_id")] long AnchorId);
-
-public sealed record PreviewReferenceChapterSplitPayload(
-    [property: JsonPropertyName("novel_id")] long NovelId,
-    [property: JsonPropertyName("anchor_id")] long AnchorId,
-    [property: JsonPropertyName("delimiter_template")] string DelimiterTemplate);
-
 public sealed record ConfirmReferenceChapterSplitPayload(
     [property: JsonPropertyName("novel_id")] long NovelId,
     [property: JsonPropertyName("anchor_id")] long AnchorId,
@@ -253,9 +250,6 @@ public sealed record ReferenceChapterSplitProfilePayload(
     [property: JsonPropertyName("anchor_id")] long AnchorId,
     [property: JsonPropertyName("source_hash")] string SourceHash,
     [property: JsonPropertyName("split_mode")] string SplitMode,
-    [property: JsonPropertyName("pattern_kind")] string PatternKind,
-    [property: JsonPropertyName("delimiter_template")] string DelimiterTemplate,
-    [property: JsonPropertyName("sample_char_count")] int SampleCharCount,
     [property: JsonPropertyName("status")] string Status,
     [property: JsonPropertyName("chapter_count")] int ChapterCount,
     [property: JsonPropertyName("boundaries")] IReadOnlyList<ReferenceChapterSplitBoundaryPayload> Boundaries,
@@ -264,10 +258,7 @@ public sealed record ReferenceChapterSplitProfilePayload(
     string? ModelProvider = null,
     [property: JsonPropertyName("model_id")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string? ModelId = null,
-    [property: JsonPropertyName("confidence")]
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    double? Confidence = null);
+    string? ModelId = null);
 
 public sealed record ReferenceMaterializationModelIdentityPayload(
     [property: JsonPropertyName("provider")] string Provider,

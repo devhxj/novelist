@@ -4,6 +4,7 @@
 @using Novelist.App.UI.Components.Common
 @using Novelist.App.UI.State
 @using Novelist.Contracts.App
+@using Novelist.Core.App
 
 @if (App.ShowSettingsCell.Value)
 {
@@ -84,9 +85,16 @@
                             <div class="border-t border-border pt-4 flex items-center justify-between">
                                 <div class="flex flex-col gap-0.5">
                                     <span class="text-xs font-semibold text-foreground">重建当前作品检索索引</span>
-                                    <span class="text-xs text-muted-foreground">当正文与向量索引不同步时可手动重建</span>
+                                    <span class="text-xs text-muted-foreground">@IndexSummary</span>
                                 </div>
-                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="Busy" OnClick="RebuildIndex">重建索引</Button>
+                                @if (Rebuilding)
+                                {
+                                    <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" OnClick="@(_ => _rebuild?.Cancel())">取消重建</Button>
+                                }
+                                else
+                                {
+                                    <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="Busy" OnClick="RebuildIndex">重建索引</Button>
+                                }
                             </div>
                         }
                     }
@@ -235,20 +243,32 @@
                         @if (SqliteVecStatus is { } vec)
                         {
                             <div class="rounded-lg border border-border bg-background p-3 text-xs flex items-center justify-between">
-                                <span>sqlite-vec 原生扩展状态：@(vec.Available ? "可用" : "不可用") (@vec.Status)</span>
+                                <span>@(vec.Available ? "sqlite-vec 扩展可用" : "未找到 sqlite-vec 扩展，请检查安装文件")</span>
                                 <span class="text-muted-foreground">@vec.RuntimeIdentifier</span>
                             </div>
                         }
 
                         <div class="flex items-center gap-2">
-                            <Button Variant="@(EmbProviderType == "onnx" ? ButtonVariant.Secondary : ButtonVariant.Outline)" Size="ButtonSize.Xs" OnClick="@(_ => EmbProviderType = "onnx")">本地 ONNX</Button>
-                            <Button Variant="@(EmbProviderType != "onnx" ? ButtonVariant.Secondary : ButtonVariant.Outline)" Size="ButtonSize.Xs" OnClick="@(_ => EmbProviderType = "openai")">在线 Embeddings API</Button>
+                            <Button Variant="@(EmbProviderType == "onnx" ? ButtonVariant.Default : ButtonVariant.Outline)" Size="ButtonSize.Sm" Disabled="Busy" OnClick="@(_ => EmbProviderType = "onnx")">本地 ONNX</Button>
+                            <Button Variant="@(EmbProviderType != "onnx" ? ButtonVariant.Default : ButtonVariant.Outline)" Size="ButtonSize.Sm" Disabled="Busy" OnClick="@(_ => EmbProviderType = "api")">在线向量服务</Button>
                         </div>
 
                         @if (EmbProviderType == "onnx")
                         {
-                            <AwAUI.Shadcn.Input Placeholder="ONNX 模型路径（留空使用内置 bge-small-zh-v1.5）" Value="@EmbOnnxModelPath" ValueChanged="@(v => EmbOnnxModelPath = v)" />
-                            <AwAUI.Shadcn.Input Placeholder="ONNX 词表路径（vocab.txt）" Value="@EmbOnnxVocabPath" ValueChanged="@(v => EmbOnnxVocabPath = v)" />
+                            <div class="flex items-center gap-2">
+                                <Button Variant="@(!EmbM3 ? ButtonVariant.Default : ButtonVariant.Outline)" Size="ButtonSize.Sm" Disabled="Busy" OnClick="@(_ => SelectOnnx(false))">BGE Small 中文 · 512 维</Button>
+                                <Button Variant="@(EmbM3 ? ButtonVariant.Default : ButtonVariant.Outline)" Size="ButtonSize.Sm" Disabled="Busy" OnClick="@(_ => SelectOnnx(true))">BGE-M3 · 1024 维</Button>
+                            </div>
+                            @if (EmbM3)
+                            {
+                                <span class="text-xs text-muted-foreground">将 model.onnx、外部权重和 tokenizer.json 放在同一目录。切换模型后需重建向量索引。</span>
+                            }
+                            else
+                            {
+                                <span class="text-xs text-muted-foreground">使用完整包内置的中文模型时，两项路径均可留空。</span>
+                            }
+                            <AwAUI.Shadcn.Input Placeholder="模型文件 model.onnx（留空自动查找）" Value="@EmbOnnxModelPath" ValueChanged="@(v => EmbOnnxModelPath = v)" />
+                            <AwAUI.Shadcn.Input Placeholder="@(EmbM3 ? "分词器 tokenizer.json（留空使用模型同目录）" : "词表路径 vocab.txt")" Value="@EmbOnnxVocabPath" ValueChanged="@(v => EmbOnnxVocabPath = v)" />
                         }
                         else
                         {
@@ -258,9 +278,26 @@
                         }
 
                         <div class="flex justify-end gap-2">
-                            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="Busy" OnClick="TestEmbedding">测试 Embedding</Button>
-                            <Button Size="ButtonSize.Sm" Disabled="Busy" OnClick="SaveEmbedding">保存 Embedding</Button>
+                            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="Busy" OnClick="TestEmbedding">测试模型</Button>
+                            <Button Size="ButtonSize.Sm" Disabled="Busy" OnClick="SaveEmbedding">保存配置</Button>
                         </div>
+                        @if (App.ActiveNovelIdCell.Value > 0)
+                        {
+                            <div class="flex items-center gap-3 border-t border-border pt-3">
+                                <div class="flex-1 flex flex-col gap-1">
+                                    <span class="text-xs font-semibold text-foreground">当前作品 · @IndexSummary</span>
+                                    <span class="text-xs text-muted-foreground">@(EmbProviderType == "onnx" ? "保存配置后重建索引，正文在本机处理。" : "保存配置后重建索引，在线模型会接收作品正文。")</span>
+                                </div>
+                                @if (Rebuilding)
+                                {
+                                    <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" OnClick="@(_ => _rebuild?.Cancel())">取消重建</Button>
+                                }
+                                else
+                                {
+                                    <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="Busy" OnClick="RebuildIndex">重建索引</Button>
+                                }
+                            </div>
+                        }
                     }
                 </div>
             </div>
@@ -297,12 +334,18 @@
 
     [State] private SqliteVecStatusPayload? _sqliteVecStatus;
     [State] private string _embProviderKey = "openai";
-    [State] private string _embProviderType = "openai";
+    [State] private string _embProviderType = "api";
     [State] private string _embEndpointUrl = string.Empty;
     [State] private string _embApiKey = string.Empty;
     [State] private string _embModelId = string.Empty;
+    [State] private bool _embM3;
     [State] private string _embOnnxModelPath = string.Empty;
     [State] private string _embOnnxVocabPath = string.Empty;
+    [State] private string _indexSummary = "尚未建立索引";
+    [State] private bool _rebuilding;
+    private CancellationTokenSource? _rebuild;
+    private EmbeddingConfigPayload? _savedEmbeddingDraft;
+    private int _indexRevision;
 
     private readonly List<IDisposable> _subs = [];
 
@@ -313,9 +356,21 @@
         {
             if (open)
             {
+                _savedEmbeddingDraft = null;
                 _ = LoadSettingsAsync();
+                _ = LoadIndexSummaryAsync();
+            }
+            else
+            {
+                _indexRevision++;
+                _rebuild?.Cancel();
             }
         }, fireImmediately: true));
+        _subs.Add(App.ActiveNovelIdCell.Subscribe(novelId =>
+        {
+            _rebuild?.Cancel();
+            if (App.ShowSettingsCell.Peek()) _ = LoadIndexSummaryAsync();
+        }));
         _subs.Add(App.UpdateDismissedVersionCell.Subscribe(dismissed =>
         {
             if (!string.IsNullOrWhiteSpace(dismissed))
@@ -327,6 +382,8 @@
 
     protected override void OnUnmount()
     {
+        _indexRevision++;
+        _rebuild?.Cancel();
         foreach (var sub in _subs)
         {
             sub.Dispose();
@@ -370,12 +427,14 @@
                 TemperatureDrafts = drafts;
                 SqliteVecStatus = vec;
                 EmbProviderKey = emb.ProviderKey;
-                EmbProviderType = string.IsNullOrWhiteSpace(emb.ProviderType) ? "openai" : emb.ProviderType;
+                EmbProviderType = string.IsNullOrWhiteSpace(emb.ProviderType) ? "api" : emb.ProviderType;
                 EmbEndpointUrl = emb.EndpointUrl;
                 EmbApiKey = emb.ApiKey;
-                EmbModelId = emb.ModelId;
+                EmbM3 = emb.ProviderType == "onnx" && BuiltinOnnxEmbeddingModel.IsM3(emb.ModelId);
+                EmbModelId = emb.ProviderType == "onnx" ? "" : emb.ModelId;
                 EmbOnnxModelPath = emb.OnnxModelPath;
                 EmbOnnxVocabPath = emb.OnnxVocabPath;
+                _savedEmbeddingDraft = BuildEmbeddingPayload();
             });
         }
         catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
@@ -449,18 +508,85 @@
         finally { App.PostUi(() => Busy = false); }
     }
 
+    private async Task LoadIndexSummaryAsync()
+    {
+        var app = App;
+        var id = app.ActiveNovelIdCell.Peek();
+        var version = ++_indexRevision;
+        if (id <= 0) return;
+        string text;
+        try
+        {
+            var state = await app.Runtime.RagIndex.GetIndexStateAsync(id, default);
+            text = state?.Status switch
+            {
+                "ready" => $"{IndexModelName(state)} · {state.Dimensions} 维 · {state.ChunkCount} 段",
+                "stale" => "正文或向量配置已变化，请重建索引",
+                "missing_config" => "请先配置向量模型",
+                "failed" => "上次重建失败，请检查模型后重试",
+                _ => "尚未建立索引"
+            };
+        }
+        catch (Exception) { text = "索引状态读取失败，请检查配置"; }
+        app.PostUi(() =>
+        {
+            if (version == _indexRevision && id == app.ActiveNovelIdCell.Peek()) IndexSummary = text;
+        });
+    }
+
+    private static string IndexModelName(RagIndexStatePayload state) => (state.ProviderKey, state.ModelId) switch
+    {
+        ("onnx", BuiltinOnnxEmbeddingModel.ModelId) => "BGE Small 中文",
+        ("onnx", BuiltinOnnxEmbeddingModel.M3ModelId) => "BGE-M3",
+        _ => state.ModelId
+    };
+
     private async void RebuildIndex(PointerEvent e)
     {
         var novelId = App.ActiveNovelIdCell.Value;
         if (novelId <= 0 || Busy) return;
-        Busy = true;
+        if (_savedEmbeddingDraft is null || BuildEmbeddingPayload() != _savedEmbeddingDraft)
+        {
+            ErrorMessage = "请先在「向量 Embedding」保存模型配置，再重建索引。";
+            return;
+        }
+        var app = App;
+        var cancel = new CancellationTokenSource();
+        _rebuild = cancel;
+        _indexRevision++;
+        Busy = Rebuilding = true;
+        ErrorMessage = "";
+        IndexSummary = "正在重建索引…";
+        string? error = null;
         try
         {
-            await App.Runtime.Search.RebuildNovelIndexAsync(novelId, CancellationToken.None);
-            App.PostUi(() => App.Toasts.Success("检索索引重建完成"));
+            var result = await Task.Run(async () => await app.Runtime.RagIndex.RebuildNovelAsync(novelId, cancel.Token), cancel.Token);
+            error = result.Status switch
+            {
+                "ready" => null,
+                "missing_config" => "请先保存本地 ONNX 或在线向量配置。",
+                "stale" => "正文或向量配置已变化，请重新建立索引。",
+                _ => $"检索索引重建失败。{result.LastError}"
+            };
         }
-        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
-        finally { App.PostUi(() => Busy = false); }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+        catch (Exception ex) { error = ex.Message; }
+        finally
+        {
+            app.PostUi(() =>
+            {
+                var cancelled = cancel.IsCancellationRequested;
+                cancel.Dispose();
+                if (_rebuild != cancel) return;
+                _rebuild = null;
+                Busy = Rebuilding = false;
+                if (!app.ShowSettingsCell.Peek() || novelId != app.ActiveNovelIdCell.Peek()) return;
+                _ = LoadIndexSummaryAsync();
+                if (cancelled) app.Toasts.Info("已取消索引重建");
+                else if (error is not null) ErrorMessage = error;
+                else app.Toasts.Success("检索索引重建完成");
+            });
+        }
     }
 
     private string GetTemperatureDraft(string key, double fallback)
@@ -664,20 +790,28 @@
         finally { App.PostUi(() => Busy = false); }
     }
 
+    private void SelectOnnx(bool m3)
+    {
+        if (EmbM3 == m3) return;
+        EmbM3 = m3;
+        EmbOnnxModelPath = EmbOnnxVocabPath = "";
+    }
+
     private EmbeddingConfigPayload BuildEmbeddingPayload() => new(
-        ProviderKey: EmbProviderType == "onnx" ? "onnx" : (string.IsNullOrWhiteSpace(EmbProviderKey) ? "openai" : EmbProviderKey),
+        ProviderKey: EmbProviderType == "onnx" ? "onnx" : (string.IsNullOrWhiteSpace(EmbProviderKey) || EmbProviderKey == "onnx" ? "openai" : EmbProviderKey),
         EndpointUrl: EmbEndpointUrl.Trim(),
         ApiKey: EmbApiKey.Trim(),
-        ModelId: EmbModelId.Trim(),
+        ModelId: EmbProviderType == "onnx" ? (EmbM3 ? BuiltinOnnxEmbeddingModel.M3ModelId : BuiltinOnnxEmbeddingModel.ModelId) : EmbModelId.Trim(),
         Dimensions: null,
         User: string.Empty,
-        ProviderType: EmbProviderType,
+        ProviderType: EmbProviderType == "onnx" ? "onnx" : "api",
         OnnxModelPath: EmbOnnxModelPath.Trim(),
         OnnxVocabPath: EmbOnnxVocabPath.Trim());
 
     private async void TestEmbedding(PointerEvent e)
     {
         Busy = true;
+        ErrorMessage = "";
         try
         {
             await App.Runtime.Embedding.TestConnectionAsync(BuildEmbeddingPayload(), CancellationToken.None);
@@ -690,10 +824,17 @@
     private async void SaveEmbedding(PointerEvent e)
     {
         Busy = true;
+        ErrorMessage = "";
         try
         {
-            await App.Runtime.Embedding.SaveConfigAsync(BuildEmbeddingPayload(), CancellationToken.None);
-            App.PostUi(() => App.Toasts.Success("Embedding 配置已保存"));
+            var draft = BuildEmbeddingPayload();
+            await App.Runtime.Embedding.SaveConfigAsync(draft, CancellationToken.None);
+            App.PostUi(() =>
+            {
+                _savedEmbeddingDraft = draft;
+                App.Toasts.Success("Embedding 配置已保存");
+                _ = LoadIndexSummaryAsync();
+            });
         }
         catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
         finally { App.PostUi(() => Busy = false); }

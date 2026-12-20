@@ -1,7 +1,5 @@
 using System.Text;
-using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Novelist.Core.App;
 
 namespace Novelist.Infrastructure.App;
@@ -14,11 +12,6 @@ public sealed class ReferenceCorpusChatCompletionTechniqueSpecimenAnalyzer : IRe
     private const int MaxObservationCount = 64;
     private const int MaxObservationJsonChars = 1_200;
     private const int MaxObservationExplanationChars = 600;
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-    };
 
     private readonly IAppSettingsService _settings;
     private readonly IChatCompletionClient _completion;
@@ -38,10 +31,10 @@ public sealed class ReferenceCorpusChatCompletionTechniqueSpecimenAnalyzer : IRe
         ArgumentNullException.ThrowIfNull(input);
         cancellationToken.ThrowIfCancellationRequested();
 
- var selectedModel = input.ModelSelection is { } frozenModel
- ? new SelectedModel(frozenModel.ProviderName, frozenModel.ModelId, frozenModel.ReasoningEffort)
- : await ResolveSelectedModelAsync(cancellationToken)
-?? throw new InvalidOperationException("Reference corpus technique specimen analysis requires a selected model.");
+        var selectedModel = input.ModelSelection is { } frozenModel
+        ? new SelectedModel(frozenModel.ProviderName, frozenModel.ModelId, frozenModel.ReasoningEffort)
+        : await ResolveSelectedModelAsync(cancellationToken)
+       ?? throw new InvalidOperationException("Reference corpus technique specimen analysis requires a selected model.");
 
         var request = new ChatCompletionRequest(
             selectedModel.ProviderName,
@@ -50,8 +43,8 @@ public sealed class ReferenceCorpusChatCompletionTechniqueSpecimenAnalyzer : IRe
             [
                 new ChatCompletionMessage("system", BuildSystemPrompt()),
                 new ChatCompletionMessage("user", BuildUserPrompt(input))
- ],
- MaxOutputTokens: input.MaxOutputTokens);
+            ],
+            MaxOutputTokens: input.MaxOutputTokens);
 
         var builder = new StringBuilder();
         var tokensSpent = 0;
@@ -103,80 +96,76 @@ public sealed class ReferenceCorpusChatCompletionTechniqueSpecimenAnalyzer : IRe
             input,
             TruncateText(input.NodeText, MaxNodeTextChars),
             compactObservations: false);
-        var json = JsonSerializer.Serialize(normalized, JsonOptions);
+        var json = AotJson.SerializePrompt(normalized);
         if (json.Length <= MaxPromptChars)
         {
             return json;
         }
 
         var maxTextChars = Math.Max(0, MaxNodeTextChars - (json.Length - MaxPromptChars));
-        json = JsonSerializer.Serialize(
-            BuildPromptPayload(
-                input,
-                TruncateText(input.NodeText, maxTextChars),
-                compactObservations: false),
-            JsonOptions);
+        json = AotJson.SerializePrompt(BuildPromptPayload(
+            input,
+            TruncateText(input.NodeText, maxTextChars),
+            compactObservations: false));
         if (json.Length <= MaxPromptChars)
         {
             return json;
         }
 
-        return JsonSerializer.Serialize(
-            BuildPromptPayload(
-                input,
-                TruncateText(input.NodeText, Math.Min(maxTextChars, 1_024)),
-                compactObservations: true),
-            JsonOptions);
+        return AotJson.SerializePrompt(BuildPromptPayload(
+            input,
+            TruncateText(input.NodeText, Math.Min(maxTextChars, 1_024)),
+            compactObservations: true));
     }
 
-    private static object BuildPromptPayload(
+    private static Dictionary<string, object?> BuildPromptPayload(
         ReferenceCorpusTechniqueSpecimenAnalysisInput input,
         string nodeText,
         bool compactObservations)
     {
-        return new
+        return new Dictionary<string, object?>
         {
-            run_id = NormalizeOptional(input.RunId, string.Empty, 128),
-            anchor_id = input.AnchorId,
-            node_id = NormalizeOptional(input.NodeId, string.Empty, 256),
-            node_type = NormalizeOptional(input.NodeType, string.Empty, 64),
-            node_text = nodeText,
-            observations = input.Observations
+            ["run_id"] = NormalizeOptional(input.RunId, string.Empty, 128),
+            ["anchor_id"] = input.AnchorId,
+            ["node_id"] = NormalizeOptional(input.NodeId, string.Empty, 256),
+            ["node_type"] = NormalizeOptional(input.NodeType, string.Empty, 64),
+            ["node_text"] = nodeText,
+            ["observations"] = input.Observations
                 .Take(MaxObservationCount)
                 .Select(item => BuildPromptObservation(item, compactObservations))
                 .ToArray(),
-            schema = BuildSchemaDescriptor()
+            ["schema"] = BuildSchemaDescriptor()
         };
     }
 
-    private static object BuildPromptObservation(
+    private static Dictionary<string, object?> BuildPromptObservation(
         ReferenceCorpusTechniqueObservationEvidence observation,
         bool compact)
     {
-        return new
+        return new Dictionary<string, object?>
         {
-            observation_id = NormalizeOptional(observation.ObservationId, string.Empty, 256),
-            feature_family = NormalizeOptional(observation.FeatureFamily, string.Empty, 64),
-            feature_key = NormalizeOptional(observation.FeatureKey, string.Empty, 128),
-            value_kind = NormalizeOptional(observation.ValueKind, string.Empty, 64),
-            value_text = NormalizeNullable(observation.ValueText, 256),
-            value_num = observation.ValueNum,
-            value_bool = observation.ValueBool,
-            value_json = compact ? null : NormalizeNullable(observation.ValueJson, MaxObservationJsonChars),
-            intensity = observation.Intensity,
-            confidence = observation.Confidence,
-            evidence_start = observation.EvidenceStart,
-            evidence_end = observation.EvidenceEnd,
-            explanation = NormalizeNullable(observation.Explanation, compact ? 180 : MaxObservationExplanationChars)
+            ["observation_id"] = NormalizeOptional(observation.ObservationId, string.Empty, 256),
+            ["feature_family"] = NormalizeOptional(observation.FeatureFamily, string.Empty, 64),
+            ["feature_key"] = NormalizeOptional(observation.FeatureKey, string.Empty, 128),
+            ["value_kind"] = NormalizeOptional(observation.ValueKind, string.Empty, 64),
+            ["value_text"] = NormalizeNullable(observation.ValueText, 256),
+            ["value_num"] = observation.ValueNum,
+            ["value_bool"] = observation.ValueBool,
+            ["value_json"] = compact ? null : NormalizeNullable(observation.ValueJson, MaxObservationJsonChars),
+            ["intensity"] = observation.Intensity,
+            ["confidence"] = observation.Confidence,
+            ["evidence_start"] = observation.EvidenceStart,
+            ["evidence_end"] = observation.EvidenceEnd,
+            ["explanation"] = NormalizeNullable(observation.Explanation, compact ? 180 : MaxObservationExplanationChars)
         };
     }
 
-    private static object BuildSchemaDescriptor()
+    private static Dictionary<string, object?> BuildSchemaDescriptor()
     {
-        return new
+        return new Dictionary<string, object?>
         {
-            schema_version = ReferenceCorpusTechniqueSpecimenSchemaVersions.V1,
-            required_root_fields = new[]
+            ["schema_version"] = ReferenceCorpusTechniqueSpecimenSchemaVersions.V1,
+            ["required_root_fields"] = new[]
             {
                 "schema_version",
                 "source_node_id",
@@ -191,26 +180,26 @@ public sealed class ReferenceCorpusChatCompletionTechniqueSpecimenAnalyzer : IRe
                 "anti_patterns",
                 "world_context_dependencies",
                 "why_it_works",
-                "confidence"
+                "confidence",
             },
-            transfer_slots = new
+            ["transfer_slots"] = new Dictionary<string, object?>
             {
-                min_items = 1,
-                max_items = 12,
-                object_fields = new[] { "slot_name", "purpose", "constraints" }
+                ["min_items"] = 1,
+                ["max_items"] = 12,
+                ["object_fields"] = new[] { "slot_name", "purpose", "constraints" }
             },
-            why_it_works = new
+            ["why_it_works"] = new Dictionary<string, object?>
             {
-                min_items = 1,
-                max_items = 10,
-                object_fields = new[] { "factor", "observation_ids", "explanation" },
-                observation_ids = "must be selected from the supplied observations array"
+                ["min_items"] = 1,
+                ["max_items"] = 10,
+                ["object_fields"] = new[] { "factor", "observation_ids", "explanation" },
+                ["observation_ids"] = "must be selected from the supplied observations array"
             },
-            constraints = new
+            ["constraints"] = new Dictionary<string, object?>
             {
-                source_node_id = "must exactly equal the supplied node_id",
-                confidence = "number between 0 and 0.95",
-                abstraction = "no names, unique source objects, raw source phrases, paths, hashes, or copied node_text"
+                ["source_node_id"] = "must exactly equal the supplied node_id",
+                ["confidence"] = "number between 0 and 0.95",
+                ["abstraction"] = "no names, unique source objects, raw source phrases, paths, hashes, or copied node_text"
             }
         };
     }

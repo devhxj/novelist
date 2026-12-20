@@ -18,10 +18,6 @@ public sealed class FileSystemSkillCatalogService : ISkillCatalogService
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromMinutes(2);
     private static readonly Lazy<IReadOnlyList<ParsedSkillDocument>> BuiltinSkills = new(SkillDocuments.LoadBuiltin);
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true
-    };
 
     private readonly AppInitializationOptions _options;
     private readonly INovelService _novels;
@@ -135,7 +131,7 @@ public sealed class FileSystemSkillCatalogService : ISkillCatalogService
         var payload = BuildExtractStylePayload(provider, endpointType, modelId, sample, reasoningEffort);
 
         using var request = new HttpRequestMessage(HttpMethod.Post, LlmEndpoint.BuildEndpointUrl(baseUrl, endpointType));
-        request.Content = new StringContent(JsonSerializer.Serialize(payload, JsonOptions), Encoding.UTF8, "application/json");
+        request.Content = new StringContent(AotJson.Serialize(payload), Encoding.UTF8, "application/json");
         ApplyProviderHeaders(provider.Key, request, provider.ApiKey);
 
         using var response = await SendAsync(request, cancellationToken);
@@ -310,7 +306,7 @@ public sealed class FileSystemSkillCatalogService : ISkillCatalogService
     {
         try
         {
-            var response = JsonSerializer.Deserialize<ChatCompletionResponse>(body, JsonOptions);
+            var response = JsonSerializer.Deserialize(body, FileSystemJsonContext.Default.SkillCatalogChatCompletionResponse);
             var content = response?.Choices.FirstOrDefault()?.Message.Content;
             if (string.IsNullOrWhiteSpace(content))
             {
@@ -485,19 +481,19 @@ public sealed class FileSystemSkillCatalogService : ISkillCatalogService
         return new BridgeRequestException(BridgeErrorCodes.LlmProviderError, message, retryable: retryable);
     }
 
-    private sealed class ChatCompletionResponse
+    internal sealed class ChatCompletionResponse
     {
         [JsonPropertyName("choices")]
         public IReadOnlyList<Choice> Choices { get; set; } = [];
     }
 
-    private sealed class Choice
+    internal sealed class Choice
     {
         [JsonPropertyName("message")]
         public Message Message { get; set; } = new();
     }
 
-    private sealed class Message
+    internal sealed class Message
     {
         [JsonPropertyName("content")]
         public string Content { get; set; } = string.Empty;

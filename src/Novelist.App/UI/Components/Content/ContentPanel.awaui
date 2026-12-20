@@ -1,7 +1,6 @@
 @using ArcIcons = AwA.Arc.ArcIcons
 @using AwAUI.Shadcn
 @using CodeEditor = AwA.Arc.CodeEditor
-@using DiffEditor = AwA.Arc.DiffEditor
 @using ArcMarkdown = AwA.Arc.Markdown
 @using Novelist.App.Desktop
 @using Novelist.App.UI.Components.Common
@@ -55,7 +54,6 @@
                 }
             </div>
             <div class="flex items-center gap-2 shrink-0">
-                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" OnClick="JumpToNextDiff">跳到差异</Button>
                 @if (!string.IsNullOrWhiteSpace(activeTab.DiffToolId) && !activeTab.DiffToolId.StartsWith("conflict:", StringComparison.Ordinal))
                 {
                     <Button Variant="ButtonVariant.Destructive" Size="ButtonSize.Sm" OnClick="@(_ => ResolveDiffApproval(activeTab, false))">拒绝修改</Button>
@@ -64,17 +62,7 @@
             </div>
         </div>
 
-        <div class="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <DiffEditor
-                OriginalText="@(activeTab.DiffOriginal ?? string.Empty)"
-                ModifiedText="@(activeTab.DiffModified ?? string.Empty)"
-                LanguageId="@("markdown")"
-                RenderSideBySide="false"
-                IsReadOnly="true"
-                FontSize="15"
-                InlineStyle="@("flex: 1; height: 100%;")"
-                OnReady="HandleDiffReady" />
-        </div>
+        <ReviewDiff @key="activeTab.Id" Original="@(activeTab.DiffOriginal ?? string.Empty)" Modified="@(activeTab.DiffModified ?? string.Empty)" />
     }
     else
     {
@@ -245,7 +233,6 @@
     [State] private bool _outlinePreviewMode;
 
     private CodeEditor? _editor;
-    private DiffEditor? _diffEditor;
     private IDisposable? _fileChangedSub;
     private readonly List<IDisposable> _signalSubs = [];
     private CancellationTokenSource? _autosaveCts;
@@ -253,7 +240,7 @@
     protected override void OnMount()
     {
         base.OnMount();
-        _fileChangedSub = App.Runtime.Events.Subscribe("file:changed", HandleExternalFileChanged);
+        _fileChangedSub = App.Runtime.Events.Subscribe<FileChangedEventPayload>("file:changed", HandleExternalFileChanged);
 
         _signalSubs.Add(App.SaveShortcutCounterCell.Subscribe(_ =>
         {
@@ -319,21 +306,6 @@
     {
         _editor = editor;
         TryApplyPendingHighlight();
-    }
-
-    private void HandleDiffReady(DiffEditor diff)
-    {
-        _diffEditor = diff;
-        _ = Task.Run(async () =>
-        {
-            await Task.Delay(80);
-            App.PostUi(() => _diffEditor?.GoToNextDiff());
-        });
-    }
-
-    private void JumpToNextDiff(PointerEvent _)
-    {
-        _diffEditor?.GoToNextDiff();
     }
 
     private void HandleTextChanged(string tabId, string newText)
@@ -648,10 +620,18 @@
 
         try
         {
-            await App.Runtime.Approvals.CompleteAsync(
-                new ToolApprovalDecisionPayload(diffTab.DiffToolId, approved, string.Empty),
-                CancellationToken.None);
-            App.NotifyToolApprovalResolved(diffTab.DiffToolId, approved);
+            if (diffTab.DiffApprovalId is not { } approvalId || !await App.Runtime.Approvals.CompleteAsync(
+                new ToolApprovalDecisionPayload(diffTab.DiffToolId, approved, string.Empty, approvalId),
+                CancellationToken.None))
+            {
+                App.PostUi(() =>
+                {
+                    App.CloseTab(diffTab.Id);
+                    App.Toasts.Warning("审批已失效，请查看最新工具状态。");
+                });
+                return;
+            }
+            App.NotifyToolApprovalResolved(approvalId, approved);
             App.PostUi(() =>
             {
                 App.CloseTab(diffTab.Id);
@@ -706,17 +686,9 @@
         }
     }
 
-    private async void HandleExternalFileChanged(object? payload)
+    private async void HandleExternalFileChanged(FileChangedEventPayload payload)
     {
-        if (payload is null)
-        {
-            return;
-        }
-
-        // 支持匿名对象或 JsonElement
-        var json = System.Text.Json.JsonSerializer.SerializeToElement(payload);
-        var novelId = json.TryGetProperty("novel_id", out var nProp) && nProp.TryGetInt64(out var nid) ? nid : 0L;
-        var path = json.TryGetProperty("path", out var pProp) ? pProp.GetString() : null;
+        var (novelId, path) = payload;
         if (novelId != App.ActiveNovelIdCell.Peek() || string.IsNullOrWhiteSpace(path))
         {
             return;

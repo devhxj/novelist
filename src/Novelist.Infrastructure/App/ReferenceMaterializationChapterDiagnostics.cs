@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Novelist.Infrastructure.App;
 
@@ -25,6 +26,20 @@ internal sealed record ReferenceMaterializationChapterDiagnostics(
     // 目的只是判断"db + 其他"是否值得单独优化，不追求精确归因。
     public double OtherMs => Math.Max(0d, TotalMs - PlanMs - RoundMs - QualifyMs - EmbedMs - IndexMs);
 }
+
+internal sealed record ReferenceMaterializationChapterDiagnosticLog(
+    [property: JsonPropertyName("run_id")] string RunId,
+    [property: JsonPropertyName("chapter_index")] int ChapterIndex,
+    [property: JsonPropertyName("plan_ms")] double PlanMs,
+    [property: JsonPropertyName("round_ms")] double RoundMs,
+    [property: JsonPropertyName("round_count")] int RoundCount,
+    [property: JsonPropertyName("qualify_ms")] double QualifyMs,
+    [property: JsonPropertyName("embed_ms")] double EmbedMs,
+    [property: JsonPropertyName("index_ms")] double IndexMs,
+    [property: JsonPropertyName("other_ms")] double OtherMs,
+    [property: JsonPropertyName("total_ms")] double TotalMs,
+    [property: JsonPropertyName("model_call_count")] int ModelCallCount,
+    [property: JsonPropertyName("recorded_at")] string RecordedAt);
 
 /// <summary>
 /// 单章计时的收集器。以参数形式而不是返回值传递，是因为
@@ -80,7 +95,6 @@ internal sealed class ReferenceMaterializationChapterDiagnosticsSink
 internal static class ReferenceMaterializationDiagnosticsWriter
 {
     private const string FileName = "materialization-diagnostics.jsonl";
-    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
     private static readonly object Gate = new();
 
     public static void Append(string databasePath, ReferenceMaterializationChapterDiagnostics diagnostics)
@@ -94,23 +108,12 @@ internal static class ReferenceMaterializationDiagnosticsWriter
             }
 
             Directory.CreateDirectory(directory);
-            var payload = new Dictionary<string, object?>
-            {
-                ["run_id"] = diagnostics.RunId,
-                ["chapter_index"] = diagnostics.ChapterIndex,
-                ["plan_ms"] = diagnostics.PlanMs,
-                ["round_ms"] = diagnostics.RoundMs,
-                ["round_count"] = diagnostics.RoundCount,
-                ["qualify_ms"] = diagnostics.QualifyMs,
-                ["embed_ms"] = diagnostics.EmbedMs,
-                ["index_ms"] = diagnostics.IndexMs,
-                ["other_ms"] = Math.Round(diagnostics.OtherMs, 2),
-                ["total_ms"] = diagnostics.TotalMs,
-                ["model_call_count"] = diagnostics.ModelCallCount,
-                ["recorded_at"] = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture)
-            };
-
-            var line = JsonSerializer.Serialize(payload, Options);
+            var payload = new ReferenceMaterializationChapterDiagnosticLog(
+                diagnostics.RunId, diagnostics.ChapterIndex, diagnostics.PlanMs, diagnostics.RoundMs,
+                diagnostics.RoundCount, diagnostics.QualifyMs, diagnostics.EmbedMs, diagnostics.IndexMs,
+                Math.Round(diagnostics.OtherMs, 2), diagnostics.TotalMs, diagnostics.ModelCallCount,
+                DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+            var line = JsonSerializer.Serialize(payload, SqliteJsonContext.Default.ReferenceMaterializationChapterDiagnosticLog);
             lock (Gate)
             {
                 File.AppendAllText(Path.Combine(directory, FileName), line + Environment.NewLine);

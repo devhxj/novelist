@@ -111,9 +111,9 @@ internal static class CorpusDrivenWritingEvaluationReport
         {
             using var document = JsonDocument.Parse(fixtureJson);
             ValidateJsonShape(document.RootElement);
-            fixture = JsonSerializer.Deserialize<CorpusWritingEvaluationFixture>(
+            fixture = JsonSerializer.Deserialize(
                 document.RootElement.GetRawText(),
-                JsonOptions)
+                ReportingJsonContext.Default.CorpusWritingEvaluationFixture)
                 ?? throw new InvalidDataException("Evaluation fixture is empty.");
         }
         catch (JsonException exception)
@@ -127,7 +127,7 @@ internal static class CorpusDrivenWritingEvaluationReport
         Directory.CreateDirectory(outputDirectory);
         await WriteAtomicallyAsync(
             Path.Combine(outputDirectory, "corpus-writing-evaluation-report.json"),
-            JsonSerializer.Serialize(report, JsonOptions),
+            JsonSerializer.Serialize(report, ReportingJsonContext.Default.CorpusDrivenWritingEvaluationReportResult),
             cancellationToken);
         await WriteAtomicallyAsync(
             Path.Combine(outputDirectory, "corpus-writing-evaluation-report.md"),

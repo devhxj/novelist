@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using Novelist.Core.App;
 
 namespace Novelist.Infrastructure.App;
@@ -43,18 +42,16 @@ internal sealed record ReferenceCorpusAnalysisCompletionEnvelope(
 
 internal static class ReferenceCorpusAnalysisCompletionCodec
 {
- private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-
  public static string CreateKey(string inputSnapshotId, int ordinal, int invocationNumber)
  {
  var canonical = string.Join('\u001f', inputSnapshotId, ordinal, invocationNumber);
  return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
  }
 
- public static string Serialize<T>(T payload) => JsonSerializer.Serialize(payload, JsonOptions);
+ public static string Serialize<T>(T payload) => SqliteJson.Serialize(payload);
 
  public static T Deserialize<T>(string json) =>
- JsonSerializer.Deserialize<T>(json, JsonOptions)
+ SqliteJson.Deserialize<T>(json)
  ?? throw new ReferenceCorpusAnalysisJobConflictException(
  "analysis_completion_corrupt: completion payload is empty.");
 

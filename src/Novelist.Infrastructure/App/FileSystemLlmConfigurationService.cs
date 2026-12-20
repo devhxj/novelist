@@ -33,11 +33,6 @@ public sealed class FileSystemLlmConfigurationService : ILlmConfigurationService
         0x2e, 0x9c, 0x17, 0xd5, 0x4a, 0x8e, 0xd2, 0x06
     ];
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true
-    };
-
     private readonly AppInitializationOptions _options;
     private readonly HttpClient _httpClient;
     private readonly SemaphoreSlim _mutex = new(1, 1);
@@ -130,7 +125,7 @@ public sealed class FileSystemLlmConfigurationService : ILlmConfigurationService
         DiscoverModelsResponse? result;
         try
         {
-            result = JsonSerializer.Deserialize<DiscoverModelsResponse>(body, JsonOptions);
+            result = JsonSerializer.Deserialize(body, FileSystemJsonContext.Default.DiscoverModelsResponse);
         }
         catch (JsonException ex)
         {
@@ -189,7 +184,7 @@ public sealed class FileSystemLlmConfigurationService : ILlmConfigurationService
 
         using var request = new HttpRequestMessage(HttpMethod.Post, endpointUrl);
         request.Content = new StringContent(
-            JsonSerializer.Serialize(payload, JsonOptions),
+            AotJson.Serialize(payload),
             Encoding.UTF8,
             "application/json");
 
@@ -222,7 +217,7 @@ public sealed class FileSystemLlmConfigurationService : ILlmConfigurationService
 
         var encrypted = await File.ReadAllBytesAsync(path, cancellationToken);
         var plain = Decrypt(encrypted);
-        var config = JsonSerializer.Deserialize<UserLlmConfigDocument>(plain, JsonOptions)
+        var config = JsonSerializer.Deserialize(plain, FileSystemJsonContext.Default.UserLlmConfig)
             ?? throw new InvalidOperationException("LLM config is empty or malformed.");
         ValidateUserConfig(config);
         return config;
@@ -236,7 +231,7 @@ public sealed class FileSystemLlmConfigurationService : ILlmConfigurationService
 
         var path = await StorePathAsync(cancellationToken);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var plain = JsonSerializer.SerializeToUtf8Bytes(config, JsonOptions);
+        var plain = JsonSerializer.SerializeToUtf8Bytes(config, FileSystemJsonContext.Default.UserLlmConfig);
         var encrypted = Encrypt(plain);
         var tempPath = $"{path}.{Guid.NewGuid():N}.tmp";
 
@@ -942,13 +937,13 @@ public sealed class FileSystemLlmConfigurationService : ILlmConfigurationService
         double Temperature,
         IReadOnlyList<ModelInfoPayload> Models);
 
-    private sealed class UserLlmConfigDocument
+    internal sealed class UserLlmConfigDocument
     {
         [JsonPropertyName("providers")]
         public List<UserProviderDocument> Providers { get; set; } = [];
     }
 
-    private sealed class UserProviderDocument
+    internal sealed class UserProviderDocument
     {
         [JsonPropertyName("key")]
         public string Key { get; set; } = string.Empty;
@@ -975,13 +970,13 @@ public sealed class FileSystemLlmConfigurationService : ILlmConfigurationService
         public IReadOnlyList<ModelInfoPayload> Models { get; set; } = [];
     }
 
-    private sealed class DiscoverModelsResponse
+    internal sealed class DiscoverModelsResponse
     {
         [JsonPropertyName("data")]
         public IReadOnlyList<DiscoveredModelItem> Data { get; set; } = [];
     }
 
-    private sealed class DiscoveredModelItem
+    internal sealed class DiscoveredModelItem
     {
         [JsonPropertyName("id")]
         public string Id { get; set; } = string.Empty;

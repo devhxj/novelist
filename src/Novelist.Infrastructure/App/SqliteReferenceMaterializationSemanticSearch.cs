@@ -96,6 +96,7 @@ public sealed partial class SqliteReferenceMaterializationSemanticSearch : IRefe
             anchorId,
             snapshot,
             vectorResults,
+            embeddingOptions,
             cancellationToken);
         var lexicalRoute = await SearchLexicalRouteAsync(
             connection,

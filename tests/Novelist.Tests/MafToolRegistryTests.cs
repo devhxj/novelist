@@ -248,6 +248,8 @@ public sealed class MafToolRegistryTests
         Assert.Equal("model-a", runner.LastRequest.ModelId);
         Assert.Equal("high", runner.LastRequest.ReasoningEffort);
         Assert.Equal(8, runner.LastRequest.StartSequence);
+        Assert.Equal(13, result.LastSequence);
+        Assert.False(result.Data!.Value.TryGetProperty("lastSequence", out _));
         Assert.Equal("review", result.Data!.Value.GetProperty("agent_type").GetString());
         Assert.Equal("审稿报告", result.Data.Value.GetProperty("report").GetString());
     }
@@ -556,7 +558,7 @@ public sealed class MafToolRegistryTests
             CancellationToken cancellationToken)
         {
             LastRequest = request;
-            return ValueTask.FromResult(new SubagentRunResult(request.AgentType, "审稿报告"));
+            return ValueTask.FromResult(new SubagentRunResult(request.AgentType, "审稿报告", 13));
         }
     }
 

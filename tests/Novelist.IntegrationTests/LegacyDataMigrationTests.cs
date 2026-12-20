@@ -103,7 +103,8 @@ public sealed class LegacyDataMigrationTests : IDisposable
             novelService,
             settings,
             new FileSystemLlmConfigurationService(options),
-            new ThrowingCompletionClient());
+            new ThrowingCompletionClient(),
+            new Novelist.Agent.MafChatAgentRunner());
         var session = await chatService.GetSessionAsync("session_legacy", CancellationToken.None);
         Assert.Equal(1, session.NovelId);
         Assert.Equal("旧会话", session.Title);

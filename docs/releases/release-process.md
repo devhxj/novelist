@@ -1,108 +1,93 @@
-# Release Process
+# 发布与打包
 
-Use this process when publishing a new version from `dev` to `master`.
+[开发环境](../build-setup.md) · [验收要求](../architecture/05-development-roadmap-and-acceptance-gates.md) · [更新记录](release-notes.md)
 
-## 1. Confirm Current State
+[Release 工作流](../../.github/workflows/release.yml) 生成 Windows x64 安装程序及 `sha256sums.txt`。便携包和其他平台的构建需单独执行。以下命令从仓库根目录运行。
 
-- Confirm the current branch is `dev` and the working tree is clean with `git status`.
-- List commits that `dev` has ahead of `master`:
+## Windows x64 原生发布
 
-```bash
-git log master..dev --oneline
-```
-
-- Show the commit list to the user and confirm all commits should be released.
-
-## 2. Open The Pull Request
-
-- PR title: English, concise, 60 characters or fewer.
-- PR description: English, with `Summary` and `Test plan` sections.
-- Before writing the PR description, read full commit bodies:
+使用 .NET 11 SDK、Visual Studio 的「使用 C++ 的桌面开发」工作负载、MSVC x64 工具和 Windows SDK。构建脚本使用 Git Bash，模型准备需要 `curl` 及 `sha256sum` 或 `shasum`。先完成[本地还原、构建与测试](../build-setup.md)。
 
 ```bash
-git log master..dev --format=full
+bash scripts/novelist-publish.sh win-x64
 ```
 
-- Base the PR description on the detailed commit information, not only the one-line subjects.
-- Do not add AI tool attribution or collaboration notes.
+[发布脚本](../../scripts/novelist-publish.sh) 先在暂存目录生成文件，成功后**替换整个输出目录**。默认位置为 `build/bin/novelist/`。只把 `PUBLISH_DIR` 指向专用构建目录。交付时保留可执行文件旁的原生库和资源。
 
-## 3. Merge The Pull Request
+| 选项 | 行为 |
+|---|---|
+| `NATIVE_AOT` | 脚本对 `win-x64` 默认设为 `1`，其他目标默认 `0`。显式启用时必须传 RID。 |
+| `BUNDLE_BGE_SMALL` | `win-x64` 默认设为 `1`，调用[模型脚本](../../scripts/novelist-bge-small.sh)校验中文 Small INT8 和词表并附许可。设为 `0` 可跳过该模型，其他原生库仍可能随包发布。 |
+| `VERSION` | 可选的 MinVer 版本覆盖值，省略标签前缀 `v`。安装程序脚本在未指定时自行解析版本。 |
+| `CONFIGURATION`、`NO_RESTORE` | 默认 Release。只有已为相应 RID 和发布模式还原时才使用 `NO_RESTORE=1`。 |
 
-- Preserve full history: do not squash and do not rebase.
-- Do not delete the `dev` branch.
-- Merge with `--no-ff` and write an English merge commit message:
+需要对照 CoreCLR 时使用独立目录。
 
 ```bash
-git checkout master
-git merge --no-ff dev -m "merge: <subject>
-
-- point one
-- point two"
-git push origin master
+NATIVE_AOT=0 PUBLISH_DIR=build/bin/novelist-coreclr bash scripts/novelist-publish.sh win-x64
 ```
 
-## 4. Choose Release Version
+### 自检
 
-- Check recent tags:
+在 PowerShell 中等待进程退出并核对退出码。发布日志要检查 IL 裁剪和动态代码告警。Windows 原生产物中应有 `novelist.exe`，不应出现 `Novelist.App.dll` 或 `coreclr.dll`。
+
+```powershell
+foreach ($arguments in @('--smoke-test', '--smoke-test --software')) {
+    $app = Start-Process -FilePath build/bin/novelist/novelist.exe -ArgumentList $arguments -WindowStyle Hidden -PassThru -Wait
+    if ($app.ExitCode -ne 0) { throw "Desktop smoke test failed ($($app.ExitCode))" }
+}
+```
+
+[DesktopSmokeTest](../../src/Novelist.App/Desktop/DesktopSmokeTest.cs) 在临时工作区检查正文、Git、存储、工具审批和界面启动。拆章与审稿使用模拟对话客户端，不启动 agy。检测到随包 Small 或设置了 `NOVELIST_BGE_M3_DIR` 时，自检还会运行相应的本地模型和 sqlite-vec 检索。
+
+### 安装包和便携包
+
+安装 Inno Setup 6，确保 Git Bash 能找到 `iscc`。安装路径、快捷方式和打包范围由[安装脚本](../../build/package/windows/setup.iss)定义。下列命令会重新发布，再生成 `build/dist/novelist-v1.2.3-windows-amd64.exe`。版本号仅作示范。
 
 ```bash
-git tag --sort=-v:refname | head -5
+VERSION=1.2.3 bash scripts/novelist-package-windows.sh
 ```
 
-- Follow the MinVer release tag format and increment the version, for example `v0.5.0` to `v0.6.0`.
-- Release tags must be `vMAJOR.MINOR.PATCH` or `vMAJOR.MINOR.PATCH-prerelease`; the Windows installer version drops the leading `v`.
-- Preferred path: run the `Release` workflow manually from GitHub Actions, enter the version, and choose `draft` / `prerelease` as needed. The workflow builds the Windows installer, creates the tag when missing, and creates the GitHub Release.
+在 Windows 上用 PowerShell 7、Git Bash 和 7-Zip 生成便携包。可以用 `-GitBash` 和 `-SevenZip` 指定程序路径。使用默认的 NativeAOT 和模型打包设置。
 
-Manual workflow input accepts either `vX.Y.Z` or `X.Y.Z`.
+```powershell
+pwsh -File scripts/novelist-package-portable.ps1
+```
 
-## 5. Optional Local Tag Path
+[便携包脚本](../../scripts/novelist-package-portable.ps1) 在隔离目录重新发布，验证完整包、启动解压后的核心包，再组合运行库和模型，逐文件比较哈希并再次自检。产物位于 `build/dist/`。
 
-If releasing by local tag instead of manual workflow, use an English annotated tag message matching the merge commit summary:
+| 文件名 | 使用方法 |
+|---|---|
+| `novelist-win-x64-aot-full.7z` | 直接解压整个目录，包含以下三部分 |
+| `novelist-win-x64-aot-core.7z` | 主程序、SQLite、sqlite-vec 和 libgit2，可独立启动 |
+| `novelist-win-x64-aot-onnx-runtime.7z` | 将 ONNX 运行库解压到核心包同一目录 |
+| `novelist-win-x64-aot-bge-small-zh.7z` | 将 Small 模型、词表和许可按原目录结构合并到上面两部分 |
+
+本地 BGE-M3 权重另行准备。安装程序编译、自检与实际安装是三个不同的验证步骤。
+
+## 其他平台
+
+[桌面项目](../../src/Novelist.App/Novelist.App.csproj) 按目标 RID 或当前操作系统选择平台后端。以下示例分别在相应的原生宿主上执行。带 RID 默认自包含，不传 RID 时依赖目标机器的 .NET 运行时。非 Windows 目标如需避免复制本机缓存的模型目录，显式指定 `BUNDLE_BGE_SMALL=0`。
 
 ```bash
-git tag -a vX.Y.Z -m "<English summary>"
-git push origin vX.Y.Z
+BUNDLE_BGE_SMALL=0 bash scripts/novelist-publish.sh linux-x64
+bash build/package/linux/build-appimage.sh 1.2.3
 ```
-
-Pushing the tag starts `.github/workflows/release.yml`. The workflow fetches full Git history/tags, resolves the version with MinVer, and fails if the tag and MinVer version do not match.
-
-## 6. Review The GitHub Release
-
-The workflow currently builds only the Windows installer and attaches the `.exe` plus `sha256sums.txt` to the GitHub Release.
-
-Review the generated GitHub Release notes after the workflow finishes. If publishing public release notes, rewrite them manually in Chinese with `新增功能` and `问题修复` sections.
 
 ```bash
-gh release view vX.Y.Z --web
+BUNDLE_BGE_SMALL=0 bash scripts/novelist-publish.sh osx-arm64
+bash build/package/macos/build-dmg.sh 1.2.3
 ```
 
-## 7. Return To Dev
+Linux 脚本需要 appimagetool，macOS 脚本使用 hdiutil。两个包装脚本读取上一步发布目录。当前发布工作流未构建或测试这些安装包。
 
-```bash
-git checkout dev
-git log master..dev --oneline
-```
+## 发布到 GitHub
 
-The final command should show no unreleased commits.
+1. 核对 `git status` 和 `git log master..dev --format=full`，向维护者确认发布范围。以 `master` 为目标创建 PR，英文标题不超过 60 字符，正文包含 Summary 和 Test plan。合并保留完整提交历史及 `dev` 分支，采用 `--no-ff`。
+2. 检查最近标签。手动运行 Release 时选择待发布提交，输入 `1.2.3` 或 `v1.2.3`，按需选择草稿或预发布。也可推送指向目标提交的 `vMAJOR.MINOR.PATCH` 标签，允许预发布后缀。带后缀的版本会标为预发布。
+3. 工作流在 Windows 构建，执行软件渲染自检，再调用 Inno Setup。标签触发时要求 MinVer 与标签一致。手动触发时工作流可创建缺失的标签，已有同名标签必须指向当前提交。
+4. 核对安装包、校验值和自动生成的发布说明。面向用户的发布内容用中文概括新增功能和问题修复。同步[更新记录](release-notes.md)及两个首页的最新日期块。
 
-## Rules
+## 更新检查
 
-- Commit messages: English, specific, no emoji, no `Co-Authored-By`.
-- PR title and description: English.
-- GitHub Release notes: Chinese.
-- Release notes are handwritten and should not depend on GitHub auto-generation.
-
-## Update Checks (optional, per release)
-
-Update checks are **off by default** (no phoning home). The build-level endpoint is injected via the
-`NovelistUpdateCheckEndpointUrl` MSBuild property (`src/Novelist.App/Novelist.App.csproj`); when it is
-empty (the default), the app reports `update.endpoint_missing` and users never see update prompts
-unless they configure an endpoint in 设置 → 通用 (U8, 2026-09-03 review).
-
-If a release should ship with built-in update checks, pass the property at publish time:
-
-```bash
-bash scripts/novelist-publish.sh win-x64   # add: -p:NovelistUpdateCheckEndpointUrl=https://api.github.com/repos/<org>/<repo>/releases/latest
-```
-
-Deliberately do NOT hardcode a GitHub URL in UI code — update-check endpoints remain opt-in via MSBuild properties or user settings.
+[项目属性](../../src/Novelist.App/Novelist.App.csproj) 默认关闭自动检查，端点为空，超时为 5,000 毫秒。构建时可配置 `NovelistUpdateCheckEndpointUrl`、`NovelistUpdateChecksEnabledByDefault` 和 `NovelistUpdateCheckTimeoutMs`。用户可在「设置 → 通用与数据」配置检查端点、启用启动检查或清除忽略的版本。

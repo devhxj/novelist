@@ -10,11 +10,6 @@ public sealed class FileSystemPreferenceService : IPreferenceService
     private const int MaxCategoryLength = 128;
     private const int MaxContentLength = 20_000;
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true
-    };
-
     private readonly AppInitializationOptions _options;
     private readonly INovelService _novels;
     private readonly SemaphoreSlim _mutex = new(1, 1);
@@ -156,7 +151,7 @@ public sealed class FileSystemPreferenceService : IPreferenceService
         }
 
         await using var stream = File.OpenRead(path);
-        var store = await JsonSerializer.DeserializeAsync<PreferenceStoreDocument>(stream, JsonOptions, cancellationToken)
+        var store = await JsonSerializer.DeserializeAsync(stream, FileSystemJsonContext.Default.PreferenceStore, cancellationToken)
             ?? throw new InvalidOperationException("Preference store is empty or malformed.");
 
         ValidateStore(store);
@@ -175,7 +170,7 @@ public sealed class FileSystemPreferenceService : IPreferenceService
         {
             await using (var stream = File.Create(tempPath))
             {
-                await JsonSerializer.SerializeAsync(stream, store, JsonOptions, cancellationToken);
+                await JsonSerializer.SerializeAsync(stream, store, FileSystemJsonContext.Default.PreferenceStore, cancellationToken);
             }
 
             File.Move(tempPath, path, overwrite: true);
@@ -298,7 +293,7 @@ public sealed class FileSystemPreferenceService : IPreferenceService
         }
     }
 
-    private sealed class PreferenceStoreDocument
+    internal sealed class PreferenceStoreDocument
     {
         [JsonPropertyName("version")]
         public int Version { get; set; } = 1;

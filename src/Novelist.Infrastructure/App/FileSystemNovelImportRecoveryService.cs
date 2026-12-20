@@ -13,11 +13,6 @@ public sealed class FileSystemNovelImportRecoveryService : INovelImportRecoveryS
     private const string RagDatabaseRelativePath = "rag/index.sqlite";
     private const string ReferenceDatabaseRelativePath = "reference-anchor/index.sqlite";
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true
-    };
-
     private static readonly HashSet<string> NonTerminalKnownStates = new(StringComparer.Ordinal)
     {
         NovelImportRunStates.Created,
@@ -280,6 +275,12 @@ public sealed class FileSystemNovelImportRecoveryService : INovelImportRecoveryS
                         cancellationToken);
                 }
             }
+        }
+
+        if (await TableExistsAsync(connection, "rag_embedding_profiles", cancellationToken))
+        {
+            await ExecuteSqliteAsync(connection, "DELETE FROM rag_embedding_profiles WHERE novel_id = $novel_id;",
+                cancellationToken, ("$novel_id", novelId));
         }
 
         if (await TableExistsAsync(connection, "rag_chunks", cancellationToken))
@@ -724,7 +725,7 @@ public sealed class FileSystemNovelImportRecoveryService : INovelImportRecoveryS
         CancellationToken cancellationToken)
     {
         await using var stream = File.OpenRead(storePath);
-        return await JsonSerializer.DeserializeAsync<NovelImportRecoveryStoreDocument>(stream, JsonOptions, cancellationToken)
+        return await JsonSerializer.DeserializeAsync(stream, FileSystemJsonContext.Default.NovelImportRecoveryStore, cancellationToken)
             ?? new NovelImportRecoveryStoreDocument();
     }
 
@@ -739,7 +740,7 @@ public sealed class FileSystemNovelImportRecoveryService : INovelImportRecoveryS
         {
             await using (var stream = File.Create(tempPath))
             {
-                await JsonSerializer.SerializeAsync(stream, store, JsonOptions, cancellationToken);
+                await JsonSerializer.SerializeAsync(stream, store, FileSystemJsonContext.Default.NovelImportRecoveryStore, cancellationToken);
             }
 
             File.Move(tempPath, storePath, overwrite: true);
@@ -783,7 +784,7 @@ public sealed class FileSystemNovelImportRecoveryService : INovelImportRecoveryS
             run.CompletedAt);
     }
 
-    private sealed class NovelImportRecoveryStoreDocument
+    internal sealed class NovelImportRecoveryStoreDocument
     {
         [JsonPropertyName("version")]
         public int Version { get; set; } = 1;
@@ -792,7 +793,7 @@ public sealed class FileSystemNovelImportRecoveryService : INovelImportRecoveryS
         public List<NovelImportRecoveryStoreItem> Runs { get; set; } = [];
     }
 
-    private sealed class NovelImportRecoveryStoreItem
+    internal sealed class NovelImportRecoveryStoreItem
     {
         [JsonPropertyName("task_id")]
         public string TaskId { get; set; } = string.Empty;

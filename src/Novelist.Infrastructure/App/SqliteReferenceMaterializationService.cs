@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using Novelist.Contracts.App;
@@ -9,10 +8,8 @@ using Novelist.Core.Bridge;
 
 namespace Novelist.Infrastructure.App;
 
-public sealed partial class SqliteReferenceMaterializationService : IReferenceMaterializationService
+public sealed partial class SqliteReferenceMaterializationService : IReferenceMaterializationService, IReferenceChapterIndexService
 {
-    private const int ChapterSplitSampleMaxChars = 50_000;
-    private const int ChapterSplitPreviewLimit = 20;
     private const long MaxSourceBytes = 20L * 1024L * 1024L;
     private const string WorkspaceCorpusVisibility = "workspace";
     private static readonly Regex MarkdownHeadingPattern = new(
@@ -23,7 +20,7 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private readonly AppInitializationOptions _options;
-    private readonly IReferenceChapterSplitAnalyzer _analyzer;
+    private readonly IReferenceChapterIndexAnalyzer? _indexAnalyzer;
     private readonly IReferenceCorpusDatabasePathResolver _databasePathResolver;
     private readonly IReferenceMaterializationModelPreflight _modelPreflight;
     private readonly SqliteReferenceMaterializationRunStore _runStore;
@@ -34,17 +31,14 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
 
     public SqliteReferenceMaterializationService(
         AppInitializationOptions? options = null,
-        IReferenceChapterSplitAnalyzer? analyzer = null,
         IReferenceCorpusDatabasePathResolver? databasePathResolver = null,
         IReferenceMaterializationModelPreflight? modelPreflight = null,
         IReferenceMaterializationSemanticSearch? semanticSearch = null,
         Action? onWorkEnqueued = null,
-        IBridgeEventSink? events = null)
+        IBridgeEventSink? events = null,
+        IReferenceChapterIndexAnalyzer? indexAnalyzer = null)
     {
         _options = options ?? new AppInitializationOptions();
-        _analyzer = analyzer ?? new ReferenceChapterSplitChatCompletionAnalyzer(
-            new FileSystemAppSettingsService(_options),
-            new StandardChatCompletionClient(new FileSystemLlmConfigurationService(_options)));
         _databasePathResolver = databasePathResolver ?? new ReferenceCorpusDatabasePathResolver(_options);
         _modelPreflight = modelPreflight ?? new ReferenceMaterializationModelPreflight(
             new FileSystemAppSettingsService(_options),
@@ -60,6 +54,7 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
             new SqliteVecTableProvisioner());
         _onWorkEnqueued = onWorkEnqueued;
         _events = events;
+        _indexAnalyzer = indexAnalyzer;
     }
 
     public async ValueTask<ReferenceChapterSplitProfilePayload?> GetLatestChapterSplitProfileAsync(
@@ -75,9 +70,9 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
             await using var connection = await OpenConnectionAsync(databasePath, cancellationToken);
             await using var command = connection.CreateCommand();
             command.CommandText = """
-                SELECT p.split_profile_id, p.anchor_id, p.source_hash, p.split_mode, p.pattern_kind,
-                       p.delimiter_template, p.sample_char_count, p.status, p.chapter_count,
-                       p.model_provider, p.model_id, p.confidence
+                SELECT p.split_profile_id, p.anchor_id, p.source_hash, p.split_mode,
+                       p.status, p.chapter_count,
+                       p.model_provider, p.model_id
                 FROM reference_chapter_split_profiles p
                 JOIN reference_anchors a ON a.anchor_id = p.anchor_id
                 WHERE p.anchor_id = $anchor_id
@@ -99,19 +94,7 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
                 return null;
             }
 
-            var profile = new StoredProfile(
-                reader.GetString(0),
-                reader.GetInt64(1),
-                reader.GetString(2),
-                reader.GetString(3),
-                reader.GetString(4),
-                reader.GetString(5),
-                reader.GetInt32(6),
-                reader.GetString(7),
-                reader.GetInt32(8),
-                reader.IsDBNull(9) ? null : reader.GetString(9),
-                reader.IsDBNull(10) ? null : reader.GetString(10),
-                reader.IsDBNull(11) ? null : reader.GetDouble(11));
+            var profile = ReadProfile(reader);
             var boundaries = await ReadBoundariesAsync(connection, profile.ProfileId, cancellationToken);
             return ToPayload(profile, boundaries);
         }
@@ -121,96 +104,94 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
         }
     }
 
-    public async ValueTask<ReferenceChapterSplitProfilePayload> AnalyzeChapterSplitAsync(
-        AnalyzeReferenceChapterSplitPayload input,
-        CancellationToken cancellationToken)
+    public async ValueTask<ReferenceChapterSplitProfilePayload> AnalyzeBookAsync(
+        ReferenceChapterIndexRequest request, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(input);
-        ValidateReferenceInput(input.NovelId, input.AnchorId);
-        var source = await ReadCurrentSourceAsync(input.NovelId, input.AnchorId, cancellationToken);
-        var sample = source.NormalizedText[..Math.Min(ChapterSplitSampleMaxChars, source.NormalizedText.Length)];
-        ReferenceChapterSplitModelResult modelResult;
+        ArgumentNullException.ThrowIfNull(request);
+        ValidateReferenceInput(request.NovelId, request.AnchorId);
+        if (request.Mode is not (ReferenceChapterSplitModes.Agent or ReferenceChapterSplitModes.Agy))
+            throw new ArgumentException("未知的拆章执行器。", nameof(request));
+        if (_indexAnalyzer is null)
+            throw new InvalidOperationException("未配置全书拆章代理。");
+
+        using var checkpoints = request.Mode == ReferenceChapterSplitModes.Agent
+            ? new ChapterIndexStore(await EnsureSchemaAsync(cancellationToken), request) : null;
+        var source = await ReadCurrentSourceAsync(request.NovelId, request.AnchorId, cancellationToken);
+        if (!string.Equals(source.Hash, request.SourceHash, StringComparison.Ordinal))
+            throw new InvalidOperationException("参考书版本已变化，请刷新后重新选择拆章。");
+        ReferenceChapterIndex index;
         try
         {
-            modelResult = await _analyzer.AnalyzeAsync(
-                new ReferenceChapterSplitModelRequest(input.AnchorId, source.Hash, sample),
-                cancellationToken);
+            index = await _indexAnalyzer.AnalyzeAsync(request, source.NormalizedText,
+                progress => _events?.EmitAsync(ReferenceChapterSplitProgress.EventName, progress, cancellationToken)
+                    ?? ValueTask.CompletedTask, cancellationToken, checkpoints);
         }
-        catch (BridgeRequestException exception)
+        catch (BridgeRequestException ex)
         {
-            // 服务商侧失败（含流式终止原因），透传原始消息作为诊断详情，走 llm_request_failed 引导。
-            throw new ReferenceMaterializationException(
-                ReferenceMaterializationErrorCodes.LlmRequestFailed,
-                exception.Message);
+            throw new ReferenceMaterializationException(ReferenceMaterializationErrorCodes.LlmRequestFailed, ex.Message);
         }
-        catch (InvalidOperationException exception)
+        catch (InvalidOperationException ex) when (ex is not ReferenceMaterializationException)
         {
-            // 模型应答无法解析/未按工具调用返回，走 llm_output_invalid 引导（原始消息进诊断详情）。
-            throw new ReferenceMaterializationException(
-                ReferenceMaterializationErrorCodes.LlmOutputInvalid,
-                exception.Message);
+            throw new ReferenceMaterializationException(ReferenceMaterializationErrorCodes.LlmOutputInvalid, ex.Message);
         }
 
-        ValidateModelResult(modelResult, sample.Length);
-        var validatedEvidenceOffsets = ValidateModelEvidence(sample, modelResult);
         IReadOnlyList<ChapterBoundary> boundaries;
         try
         {
-            boundaries = BuildBoundaries(source.NormalizedText, modelResult.PatternKind, modelResult.DelimiterTemplate);
+            cancellationToken.ThrowIfCancellationRequested();
+            boundaries = BuildIndexedBoundaries(source.NormalizedText, index.HeadingLines, cancellationToken);
         }
-        catch (ArgumentException exception)
+        catch (ArgumentException ex)
         {
-            // 失败定位：把具体失配原因（少于两个边界/空章）透传给用户，而不是吞成笼统错误。
-            throw new ReferenceMaterializationException(
-                ReferenceMaterializationErrorCodes.ChapterSplitOutputInvalid,
-                $"Chapter split analysis produced invalid chapter boundaries: {exception.Message}");
+            // A globally invalid index (e.g. empty chapters across windows) must not be replayed forever.
+            if (checkpoints is not null) await checkpoints.ClearInvalidAsync(CancellationToken.None);
+            throw new ReferenceMaterializationException(ReferenceMaterializationErrorCodes.ChapterSplitOutputInvalid, ex.Message);
         }
 
-        await EnsureSourceDidNotChangeAsync(source, input.NovelId, input.AnchorId, cancellationToken);
-        return await PersistProfileAsync(
-            input.NovelId,
-            input.AnchorId,
-            source,
-            ReferenceChapterSplitModes.Auto,
-            modelResult.PatternKind,
-            modelResult.DelimiterTemplate,
-            sample.Length,
-            JsonSerializer.Serialize(new
-            {
-                evidence_offsets = validatedEvidenceOffsets
-            }),
-            modelResult.ProviderName,
-            modelResult.ModelId,
-            modelResult.Confidence,
-            boundaries,
-            cancellationToken);
+        // PersistProfileAsync re-reads and checks the source under the same lock as the insert.
+        return await PersistProfileAsync(request.NovelId, request.AnchorId, source, request.Mode,
+            index, boundaries, cancellationToken, checkpoints);
     }
 
-    public async ValueTask<ReferenceChapterSplitProfilePayload> PreviewChapterSplitAsync(
-        PreviewReferenceChapterSplitPayload input,
-        CancellationToken cancellationToken)
+    private static IReadOnlyList<ChapterBoundary> BuildIndexedBoundaries(
+        string source, IReadOnlyList<int> lines, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(input);
-        ValidateReferenceInput(input.NovelId, input.AnchorId);
-        var template = NormalizeTemplate(input.DelimiterTemplate);
-        var source = await ReadCurrentSourceAsync(input.NovelId, input.AnchorId, cancellationToken);
-        var patternKind = ResolveManualPatternKind(template);
-        var boundaries = BuildBoundaries(source.NormalizedText, patternKind, template);
+        if (lines.Count == 0)
+            throw new ArgumentException("未找到章节标题，请检查原文后重新拆章。");
 
-        return await PersistProfileAsync(
-            input.NovelId,
-            input.AnchorId,
-            source,
-            ReferenceChapterSplitModes.Manual,
-            patternKind,
-            template,
-            sampleCharCount: 0,
-            patternJson: "{}",
-            modelProvider: null,
-            modelId: null,
-            confidence: null,
-            boundaries,
-            cancellationToken);
+        var headings = new List<Heading>(lines.Count);
+        var number = 0;
+        foreach (var line in EnumerateLines(source))
+        {
+            number++;
+            if ((number & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
+            if (number != lines[headings.Count]) continue;
+            var text = source[line.Start..line.End];
+            var match = MarkdownHeadingPattern.Match(text);
+            var title = NormalizeTitle(match.Success ? match.Groups["title"].Value : text);
+            headings.Add(new Heading(line.Start, line.NextStart, title));
+            if (headings.Count == lines.Count) break;
+        }
+        if (headings.Count != lines.Count)
+            throw new ArgumentException("章节标题行号越界、重复或未按原文顺序排列。");
+
+        // A book can have a single titled chapter. Never silently drop an empty chapter.
+        var body = ExcludeLeadingTableOfContentsHeadings(source, headings);
+        var boundaries = new List<ChapterBoundary>(body.Count);
+        for (var index = 0; index < body.Count; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var heading = body[index];
+            var nextStart = index + 1 < body.Count ? body[index + 1].HeadingStart : source.Length;
+            var contentStart = SkipLeadingWhitespace(source, heading.LineEnd);
+            var contentEnd = TrimTrailingWhitespace(source, nextStart);
+            if (contentEnd <= contentStart)
+                throw new ArgumentException("章节标题下缺少正文。");
+
+            boundaries.Add(new ChapterBoundary(index + 1, heading.Title, heading.HeadingStart,
+                contentStart, contentEnd, HashText(source[contentStart..contentEnd])));
+        }
+        return boundaries;
     }
 
     public async ValueTask<ReferenceChapterSplitProfilePayload> ConfirmChapterSplitAsync(
@@ -271,15 +252,10 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
         long anchorId,
         SourceSnapshot source,
         string splitMode,
-        string patternKind,
-        string delimiterTemplate,
-        int sampleCharCount,
-        string patternJson,
-        string? modelProvider,
-        string? modelId,
-        double? confidence,
+        ReferenceChapterIndex index,
         IReadOnlyList<ChapterBoundary> boundaries,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ChapterIndexStore? checkpoints)
     {
         await _mutex.WaitAsync(cancellationToken);
         try
@@ -299,26 +275,18 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
                 insertProfile.Transaction = transaction;
                 insertProfile.CommandText = """
                     INSERT INTO reference_chapter_split_profiles (
-                      split_profile_id, anchor_id, source_hash, split_mode, sample_char_count,
-                      sample_hash, pattern_kind, delimiter_template, pattern_json,
-                      model_provider, model_id, confidence, status, chapter_count, created_at)
+                      split_profile_id, anchor_id, source_hash, split_mode,
+                      model_provider, model_id, status, chapter_count, created_at)
                     VALUES (
-                      $split_profile_id, $anchor_id, $source_hash, $split_mode, $sample_char_count,
-                      $sample_hash, $pattern_kind, $delimiter_template, $pattern_json,
-                      $model_provider, $model_id, $confidence, $status, $chapter_count, $created_at);
+                      $split_profile_id, $anchor_id, $source_hash, $split_mode,
+                      $model_provider, $model_id, $status, $chapter_count, $created_at);
                     """;
                 insertProfile.Parameters.AddWithValue("$split_profile_id", profileId);
                 insertProfile.Parameters.AddWithValue("$anchor_id", anchorId);
                 insertProfile.Parameters.AddWithValue("$source_hash", source.Hash);
                 insertProfile.Parameters.AddWithValue("$split_mode", splitMode);
-                insertProfile.Parameters.AddWithValue("$sample_char_count", sampleCharCount);
-                insertProfile.Parameters.AddWithValue("$sample_hash", HashText(source.NormalizedText[..sampleCharCount]));
-                insertProfile.Parameters.AddWithValue("$pattern_kind", patternKind);
-                insertProfile.Parameters.AddWithValue("$delimiter_template", delimiterTemplate);
-                insertProfile.Parameters.AddWithValue("$pattern_json", patternJson);
-                insertProfile.Parameters.AddWithValue("$model_provider", (object?)modelProvider ?? DBNull.Value);
-                insertProfile.Parameters.AddWithValue("$model_id", (object?)modelId ?? DBNull.Value);
-                insertProfile.Parameters.AddWithValue("$confidence", (object?)confidence ?? DBNull.Value);
+                insertProfile.Parameters.AddWithValue("$model_provider", index.ProviderName);
+                insertProfile.Parameters.AddWithValue("$model_id", index.ModelId);
                 insertProfile.Parameters.AddWithValue("$status", ReferenceChapterSplitProfileStates.Validated);
                 insertProfile.Parameters.AddWithValue("$chapter_count", boundaries.Count);
                 insertProfile.Parameters.AddWithValue("$created_at", FormatTimestamp(DateTimeOffset.UtcNow));
@@ -345,20 +313,18 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
                 await insertBoundary.ExecuteNonQueryAsync(cancellationToken);
             }
 
+            if (checkpoints is not null) await checkpoints.ClearAsync(connection, transaction, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             await transaction.CommitAsync(cancellationToken);
             var profile = new StoredProfile(
                 profileId,
                 anchorId,
                 source.Hash,
                 splitMode,
-                patternKind,
-                delimiterTemplate,
-                sampleCharCount,
                 ReferenceChapterSplitProfileStates.Validated,
                 boundaries.Count,
-                modelProvider,
-                modelId,
-                confidence);
+                index.ProviderName,
+                index.ModelId);
             return ToPayload(profile, boundaries);
         }
         finally
@@ -384,19 +350,6 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
         }
 
         return source;
-    }
-
-    private async ValueTask EnsureSourceDidNotChangeAsync(
-        SourceSnapshot source,
-        long novelId,
-        long anchorId,
-        CancellationToken cancellationToken)
-    {
-        var current = await ReadCurrentSourceAsync(novelId, anchorId, cancellationToken);
-        if (!string.Equals(source.Hash, current.Hash, StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException("Reference source changed while chapter split analysis was running.");
-        }
     }
 
     private async ValueTask<string> EnsureSchemaAsync(CancellationToken cancellationToken)
@@ -442,9 +395,9 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
     {
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT p.split_profile_id, p.anchor_id, p.source_hash, p.split_mode, p.pattern_kind,
-                   p.delimiter_template, p.sample_char_count, p.status, p.chapter_count,
-                   p.model_provider, p.model_id, p.confidence
+            SELECT p.split_profile_id, p.anchor_id, p.source_hash, p.split_mode,
+                   p.status, p.chapter_count,
+                   p.model_provider, p.model_id
             FROM reference_chapter_split_profiles p
             JOIN reference_anchors a ON a.anchor_id = p.anchor_id
             WHERE p.split_profile_id = $split_profile_id
@@ -464,20 +417,18 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
             return null;
         }
 
-        return new StoredProfile(
-            reader.GetString(0),
-            reader.GetInt64(1),
-            reader.GetString(2),
-            reader.GetString(3),
-            reader.GetString(4),
-            reader.GetString(5),
-            reader.GetInt32(6),
-            reader.GetString(7),
-            reader.GetInt32(8),
-            reader.IsDBNull(9) ? null : reader.GetString(9),
-            reader.IsDBNull(10) ? null : reader.GetString(10),
-            reader.IsDBNull(11) ? null : reader.GetDouble(11));
+        return ReadProfile(reader);
     }
+
+    private static StoredProfile ReadProfile(SqliteDataReader reader) => new(
+        reader.GetString(0),
+        reader.GetInt64(1),
+        reader.GetString(2),
+        reader.GetString(3),
+        reader.GetString(4),
+        reader.GetInt32(5),
+        reader.IsDBNull(6) ? null : reader.GetString(6),
+        reader.IsDBNull(7) ? null : reader.GetString(7));
 
     private static async ValueTask<IReadOnlyList<ChapterBoundary>> ReadBoundariesAsync(
         SqliteConnection connection,
@@ -524,85 +475,6 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    private static IReadOnlyList<ChapterBoundary> BuildBoundaries(
-        string source,
-        string patternKind,
-        string delimiterTemplate)
-    {
-        var sections = MergeHeadingsWithoutBodyText(
-            source,
-            ExcludeLeadingTableOfContentsHeadings(
-                source,
-                FindHeadings(source, patternKind, delimiterTemplate)));
-        if (sections.Count < 2)
-        {
-            throw new ArgumentException("Chapter split must produce at least two chapter boundaries with body text.");
-        }
-
-        var boundaries = new List<ChapterBoundary>(sections.Count);
-        for (var index = 0; index < sections.Count; index++)
-        {
-            var section = sections[index];
-            var nextStart = index + 1 < sections.Count ? sections[index + 1].HeadingStart : source.Length;
-            var contentEnd = TrimTrailingWhitespace(source, nextStart);
-            if (contentEnd <= section.ContentStart)
-            {
-                // 合并后不应再出现空章；保留兜底是为了不把零正文的章节写进待确认的切分。
-                throw new ArgumentException("Chapter split produced a chapter without body text.");
-            }
-
-            boundaries.Add(new ChapterBoundary(
-                index + 1,
-                section.Title,
-                section.HeadingStart,
-                section.ContentStart,
-                contentEnd,
-                HashText(source[section.ContentStart..contentEnd])));
-        }
-
-        return boundaries;
-    }
-
-    /// <summary>
-    /// 归一化相邻的标题行，让"排版噪声"不再否决整本书的切分：
-    /// 同一章节的标题行被重复排版（站点抓取常见）时并回一个章节，正文从重复标题行之后开始；
-    /// 标题行之后到下一个标题之间没有正文的伪章节（残留标题、文末尾部目录）直接丢弃。
-    /// </summary>
-    private static List<HeadingSection> MergeHeadingsWithoutBodyText(string source, List<Heading> headings)
-    {
-        var sections = new List<HeadingSection>(headings.Count);
-        foreach (var heading in headings)
-        {
-            // 上一个标题到此标题之间只有空白：两个标题行之间没有正文。
-            if (sections.Count > 0 && sections[^1].ContentStart >= heading.HeadingStart)
-            {
-                var previous = sections[^1];
-                if (string.Equals(previous.Title, heading.Title, StringComparison.Ordinal))
-                {
-                    // 重复标题：章节头保留首次出现的标题行，重复行只作为正文起点前的空白被跳过。
-                    sections[^1] = previous with { ContentStart = SkipLeadingWhitespace(source, heading.LineEnd) };
-                    continue;
-                }
-
-                // 无正文的伪章节：丢弃它，上一章的正文继续延伸到下一个真正的章节头。
-                sections.RemoveAt(sections.Count - 1);
-            }
-
-            sections.Add(new HeadingSection(
-                heading.HeadingStart,
-                heading.Title,
-                SkipLeadingWhitespace(source, heading.LineEnd)));
-        }
-
-        // 文末只剩标题行时同样不成章。
-        if (sections.Count > 0 && sections[^1].ContentStart >= source.Length)
-        {
-            sections.RemoveAt(sections.Count - 1);
-        }
-
-        return sections;
-    }
-
     private static List<Heading> ExcludeLeadingTableOfContentsHeadings(
         string source,
         List<Heading> headings)
@@ -646,141 +518,6 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
                 .Replace(value, string.Empty)
                 .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
-    private static List<Heading> FindHeadings(string source, string patternKind, string delimiterTemplate)
-    {
-        return patternKind switch
-        {
-            "markdown_heading" => FindMarkdownHeadings(source),
-            "chapter_template" => FindTemplateHeadings(source, delimiterTemplate),
-            "literal" => FindLiteralDelimiters(source, delimiterTemplate),
-            _ => throw new ArgumentException("Unsupported chapter split pattern kind.", nameof(patternKind))
-        };
-    }
-
-    private static List<Heading> FindMarkdownHeadings(string source)
-    {
-        var headings = new List<Heading>();
-        foreach (var line in EnumerateLines(source))
-        {
-            var match = MarkdownHeadingPattern.Match(source.Substring(line.Start, line.End - line.Start));
-            if (!match.Success)
-            {
-                continue;
-            }
-
-            headings.Add(new Heading(line.Start, line.NextStart, NormalizeTitle(match.Groups["title"].Value)));
-        }
-
-        return headings;
-    }
-
-    private static List<Heading> FindTemplateHeadings(string source, string template)
-    {
-        var expression = BuildTemplateExpression(template);
-        var headings = new List<Heading>();
-        foreach (var line in EnumerateLines(source))
-        {
-            var match = expression.Match(source.Substring(line.Start, line.End - line.Start));
-            if (!match.Success)
-            {
-                continue;
-            }
-
-            var title = match.Groups["title"].Success
-                ? NormalizeTitle(match.Groups["title"].Value)
-                : $"第{headings.Count + 1}章";
-            headings.Add(new Heading(line.Start, line.NextStart, title));
-        }
-
-        return headings;
-    }
-
-    private static List<Heading> FindLiteralDelimiters(string source, string template)
-    {
-        var delimiter = template["literal:".Length..].Trim();
-        if (delimiter.Length == 0)
-        {
-            throw new ArgumentException("Literal chapter delimiter must not be empty.", nameof(template));
-        }
-
-        var headings = new List<Heading>();
-        foreach (var line in EnumerateLines(source))
-        {
-            if (string.Equals(source[line.Start..line.End].Trim(), delimiter, StringComparison.Ordinal))
-            {
-                headings.Add(new Heading(line.Start, line.NextStart, $"第{headings.Count + 1}章"));
-            }
-        }
-
-        return headings;
-    }
-
-    private static Regex BuildTemplateExpression(string template)
-    {
-        if (!template.Contains("{number}", StringComparison.Ordinal) &&
-            !template.Contains("{title}", StringComparison.Ordinal))
-        {
-            throw new ArgumentException("Chapter template must contain {number} or {title}.", nameof(template));
-        }
-
-        var builder = new StringBuilder("^\\s*");
-        for (var offset = 0; offset < template.Length;)
-        {
-            if (template.AsSpan(offset).StartsWith("{number}", StringComparison.Ordinal))
-            {
-                builder.Append("(?<number>[0-9０-９一二三四五六七八九十百千万零〇]+)");
-                offset += "{number}".Length;
-            }
-            else if (template.AsSpan(offset).StartsWith("{title}", StringComparison.Ordinal))
-            {
-                builder.Append("(?<title>.+?)");
-                offset += "{title}".Length;
-            }
-            else
-            {
-                var nextToken = FindNextTemplateToken(template, offset);
-                AppendTemplateLiteral(builder, template[offset..nextToken]);
-                offset = nextToken;
-            }
-        }
-
-        builder.Append("\\s*$");
-        return new Regex(builder.ToString(), RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
-    }
-
-    private static void AppendTemplateLiteral(StringBuilder builder, string literal)
-    {
-        for (var offset = 0; offset < literal.Length;)
-        {
-            if (char.IsWhiteSpace(literal[offset]))
-            {
-                builder.Append(@"\s+");
-                while (offset < literal.Length && char.IsWhiteSpace(literal[offset]))
-                {
-                    offset++;
-                }
-
-                continue;
-            }
-
-            var start = offset;
-            while (offset < literal.Length && !char.IsWhiteSpace(literal[offset]))
-            {
-                offset++;
-            }
-
-            builder.Append(Regex.Escape(literal[start..offset]));
-        }
-    }
-
-    private static int FindNextTemplateToken(string template, int offset)
-    {
-        var number = template.IndexOf("{number}", offset, StringComparison.Ordinal);
-        var title = template.IndexOf("{title}", offset, StringComparison.Ordinal);
-        var next = new[] { number, title }.Where(index => index >= 0).DefaultIfEmpty(template.Length).Min();
-        return next;
-    }
-
     private static IEnumerable<SourceLine> EnumerateLines(string source)
     {
         var start = 0;
@@ -818,74 +555,6 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
         return offset;
     }
 
-    private static string ResolveManualPatternKind(string template)
-    {
-        if (template.StartsWith("literal:", StringComparison.Ordinal))
-        {
-            return "literal";
-        }
-
-        return string.Equals(template, "# {title}", StringComparison.Ordinal)
-            ? "markdown_heading"
-            : "chapter_template";
-    }
-
-    private static void ValidateModelResult(ReferenceChapterSplitModelResult result, int sampleLength)
-    {
-        ArgumentNullException.ThrowIfNull(result);
-        if (result.PatternKind is not ("markdown_heading" or "chapter_template") ||
-            string.IsNullOrWhiteSpace(result.DelimiterTemplate) ||
-            result.DelimiterTemplate.Length > 160 ||
-            string.IsNullOrWhiteSpace(result.ProviderName) ||
-            string.IsNullOrWhiteSpace(result.ModelId) ||
-            double.IsNaN(result.Confidence) ||
-            double.IsInfinity(result.Confidence) ||
-            result.Confidence < 0 || result.Confidence > 1 ||
-            result.EvidenceOffsets is null ||
-            result.EvidenceOffsets.Count == 0 ||
-            result.EvidenceOffsets.Any(offset => offset < 0 || offset >= sampleLength))
-        {
-            throw new ReferenceMaterializationException(
-                ReferenceMaterializationErrorCodes.ChapterSplitOutputInvalid,
-                "Chapter split analysis returned invalid structured output.");
-        }
-    }
-
-    private static IReadOnlyList<int> ValidateModelEvidence(string sample, ReferenceChapterSplitModelResult result)
-    {
-        var headings = ExcludeLeadingTableOfContentsHeadings(
-            sample,
-            FindHeadings(sample, result.PatternKind, result.DelimiterTemplate));
-        var headingOffsets = headings
-            .Select(heading => heading.HeadingStart)
-            .Distinct()
-            .OrderBy(offset => offset)
-            .ToArray();
-        // 幻觉防护：模板必须在样本中命中至少两个标题；唯一例外是唯一标题锚定在样本起点
-        //（首章超长的书，50K 样本内只有一个章标题是合法的）。
-        if (headingOffsets.Length == 0 || (headingOffsets.Length == 1 && headingOffsets[0] != 0))
-        {
-            throw new ReferenceMaterializationException(
-                ReferenceMaterializationErrorCodes.ChapterSplitOutputInvalid,
-                headingOffsets.Length == 0
-                    ? "Chapter split analysis did not produce a template that matches the source sample."
-                    : $"Chapter split analysis template matched only one heading at offset {headingOffsets[0]}; the pattern looks unreliable.");
-        }
-
-        // 分散取样：证据点取首/中/末，而非仅前三个，审计时可核对模板在样本各段的命中情况。
-        if (headingOffsets.Length <= 3)
-        {
-            return headingOffsets;
-        }
-
-        return new[]
-        {
-            headingOffsets[0],
-            headingOffsets[headingOffsets.Length / 2],
-            headingOffsets[^1]
-        };
-    }
-
     private static void ValidateReferenceInput(long novelId, long anchorId)
     {
         if (novelId < 0)
@@ -897,17 +566,6 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
         {
             throw new ArgumentOutOfRangeException(nameof(anchorId), "Anchor id must be positive.");
         }
-    }
-
-    private static string NormalizeTemplate(string value)
-    {
-        var template = value?.Trim() ?? string.Empty;
-        if (template.Length == 0 || template.Length > 160 || template.Contains('\r') || template.Contains('\n'))
-        {
-            throw new ArgumentException("Chapter delimiter template must contain 1-160 non-line-break characters.", nameof(value));
-        }
-
-        return template;
     }
 
     private static string NormalizeProfileId(string value)
@@ -987,12 +645,9 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
             profile.AnchorId,
             profile.SourceHash,
             profile.SplitMode,
-            profile.PatternKind,
-            profile.DelimiterTemplate,
-            profile.SampleCharCount,
             profile.Status,
             profile.ChapterCount,
-            boundaries.Take(ChapterSplitPreviewLimit).Select(boundary => new ReferenceChapterSplitBoundaryPayload(
+            boundaries.Select(boundary => new ReferenceChapterSplitBoundaryPayload(
                 boundary.ChapterIndex,
                 boundary.Title,
                 boundary.HeadingStart,
@@ -1000,14 +655,12 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
                 boundary.ContentEnd,
                 boundary.TextHash)).ToArray(),
             profile.ModelProvider,
-            profile.ModelId,
-            profile.Confidence);
+            profile.ModelId);
     }
 
     private sealed record AnchorSource(string SourcePath, string SourceHash);
     private sealed record SourceSnapshot(string NormalizedText, string Hash);
     private sealed record Heading(int HeadingStart, int LineEnd, string Title);
-    private sealed record HeadingSection(int HeadingStart, string Title, int ContentStart);
     private sealed record SourceLine(int Start, int End, int NextStart);
     private sealed record ChapterBoundary(
         int ChapterIndex,
@@ -1021,12 +674,8 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
         long AnchorId,
         string SourceHash,
         string SplitMode,
-        string PatternKind,
-        string DelimiterTemplate,
-        int SampleCharCount,
         string Status,
         int ChapterCount,
         string? ModelProvider,
-        string? ModelId,
-        double? Confidence);
+        string? ModelId);
 }

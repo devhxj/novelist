@@ -32,11 +32,6 @@ public sealed class DataDirectoryRelocationService : IDataDirectoryRelocationSer
 {
     public const string ManifestFileName = "relocation_manifest.json";
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true
-    };
-
     public async ValueTask<DataDirectoryRelocationResult> RelocateAsync(
         string sourceDataDirectory,
         string targetDataDirectory,
@@ -285,7 +280,7 @@ public sealed class DataDirectoryRelocationService : IDataDirectoryRelocationSer
         {
             await using (var stream = File.Create(temp))
             {
-                await JsonSerializer.SerializeAsync(stream, manifest, JsonOptions, cancellationToken);
+                await JsonSerializer.SerializeAsync(stream, manifest, FileSystemJsonContext.Default.RelocationManifest, cancellationToken);
             }
 
             File.Move(temp, path, overwrite: true);
@@ -308,7 +303,7 @@ public sealed class DataDirectoryRelocationService : IDataDirectoryRelocationSer
         public List<string> Warnings { get; } = [];
     }
 
-    private sealed class RelocationManifest
+    internal sealed class RelocationManifest
     {
         [JsonPropertyName("started_at")]
         public DateTimeOffset StartedAt { get; set; }

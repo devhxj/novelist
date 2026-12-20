@@ -8,6 +8,7 @@ internal static class ReferenceCorpusSchemaProvisioner
         SqliteConnection connection,
         CancellationToken cancellationToken)
     {
+        await UpgradeChapterSplitProfilesAsync(connection, cancellationToken);
         await RebuildStaleChapterProgressTableAsync(connection, cancellationToken);
         await RebuildLegacyMaterializationRunsTableAsync(connection, cancellationToken);
         await RelaxMaterializationBatchSizeConstraintAsync(connection, cancellationToken);
@@ -78,19 +79,26 @@ internal static class ReferenceCorpusSchemaProvisioner
               FOREIGN KEY(source_segment_id) REFERENCES reference_source_segments(segment_id) ON DELETE CASCADE
             );
 
+            CREATE TABLE IF NOT EXISTS reference_chapter_index_windows (
+              anchor_id INTEGER NOT NULL REFERENCES reference_anchors(anchor_id) ON DELETE CASCADE,
+              source_hash TEXT NOT NULL,
+              config_hash TEXT NOT NULL,
+              model TEXT NOT NULL,
+              window_count INTEGER NOT NULL CHECK(window_count BETWEEN 1 AND 512),
+              first_line INTEGER NOT NULL CHECK(first_line > 0),
+              last_line INTEGER NOT NULL CHECK(last_line >= first_line),
+              headings TEXT NOT NULL,
+              checksum TEXT NOT NULL,
+              PRIMARY KEY(anchor_id, first_line)
+            );
+
             CREATE TABLE IF NOT EXISTS reference_chapter_split_profiles (
               split_profile_id TEXT PRIMARY KEY,
               anchor_id INTEGER NOT NULL,
               source_hash TEXT NOT NULL,
               split_mode TEXT NOT NULL,
-              sample_char_count INTEGER NOT NULL,
-              sample_hash TEXT NOT NULL,
-              pattern_kind TEXT NOT NULL,
-              delimiter_template TEXT NOT NULL,
-              pattern_json TEXT NOT NULL,
               model_provider TEXT,
               model_id TEXT,
-              confidence REAL,
               status TEXT NOT NULL,
               chapter_count INTEGER NOT NULL DEFAULT 0,
               created_at TEXT NOT NULL,
@@ -811,6 +819,38 @@ await command.ExecuteNonQueryAsync(cancellationToken);
  await EnsureMaterializationV6ColumnsAsync(connection, cancellationToken);
  }
 
+    private static async ValueTask UpgradeChapterSplitProfilesAsync(
+        SqliteConnection connection, CancellationToken cancellationToken)
+    {
+        const string table = "reference_chapter_split_profiles";
+        if (!(await ReadColumnNamesAsync(connection, table, cancellationToken)).Contains("delimiter_template"))
+            return;
+
+        // Recheck after taking the write lock. Several services can initialize the same workspace.
+        var backup = $"reference_chapter_split_profiles_backup_{Guid.NewGuid():N}";
+        await using (var transaction = connection.BeginTransaction(deferred: false))
+        {
+            var columns = await ReadColumnNamesAsync(connection, table, cancellationToken, transaction);
+            if (!columns.Contains("delimiter_template")) return;
+
+            // Only remove obsolete metadata. Preserve IDs, provenance, boundaries and foreign keys.
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = $"CREATE TABLE {backup} AS SELECT * FROM {table};";
+            await command.ExecuteNonQueryAsync(cancellationToken);
+            string[] obsolete = ["sample_char_count", "sample_hash", "pattern_json", "confidence", "pattern_kind", "delimiter_template"];
+            foreach (var column in obsolete.Where(columns.Contains))
+            {
+                command.CommandText = $"ALTER TABLE {table} DROP COLUMN {column};";
+                await command.ExecuteNonQueryAsync(cancellationToken);
+            }
+            await transaction.CommitAsync(cancellationToken);
+        }
+
+        await WriteRebuildManifestAsync(connection, backup, "chapter-split-profiles",
+            "Retain saved chapter boundaries and their original provenance.", CancellationToken.None);
+    }
+
  // v6 批处理拆分给三张运行期表追加了列，CREATE TABLE IF NOT EXISTS 不会升级已存在的
  // 旧形状表，租期/锚点状态/向量索引写入会在运行期抛 no such column。这里逐列探测补齐
  // （同 analysis job 列的模式），旧行用默认值填充；全部为追加列，原数据不动。
@@ -1362,11 +1402,13 @@ await command.ExecuteNonQueryAsync(cancellationToken);
  private static async ValueTask<HashSet<string>> ReadColumnNamesAsync(
  SqliteConnection connection,
  string tableName,
- CancellationToken cancellationToken)
+ CancellationToken cancellationToken,
+ SqliteTransaction? transaction = null)
  {
  var columns = new HashSet<string>(StringComparer.Ordinal);
  await using (var read = connection.CreateCommand())
  {
+ read.Transaction = transaction;
  read.CommandText = $"PRAGMA table_info({tableName});";
  await using var reader = await read.ExecuteReaderAsync(cancellationToken);
  while (await reader.ReadAsync(cancellationToken))
@@ -1478,19 +1520,19 @@ await command.ExecuteNonQueryAsync(cancellationToken);
  return;
  }
 
- var manifest = new
+ var manifest = new Dictionary<string, object?>
  {
- Status = "completed",
- SourceDatabase = databasePath,
- BackupTable = backupTable,
- Reason = reason,
- RecordedAt = DateTimeOffset.UtcNow,
- Error = (string?)null,
+ ["Status"] = "completed",
+ ["SourceDatabase"] = databasePath,
+ ["BackupTable"] = backupTable,
+ ["Reason"] = reason,
+ ["RecordedAt"] = DateTimeOffset.UtcNow,
+ ["Error"] = null,
  };
  var manifestPath = Path.Combine(
  directory,
  $"reference-schema-{manifestKind}-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}.json");
- await File.WriteAllTextAsync(manifestPath, System.Text.Json.JsonSerializer.Serialize(manifest), cancellationToken);
+ await File.WriteAllTextAsync(manifestPath, AotJson.Serialize(manifest), cancellationToken);
  }
  catch
  {

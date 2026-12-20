@@ -28,7 +28,7 @@ public sealed class ReferenceCorpusFeatureFamilySchemaTests
             Assert.Equal("sentence", schemas[family].NodeType));
         Assert.All(ReferenceCorpusFeatureFamilies.PassageFamilies, family =>
             Assert.Equal("passage", schemas[family].NodeType));
-        // 场景级 family（轻量化聚焦方案 §4）：分析单位为 Scene 节点，词表种子已随 schema 落地。
+        // 场景级 family：分析单位为 Scene 节点，词表种子已随 schema 落地。
         Assert.All(ReferenceCorpusFeatureFamilies.SceneFamilies, family =>
             Assert.Equal("scene", schemas[family].NodeType));
     }

@@ -206,7 +206,7 @@ public sealed class BridgeDispatcher
 
     private static BridgeDispatchResult Serialize(BridgeResponse response)
     {
-        return BridgeDispatchResult.Outbound(JsonSerializer.Serialize(response, BridgeJson.SerializerOptions));
+        return BridgeDispatchResult.Outbound(BridgePayloadJson.Serialize(response));
     }
 
     private sealed record RegisteredBridgeMethod(

@@ -6,8 +6,6 @@ namespace Novelist.Infrastructure.App;
 
 internal static class AppDataDirectoryResolver
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-
     public static async ValueTask<string> ResolveAsync(
         AppInitializationOptions options,
         CancellationToken cancellationToken)
@@ -21,7 +19,7 @@ internal static class AppDataDirectoryResolver
         }
 
         await using var stream = File.OpenRead(configPath);
-        var config = await JsonSerializer.DeserializeAsync<AppPointerConfig>(stream, JsonOptions, cancellationToken);
+        var config = await JsonSerializer.DeserializeAsync(stream, FileSystemJsonContext.Default.ResolverAppPointerConfig, cancellationToken);
         if (config is null || string.IsNullOrWhiteSpace(config.DataDir))
         {
             throw new InvalidOperationException("Application initialization config is empty or malformed.");
@@ -32,6 +30,6 @@ internal static class AppDataDirectoryResolver
         return dataDirectory;
     }
 
-    private sealed record AppPointerConfig(
+    internal sealed record AppPointerConfig(
         [property: JsonPropertyName("data_dir")] string DataDir);
 }

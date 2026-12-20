@@ -19,6 +19,7 @@ namespace Novelist.IntegrationTests;
 /// 直接使用 HeadlessPlatform + SoftwareRenderBackend 挂载真实 AwAUI 视图树，
 /// 验证布局、主题切换、关键面板渲染与自绘图形（Sugiyama 关系图、泳道图、热力图）零异常。
 /// </summary>
+[Collection("AwAUI desktop")]
 public sealed class AwAuiHeadlessUiTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "novelist-headless-ui-" + Guid.NewGuid().ToString("N"));
@@ -45,7 +46,7 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
         NovelistAwApplication.EnsureLibrariesRegistered();
         var options = CreateOptions();
         await using var runtime = DesktopAppRuntime.Create(options);
-        var state = new AppState(runtime);
+        var state = HeadlessAppState.Create(runtime);
         state.ViewModeCell.Value = RootViewMode.Init;
 
         using var builder = CreateHeadlessBuilder(1280, 800);
@@ -60,6 +61,58 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
         Assert.Equal(1280, snapshot.Width);
         Assert.Equal(800, snapshot.Height);
         Assert.True(HasNonUniformPixels(snapshot));
+    }
+
+    [Fact]
+    public async Task StartupRendersLoadingAndRetriesWithFreshWorkspaceSettings()
+    {
+        NovelistAwApplication.EnsureLibrariesRegistered();
+        var options = CreateOptions();
+        await using var runtime = DesktopAppRuntime.Create(options);
+        var initial = await WorkspaceSnapshot.LoadAsync(runtime);
+        Assert.Null(initial);
+        Directory.CreateDirectory(options.ConfigDirectory);
+        var config = Path.Combine(options.ConfigDirectory, "config.json");
+        await File.WriteAllTextAsync(config, "{");
+        var malformed = WorkspaceSnapshot.LoadAsync(runtime);
+        await Assert.ThrowsAnyAsync<System.Text.Json.JsonException>(() => malformed);
+        File.Delete(config);
+
+        await new FileSystemAppInitializationService(options).InitializeAsync(options.DefaultDataDirectory, default);
+        await runtime.Settings.SetLastNovelAsync(99, default);
+        await runtime.Phase15Settings.SaveLayoutSettingsAsync(new SaveLayoutSettingsPayload(320, 420, 360), default);
+        var retry = await WorkspaceSnapshot.LoadAsync(runtime);
+        Assert.NotNull(retry);
+
+        // 先完成文件 I/O，确保信号的创建、发布和渲染在同一无头 UI 线程。
+        await File.WriteAllTextAsync(Path.Combine(options.ConfigDirectory, "ui-theme.json"), """{"dark":true}""");
+        var state = HeadlessAppState.Create(runtime);
+        Assert.True(state.IsDarkCell.Peek());
+        state.SetDark(false);
+        Assert.False(HeadlessAppState.Create(runtime).IsDarkCell.Peek());
+        using var builder = CreateHeadlessBuilder(1280, 800);
+        using var host = builder.CreateHost(Context.Provide(runtime, Context.Provide(state, new NovelistRootView())));
+        host.RunFrame();
+        Assert.Equal(RootViewMode.Loading, state.ViewModeCell.Peek());
+        await state.CheckStartupAsync(Task.FromResult(initial));
+        Assert.Equal(RootViewMode.Init, state.ViewModeCell.Peek());
+        await state.CheckStartupAsync(malformed);
+        Assert.Equal(RootViewMode.Error, state.ViewModeCell.Peek());
+        Assert.NotNull(state.StartupErrorCell.Peek());
+        await state.CheckStartupAsync(Task.FromResult<WorkspaceSnapshot?>(retry));
+        Assert.Null(state.StartupErrorCell.Peek());
+        Assert.Equal(RootViewMode.Workspace, state.ViewModeCell.Peek());
+        Assert.Equal(320, state.SidebarWidthCell.Peek());
+        Assert.Equal(420, state.ChatPanelWidthCell.Peek());
+        Assert.Equal(0, state.ActiveNovelIdCell.Peek());
+        Assert.Equal("novels", state.ActivePanelCell.Peek());
+        Assert.False(runtime.MaterializationWorker.IsRunning);
+
+        host.RunFrame();
+        Assert.Equal(RootViewMode.Workspace, state.ViewModeCell.Peek());
+        using var frame = host.CaptureSnapshot(1.0f);
+        Assert.NotNull(frame);
+        Assert.True(HasNonUniformPixels(frame));
     }
 
     [Fact]
@@ -97,7 +150,7 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
             new CreateStoryArcPayload("主线：雾港日志", "main", "从第一章贯穿全书的港口迷案", 5),
             CancellationToken.None);
 
-        var state = new AppState(runtime);
+        var state = HeadlessAppState.Create(runtime);
         var novels = await runtime.Novels.GetNovelsAsync(CancellationToken.None);
         state.NovelsCell.Value = novels;
         state.ActiveNovelIdCell.Value = novel.Id;

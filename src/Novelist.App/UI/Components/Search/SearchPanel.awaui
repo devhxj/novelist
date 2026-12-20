@@ -18,7 +18,7 @@
                 Class="flex-1"
                 Placeholder="输入关键词或语义描述，点击搜索..."
                 Value="@Query"
-                ValueChanged="@(v => Query = v)" />
+                ValueChanged="@(v => { if (Query != v) { ResetSearch(); Query = v; } })" />
             <Button Size="ButtonSize.Sm" Disabled="@(Searching || string.IsNullOrWhiteSpace(Query))" OnClick="RunSearch">
                 @(Searching ? "搜索中..." : "搜索")
             </Button>
@@ -34,7 +34,7 @@
         @if (SemanticDegraded)
         {
             <div class="rounded-lg border border-tool-amber-border bg-tool-amber px-3 py-2 text-xs text-tag-amber-foreground">
-                语义向量检索当前已降级，以下仅展示关键词精确匹配结果。可在「设置 → Embedding」检查向量服务状态。
+                当前仅展示关键词结果。请在「设置 → 向量 Embedding」检查模型和索引状态，必要时重建索引。
             </div>
         }
 
@@ -82,37 +82,74 @@
     [State] private bool _semanticDegraded;
     [State] private string _errorMessage = string.Empty;
     [State] private IReadOnlyList<SearchResultPayload> _results = Array.Empty<SearchResultPayload>();
+    private IDisposable? _novelSubscription;
+    private CancellationTokenSource? _request;
+    private long _resultNovel;
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        _novelSubscription = App.ActiveNovelIdCell.Subscribe(_ => ResetSearch());
+    }
+
+    protected override void OnUnmount()
+    {
+        _novelSubscription?.Dispose();
+        _request?.Cancel();
+        _request = null;
+        base.OnUnmount();
+    }
+
+    private void ResetSearch()
+    {
+        _request?.Cancel();
+        _request = null;
+        _resultNovel = 0;
+        Searching = HasSearched = SemanticDegraded = false;
+        Results = [];
+        ErrorMessage = "";
+    }
 
     private async void RunSearch(PointerEvent _)
     {
-        var novelId = App.ActiveNovelIdCell.Value;
+        var app = App;
+        var novelId = app.ActiveNovelIdCell.Value;
         var q = Query.Trim();
         if (novelId <= 0 || string.IsNullOrWhiteSpace(q) || Searching) return;
 
+        ResetSearch();
+        var request = _request = new CancellationTokenSource();
         Searching = true;
-        ErrorMessage = string.Empty;
+        SearchAllResultPayload? result = null;
+        string? error = null;
         try
         {
-            var res = await App.Runtime.Search.SearchAllAsync(novelId, q, CancellationToken.None);
-            App.PostUi(() =>
-            {
-                Results = res.Results;
-                SemanticDegraded = res.SemanticDegraded;
-                HasSearched = true;
-            });
+            result = await app.Runtime.Search.SearchAllAsync(novelId, q, request.Token);
         }
-        catch (Exception ex)
-        {
-            App.PostUi(() => ErrorMessage = ex.Message);
-        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        catch (Exception ex) { error = ex.Message; }
         finally
         {
-            App.PostUi(() => Searching = false);
+            app.PostUi(() =>
+            {
+                request.Dispose();
+                if (_request != request) return;
+                _request = null;
+                Searching = false;
+                if (novelId != app.ActiveNovelIdCell.Peek() || Query.Trim() != q) return;
+                if (error is not null) { ErrorMessage = error; return; }
+                if (result is null) return;
+                _resultNovel = novelId;
+                Results = result.Results;
+                SemanticDegraded = result.SemanticDegraded;
+                HasSearched = true;
+            });
         }
     }
 
     private void NavigateResult(SearchResultPayload item)
     {
+        if (_resultNovel != App.ActiveNovelIdCell.Peek() || !Results.Contains(item)) return;
         if (!string.IsNullOrWhiteSpace(item.FilePath))
         {
             _ = App.NavigateToChapterMatchAsync(item.FilePath, item.Title, item.MatchPosition, item.MatchLen);

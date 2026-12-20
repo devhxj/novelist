@@ -5,7 +5,6 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Novelist.Contracts.App;
-using Novelist.Contracts.Bridge;
 using Novelist.Core.App;
 
 namespace Novelist.Infrastructure.App;
@@ -19,7 +18,6 @@ public sealed class SqliteReferenceStyleProfileService : IReferenceStyleProfileS
     private const int StyleProfileBuildProgressTotal = 7;
     private const int MaxLlmAnalysisWindows = 64;
     private const int MaxLlmAnalysisWindowTextChars = 1200;
-    private static readonly JsonSerializerOptions JsonOptions = BridgeJson.SerializerOptions;
     private static readonly string[] DefaultAllowedLicenseStatuses = ["user_provided", "licensed", "public_domain"];
     private static readonly string[] DefaultAllowedSourceTrustLevels =
     [
@@ -292,7 +290,7 @@ public sealed class SqliteReferenceStyleProfileService : IReferenceStyleProfileS
                     anchorIds,
                     sourceHashes,
                     "completed",
-                    baseline.Diagnostics,
+                    JsonSerializer.Serialize(baseline.Diagnostics, ReferenceStyleJsonContext.Default.StringMap),
                     now,
                     buildCancellationToken);
 
@@ -341,7 +339,7 @@ public sealed class SqliteReferenceStyleProfileService : IReferenceStyleProfileS
                             anchorIds,
                             sourceHashes,
                             validation.Status,
-                            BuildLlmDiagnostics(validation),
+                            BuildLlmDiagnosticsJson(validation),
                             now,
                             buildCancellationToken);
 
@@ -1207,10 +1205,10 @@ public sealed class SqliteReferenceStyleProfileService : IReferenceStyleProfileS
         command.Parameters.AddWithValue("$stage", stage);
         command.Parameters.AddWithValue("$progress_completed", Math.Max(0, progressCompleted));
         command.Parameters.AddWithValue("$progress_total", Math.Max(0, progressTotal));
-        command.Parameters.AddWithValue("$anchor_ids_json", JsonSerializer.Serialize(anchorIds, JsonOptions));
-        command.Parameters.AddWithValue("$source_hashes_json", JsonSerializer.Serialize(sourceHashes, JsonOptions));
-        command.Parameters.AddWithValue("$style_sample_ids_json", JsonSerializer.Serialize(styleSampleIds, JsonOptions));
-        command.Parameters.AddWithValue("$diagnostics_json", JsonSerializer.Serialize(SanitizeDiagnostics(diagnostics), JsonOptions));
+        command.Parameters.AddWithValue("$anchor_ids_json", JsonSerializer.Serialize(anchorIds, ReferenceStyleJsonContext.Default.LongList));
+        command.Parameters.AddWithValue("$source_hashes_json", JsonSerializer.Serialize(sourceHashes, ReferenceStyleJsonContext.Default.StringList));
+        command.Parameters.AddWithValue("$style_sample_ids_json", JsonSerializer.Serialize(styleSampleIds, ReferenceStyleJsonContext.Default.LongList));
+        command.Parameters.AddWithValue("$diagnostics_json", JsonSerializer.Serialize(SanitizeDiagnostics(diagnostics), ReferenceStyleJsonContext.Default.StringList));
         command.Parameters.AddWithValue("$error_code", (object?)NormalizeOptionalErrorField(errorCode, maxLength: 128) ?? DBNull.Value);
         command.Parameters.AddWithValue("$error_message", (object?)NormalizeOptionalErrorField(errorMessage, maxLength: 512) ?? DBNull.Value);
         command.Parameters.AddWithValue("$created_at", FormatTimestamp(createdAt));
@@ -2022,16 +2020,16 @@ public sealed class SqliteReferenceStyleProfileService : IReferenceStyleProfileS
         return total <= 0 ? 0 : Math.Round(count / (double)total, 4);
     }
 
-    private static IReadOnlyDictionary<string, object> BuildLlmDiagnostics(
-        ReferenceStyleLlmAnalysisValidationResultPayload validation)
+    private static string BuildLlmDiagnosticsJson(
+    ReferenceStyleLlmAnalysisValidationResultPayload validation)
     {
-        return new Dictionary<string, object>(StringComparer.Ordinal)
-        {
-            ["status"] = validation.Status,
-            ["diagnostics"] = validation.Diagnostics,
-            ["rejected_labels"] = validation.RejectedLabels,
-            ["accepted_evidence_count"] = validation.EvidenceSpans.Count
-        };
+        return JsonSerializer.Serialize(
+        new ReferenceStyleLlmRunDiagnostics(
+        validation.Status,
+        validation.Diagnostics,
+        validation.RejectedLabels,
+        validation.EvidenceSpans.Count),
+        ReferenceStyleJsonContext.Default.ReferenceStyleLlmRunDiagnostics);
     }
 
     private static async ValueTask<long> InsertProfileShellAsync(
@@ -2069,12 +2067,12 @@ public sealed class SqliteReferenceStyleProfileService : IReferenceStyleProfileS
         command.Parameters.AddWithValue("$analyzer_version", ReferenceStyleAnalyzerVersions.DeterministicV1);
         command.Parameters.AddWithValue("$feature_schema_version", ReferenceStyleFeatureSchemaVersions.V1);
         command.Parameters.AddWithValue("$analyzer_source", ReferenceStyleAnalyzerSources.DeterministicBaseline);
-        command.Parameters.AddWithValue("$anchor_ids_json", JsonSerializer.Serialize(anchorIds, JsonOptions));
-        command.Parameters.AddWithValue("$source_hashes_json", JsonSerializer.Serialize(sourceHashes, JsonOptions));
-        command.Parameters.AddWithValue("$style_sample_ids_json", JsonSerializer.Serialize(styleSampleIds, JsonOptions));
-        command.Parameters.AddWithValue("$allowed_license_statuses_json", JsonSerializer.Serialize(allowedLicenseStatuses, JsonOptions));
-        command.Parameters.AddWithValue("$allowed_source_trust_levels_json", JsonSerializer.Serialize(allowedSourceTrustLevels, JsonOptions));
-        command.Parameters.AddWithValue("$feature_vector_json", JsonSerializer.Serialize(EmptyFeatureVector(), JsonOptions));
+        command.Parameters.AddWithValue("$anchor_ids_json", JsonSerializer.Serialize(anchorIds, ReferenceStyleJsonContext.Default.LongList));
+        command.Parameters.AddWithValue("$source_hashes_json", JsonSerializer.Serialize(sourceHashes, ReferenceStyleJsonContext.Default.StringList));
+        command.Parameters.AddWithValue("$style_sample_ids_json", JsonSerializer.Serialize(styleSampleIds, ReferenceStyleJsonContext.Default.LongList));
+        command.Parameters.AddWithValue("$allowed_license_statuses_json", JsonSerializer.Serialize(allowedLicenseStatuses, ReferenceStyleJsonContext.Default.StringList));
+        command.Parameters.AddWithValue("$allowed_source_trust_levels_json", JsonSerializer.Serialize(allowedSourceTrustLevels, ReferenceStyleJsonContext.Default.StringList));
+        command.Parameters.AddWithValue("$feature_vector_json", JsonSerializer.Serialize(EmptyFeatureVector(), ReferenceStyleJsonContext.Default.ReferenceStyleFeatureVectorPayload));
         command.Parameters.AddWithValue("$created_at", FormatTimestamp(now));
         command.Parameters.AddWithValue("$updated_at", FormatTimestamp(now));
         await command.ExecuteNonQueryAsync(cancellationToken);
@@ -2285,7 +2283,7 @@ public sealed class SqliteReferenceStyleProfileService : IReferenceStyleProfileS
                 updated_at = $updated_at
             WHERE profile_id = $profile_id;
             """;
-        command.Parameters.AddWithValue("$feature_vector_json", JsonSerializer.Serialize(features, JsonOptions));
+        command.Parameters.AddWithValue("$feature_vector_json", JsonSerializer.Serialize(features, ReferenceStyleJsonContext.Default.ReferenceStyleFeatureVectorPayload));
         command.Parameters.AddWithValue("$aggregate_confidence", aggregateConfidence);
         command.Parameters.AddWithValue("$analyzer_version", analyzerVersion);
         command.Parameters.AddWithValue("$analyzer_source", analyzerSource);
@@ -2307,7 +2305,7 @@ public sealed class SqliteReferenceStyleProfileService : IReferenceStyleProfileS
         IReadOnlyList<long> anchorIds,
         IReadOnlyList<string> sourceHashes,
         string status,
-        object diagnostics,
+        string diagnosticsJson,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
@@ -2326,10 +2324,10 @@ public sealed class SqliteReferenceStyleProfileService : IReferenceStyleProfileS
         command.Parameters.AddWithValue("$analyzer_version", analyzerVersion);
         command.Parameters.AddWithValue("$feature_schema_version", ReferenceStyleFeatureSchemaVersions.V1);
         command.Parameters.AddWithValue("$analyzer_source", analyzerSource);
-        command.Parameters.AddWithValue("$input_anchor_ids_json", JsonSerializer.Serialize(anchorIds, JsonOptions));
-        command.Parameters.AddWithValue("$input_source_hashes_json", JsonSerializer.Serialize(sourceHashes, JsonOptions));
+        command.Parameters.AddWithValue("$input_anchor_ids_json", JsonSerializer.Serialize(anchorIds, ReferenceStyleJsonContext.Default.LongList));
+        command.Parameters.AddWithValue("$input_source_hashes_json", JsonSerializer.Serialize(sourceHashes, ReferenceStyleJsonContext.Default.StringList));
         command.Parameters.AddWithValue("$status", status);
-        command.Parameters.AddWithValue("$diagnostics_json", JsonSerializer.Serialize(diagnostics, JsonOptions));
+        command.Parameters.AddWithValue("$diagnostics_json", diagnosticsJson);
         command.Parameters.AddWithValue("$created_at", FormatTimestamp(now));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
@@ -2860,17 +2858,17 @@ public sealed class SqliteReferenceStyleProfileService : IReferenceStyleProfileS
 
     private static ReferenceStyleFeatureVectorPayload ReadFeatureVector(string json)
     {
-        return JsonSerializer.Deserialize<ReferenceStyleFeatureVectorPayload>(json, JsonOptions) ?? EmptyFeatureVector();
+        return JsonSerializer.Deserialize(json, ReferenceStyleJsonContext.Default.ReferenceStyleFeatureVectorPayload) ?? EmptyFeatureVector();
     }
 
     private static IReadOnlyList<long> ReadLongList(string json)
     {
-        return JsonSerializer.Deserialize<IReadOnlyList<long>>(json, JsonOptions) ?? [];
+        return JsonSerializer.Deserialize(json, ReferenceStyleJsonContext.Default.LongList) ?? [];
     }
 
     private static IReadOnlyList<string> ReadStringList(string json)
     {
-        return JsonSerializer.Deserialize<IReadOnlyList<string>>(json, JsonOptions) ?? [];
+        return JsonSerializer.Deserialize(json, ReferenceStyleJsonContext.Default.StringList) ?? [];
     }
 
     private static string NormalizeBuildId(string? buildId)

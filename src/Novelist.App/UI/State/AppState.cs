@@ -35,7 +35,8 @@ public sealed record EditorTabState(
     string? DiffToolId = null,
     string? DiffReason = null,
     string? ConflictIncoming = null,
-    string? ConflictTarget = null);
+    string? ConflictTarget = null,
+    Guid? DiffApprovalId = null);
 
 public sealed record PendingSearchHighlight(string Path, int MatchPos, int MatchLen);
 
@@ -120,9 +121,12 @@ public sealed class AppState
     private Window? _window;
     private UIHost? _host;
 
-    public AppState(DesktopAppRuntime runtime)
+    public AppState(DesktopAppRuntime runtime, string? localSettingsDirectory = null)
     {
         _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
+        ThemePrefPath = Path.Combine(
+            localSettingsDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Novelist"),
+            "ui-theme.json");
         LoadLocalThemePreference();
         _corpusProgressSub = _runtime.Events.Subscribe("corpus:materialization_progress", HandleCorpusProgressEvent);
     }
@@ -172,7 +176,7 @@ public sealed class AppState
     public AppSignal<int> LlmModelsVersionCell { get; } = new(0);
     public AppSignal<int> PlanVersionCell { get; } = new(0);
 
-    public event Action<string, bool>? ToolApprovalResolved;
+    public event Action<Guid, bool>? ToolApprovalResolved;
 
     // 实体聚焦导航（全局搜索跳转）
     public AppSignal<EntityNavigationIntent?> NavigationIntentCell { get; } = new((EntityNavigationIntent?)null);
@@ -298,7 +302,9 @@ public sealed class AppState
         }
     }
 
-    public async Task CheckStartupAsync()
+    public Task CheckStartupAsync() => CheckStartupAsync(Task.Run(() => WorkspaceSnapshot.LoadAsync(_runtime)));
+
+    internal async Task CheckStartupAsync(Task<WorkspaceSnapshot?> startup, CancellationToken cancellationToken = default)
     {
         PostUi(() =>
         {
@@ -308,8 +314,9 @@ public sealed class AppState
 
         try
         {
-            var initialized = await _runtime.Initialization.IsInitializedAsync(CancellationToken.None);
-            if (!initialized)
+            var snapshot = await startup.ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (snapshot is null)
             {
                 PostUi(() =>
                 {
@@ -319,10 +326,15 @@ public sealed class AppState
                 return;
             }
 
-            await EnterWorkspaceAsync(fromInit: false);
+            EnterWorkspace(snapshot, fromInit: false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // 关闭窗口时不再刷新已卸载的视图。
         }
         catch (Exception ex)
         {
+            DesktopLaunchLog.Write("Workspace startup check failed.", ex);
             PostUi(() =>
             {
                 StartupErrorCell.Value = new StartupErrorInfo(
@@ -336,26 +348,25 @@ public sealed class AppState
 
     public async Task EnterWorkspaceAsync(bool fromInit)
     {
-        var config = await _runtime.Initialization.GetAppConfigAsync(CancellationToken.None);
-        var settings = await _runtime.Settings.GetSettingsAsync(CancellationToken.None);
-        var layout = await _runtime.Phase15Settings.GetLayoutSettingsAsync(CancellationToken.None);
-        var novels = await _runtime.Novels.GetNovelsAsync(CancellationToken.None);
+        var snapshot = await WorkspaceSnapshot.LoadAsync(_runtime) ?? throw new Novelist.Core.App.AppNotInitializedException();
+        EnterWorkspace(snapshot, fromInit);
+    }
 
-        var activeId = settings.LastNovelId;
-        if (novels.Count > 0 && novels.All(n => n.Id != activeId))
-        {
-            activeId = novels[0].Id;
-            await _runtime.Novels.SetActiveNovelAsync(activeId, CancellationToken.None);
-        }
+    private void ApplyWorkspace(WorkspaceSnapshot snapshot)
+    {
+        StartupRecoveryCell.Value = snapshot.Recovery;
+        SidebarWidthCell.Value = Math.Clamp(snapshot.Settings.SidebarWidth, 180, 460);
+        ChatPanelWidthCell.Value = Math.Clamp(snapshot.Settings.ChatPanelWidth, 280, 680);
+        NovelsCell.Value = snapshot.Novels;
+        ActiveNovelIdCell.Value = snapshot.ActiveNovelId;
+        ActivePanelCell.Value = snapshot.ActiveNovelId > 0 ? "chapters" : "novels";
+    }
 
+    private void EnterWorkspace(WorkspaceSnapshot snapshot, bool fromInit)
+    {
         PostUi(() =>
         {
-            StartupRecoveryCell.Value = config.ImportRecovery;
-            SidebarWidthCell.Value = Math.Clamp(layout.SidebarWidth, 180, 460);
-            ChatPanelWidthCell.Value = Math.Clamp(layout.ChatPanelWidth, 280, 680);
-            NovelsCell.Value = novels;
-            ActiveNovelIdCell.Value = activeId;
-            ActivePanelCell.Value = activeId > 0 ? "chapters" : "novels";
+            ApplyWorkspace(snapshot);
             FromInitCell.Value = fromInit;
             if (fromInit)
             {
@@ -365,32 +376,18 @@ public sealed class AppState
             ViewModeCell.Value = RootViewMode.Workspace;
         });
 
-        _ = CheckAutoUpdateAsync();
+        if (snapshot.Settings.UpdateCheckEnabled && !string.IsNullOrWhiteSpace(snapshot.Settings.UpdateCheckEndpointUrl))
+        {
+            _ = CheckAutoUpdateAsync();
+        }
     }
 
     public async Task ReloadAfterDataDirMigrationAsync()
     {
-        var config = await _runtime.Initialization.GetAppConfigAsync(CancellationToken.None);
-        var settings = await _runtime.Settings.GetSettingsAsync(CancellationToken.None);
-        var layout = await _runtime.Phase15Settings.GetLayoutSettingsAsync(CancellationToken.None);
-        var novels = await _runtime.Novels.GetNovelsAsync(CancellationToken.None);
-
-        var activeId = settings.LastNovelId;
-        if (novels.Count == 0)
-        {
-            activeId = 0;
-        }
-        else if (novels.All(n => n.Id != activeId))
-        {
-            activeId = novels[0].Id;
-            await _runtime.Novels.SetActiveNovelAsync(activeId, CancellationToken.None);
-        }
+        var snapshot = await WorkspaceSnapshot.LoadAsync(_runtime) ?? throw new Novelist.Core.App.AppNotInitializedException();
 
         PostUi(() =>
         {
-            StartupRecoveryCell.Value = config.ImportRecovery;
-            SidebarWidthCell.Value = Math.Clamp(layout.SidebarWidth, 180, 460);
-            ChatPanelWidthCell.Value = Math.Clamp(layout.ChatPanelWidth, 280, 680);
             EditorTabsCell.Value = Array.Empty<EditorTabState>();
             ActiveTabIdCell.Value = null;
             ActiveContentCell.Value = string.Empty;
@@ -402,9 +399,7 @@ public sealed class AppState
             ActiveReferenceAnchorIdCell.Value = null;
             SidebarPanelCell.Value = null;
 
-            NovelsCell.Value = novels;
-            ActiveNovelIdCell.Value = activeId;
-            ActivePanelCell.Value = activeId > 0 ? "chapters" : "novels";
+            ApplyWorkspace(snapshot);
 
             ChapterListRefreshVersionCell.Value++;
             LlmModelsVersionCell.Value++;
@@ -525,11 +520,11 @@ public sealed class AppState
         });
     }
 
-    public void OpenDiffTab(string path, string title, string original, string modified, string toolId, string reason)
+    public void OpenDiffTab(string path, string title, string original, string modified, string toolId, string reason, Guid? approvalId = null)
     {
         PostUi(() =>
         {
-            var id = "diff:" + toolId;
+            var id = "diff:" + (approvalId?.ToString() ?? toolId);
             var existing = EditorTabsCell.Value.FirstOrDefault(t => t.Id == id);
             if (existing is not null)
             {
@@ -549,6 +544,7 @@ public sealed class AppState
                 DiffOriginal: original,
                 DiffModified: modified,
                 DiffToolId: toolId,
+                DiffApprovalId: approvalId,
                 DiffReason: reason);
 
             var next = EditorTabsCell.Value.ToList();
@@ -657,18 +653,12 @@ public sealed class AppState
     public void BumpChapterListRefresh() => PostUi(() => ChapterListRefreshVersionCell.Value++);
     public void NotifyLlmModelsChanged() => PostUi(() => LlmModelsVersionCell.Value++);
     public void BumpPlanVersion() => PostUi(() => PlanVersionCell.Value++);
-    public void NotifyToolApprovalResolved(string toolId, bool approved) => PostUi(() => ToolApprovalResolved?.Invoke(toolId, approved));
+    public void NotifyToolApprovalResolved(Guid approvalId, bool approved) => PostUi(() => ToolApprovalResolved?.Invoke(approvalId, approved));
 
     private async Task CheckAutoUpdateAsync()
     {
         try
         {
-            var updateSettings = await _runtime.Phase15Settings.GetUpdateCheckSettingsAsync(CancellationToken.None);
-            if (!updateSettings.Enabled || string.IsNullOrWhiteSpace(updateSettings.EndpointUrl))
-            {
-                return;
-            }
-
             var result = await _runtime.UpdateCheck.CheckForUpdatesAsync(
                 new CheckForUpdatesPayload("update-auto-" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), false),
                 CancellationToken.None);
@@ -681,9 +671,9 @@ public sealed class AppState
                 });
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // 启动自动更新检查不得干扰写作。
+            DesktopLaunchLog.Write("Automatic update check failed.", ex);
         }
     }
 
@@ -787,10 +777,7 @@ public sealed class AppState
         return path;
     }
 
-    private static string ThemePrefPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "Novelist",
-        "ui-theme.json");
+    private string ThemePrefPath { get; }
 
     private void LoadLocalThemePreference()
     {
@@ -811,7 +798,7 @@ public sealed class AppState
         }
     }
 
-    private static void SaveLocalThemePreference(bool isDark)
+    private void SaveLocalThemePreference(bool isDark)
     {
         try
         {
@@ -821,11 +808,11 @@ public sealed class AppState
                 Directory.CreateDirectory(dir);
             }
 
-            File.WriteAllText(ThemePrefPath, JsonSerializer.Serialize(new { dark = isDark }));
+            File.WriteAllText(ThemePrefPath, JsonSerializer.Serialize(new ThemePreference(isDark), DesktopJsonContext.Default.ThemePreference));
         }
-        catch
+        catch (Exception ex)
         {
-            // 主题持久化失败不阻断使用。
+            DesktopLaunchLog.Write("Failed to persist the theme preference.", ex);
         }
     }
 }

@@ -298,7 +298,7 @@ public static class ReferenceAnchorBridgeHandlers
 
         try
         {
-            return JsonSerializer.Deserialize<T>(value.GetRawText(), BridgeJson.SerializerOptions)
+            return BridgePayloadJson.DeserializeObject<T>(value)
                 ?? throw Invalid(argumentName, "Value must not be null.");
         }
         catch (JsonException)
@@ -339,5 +339,5 @@ public static class ReferenceAnchorBridgeHandlers
             new Dictionary<string, string> { [argumentName] = message });
     }
 
-    private readonly record struct TextPreview(string Text, bool Truncated);
+    internal readonly record struct TextPreview(string Text, bool Truncated);
 }

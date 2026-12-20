@@ -9,7 +9,18 @@ public sealed class ChatUiMessage
     public int TurnId { get; set; }
     public string Role { get; set; } = "assistant"; // "user" | "assistant" | "system"
     public string? SystemKind { get; set; } // "compression" | "interrupted"
-    public string Content { get; set; } = string.Empty;
+    private ChoiceParseResult? _parsed;
+    public string Content
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            _parsed = null;
+        }
+    } = string.Empty;
+    public ChoiceParseResult ParsedContent => _parsed ??= ChoiceBlockParser.Parse(Content);
     public string Thinking { get; set; } = string.Empty;
     public string? Error { get; set; }
     public List<ChatToolItem> ToolCalls { get; } = [];
@@ -19,6 +30,7 @@ public sealed class ChatUiMessage
 
 public sealed class ChatToolItem
 {
+    public Guid? ApprovalId { get; set; }
     public string ToolId { get; init; } = string.Empty;
     public string ToolName { get; init; } = string.Empty;
     public string Phase { get; set; } = "executing";
@@ -37,6 +49,7 @@ public sealed class ChatSubagentItem
     public string Thinking { get; set; } = string.Empty;
     public string Content { get; set; } = string.Empty;
     public bool Completed { get; set; }
+    public bool Cancelled { get; set; }
     public string? Error { get; set; }
     public List<ChatToolItem> ToolCalls { get; } = [];
 
@@ -46,6 +59,8 @@ public sealed class ChatSubagentItem
         "review" => "章节审稿人",
         _ => $"子任务 ({SubTaskId})"
     };
+
+    public string Status => Cancelled ? "已停止" : Error is not null ? "失败" : Completed ? "已完成" : "推演中";
 }
 
 /// <summary>
@@ -159,6 +174,18 @@ public static class ChatHistoryReplayer
                         parent.Subagents.Add(sub);
                     }
 
+                    if (m.EventType == "subagent_stopped")
+                    {
+                        sub.Cancelled = true;
+                        sub.Completed = false;
+                        continue;
+                    }
+                    if (m.EventType == "subagent_error")
+                    {
+                        sub.Error = m.Content;
+                        continue;
+                    }
+                    sub.ToolCalls.AddRange(ParseToolDisplays(m.ExtraMetadata));
                     if (!string.IsNullOrWhiteSpace(m.ThinkingContent))
                     {
                         sub.Thinking += m.ThinkingContent;
@@ -219,6 +246,14 @@ public static class ChatHistoryReplayer
         return result;
     }
 
+    internal static string GetApprovalType(IReadOnlyDictionary<string, object?> metadata)
+        => metadata.GetValueOrDefault("approval_type") switch
+        {
+            string type => type,
+            JsonElement { ValueKind: JsonValueKind.String } element => element.GetString() ?? string.Empty,
+            _ => string.Empty
+        };
+
     public static (string ApprovalType, string Detail) ExtractApprovalSummary(IReadOnlyDictionary<string, object?>? metadata)
     {
         if (metadata is null)
@@ -228,9 +263,8 @@ public static class ChatHistoryReplayer
 
         try
         {
-            var json = JsonSerializer.SerializeToElement(metadata);
-            var approvalType = json.TryGetProperty("approval_type", out var tp) ? tp.GetString() ?? string.Empty : string.Empty;
-            if (!json.TryGetProperty("payload", out var payload))
+            var approvalType = GetApprovalType(metadata);
+            if (metadata.GetValueOrDefault("payload") is not JsonElement { ValueKind: JsonValueKind.Object } payload)
             {
                 return (approvalType, string.Empty);
             }
@@ -343,7 +377,7 @@ public static class ChatHistoryReplayer
                 var display = item.TryGetProperty("display_text", out var dt) ? dt.GetString() ?? toolName : toolName;
                 var success = item.TryGetProperty("success", out var sc) && sc.ValueKind is JsonValueKind.True or JsonValueKind.False
                     ? sc.GetBoolean()
-                    : (bool?)true;
+                    : !(item.TryGetProperty("phase", out var phase) && phase.ValueKind == JsonValueKind.String && phase.ValueEquals("failed"));
                 list.Add(new ChatToolItem
                 {
                     ToolId = toolId,

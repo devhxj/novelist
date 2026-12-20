@@ -1,5 +1,6 @@
 @using ArcIcons = AwA.Arc.ArcIcons
 @using AwAUI.Shadcn
+@using Novelist.App.Desktop
 @using Novelist.App.UI.Components.Common
 @using Novelist.App.UI.Localization
 @using Novelist.App.UI.State
@@ -7,7 +8,7 @@
 @using Novelist.Core.App
 
 <div class="flex-1 min-w-0 flex flex-col overflow-hidden bg-background">
-    <!-- 顶部四视图导航（遵循轻量化聚焦方案：总览 / 制作 / 浏览 / 语料包） -->
+    <!-- 语料导航 -->
     <div class="px-5 pt-3.5 pb-2 border-b border-border flex items-center justify-between gap-2 shrink-0">
         <div class="flex items-center gap-1.5">
             <Button Variant="@(ActiveTab == "overview" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => SwitchTab("overview"))">总览</Button>
@@ -32,7 +33,7 @@
     <div class="flex-1 novelist-scroll p-5 flex flex-col gap-4">
         @if (!string.IsNullOrWhiteSpace(ErrorMessage))
         {
-            <ErrorCallout Title="语料操作失败" Message="@ErrorMessage" OnClose="@(() => ErrorMessage = string.Empty)" />
+            <ErrorCallout Title="语料操作失败" Message="@ErrorMessage" DiagnosticText="@SplitDiagnostic" OnClose="@(() => { ErrorMessage = string.Empty; SplitDiagnostic = string.Empty; })" />
         }
 
         @if (ActiveTab == "overview")
@@ -92,10 +93,13 @@
                             <span class="text-xs text-muted-foreground">统一管线：1. 切分预览与确认 → 2. 后台 L1 材料化（完成后自动衔接 L2 观察/标本/机理） → 3. 复核候选</span>
                         </div>
                         <div class="flex items-center gap-1.5 shrink-0">
-                            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="Busy" OnClick="AnalyzeSplit">自动识别切分</Button>
-                            @if (SplitProfile is not null)
+                            @if (SplitProfile is { Status: ReferenceChapterSplitProfileStates.Validated })
                             {
                                 <Button Size="ButtonSize.Xs" Disabled="Busy" OnClick="ConfirmAndEnqueue">确认并开始材料化</Button>
+                            }
+                            else if (SplitProfile is { Status: ReferenceChapterSplitProfileStates.Confirmed } confirmed && MatStatus?.SplitProfileId != confirmed.SplitProfileId)
+                            {
+                                <Button Size="ButtonSize.Xs" Disabled="Busy" OnClick="ConfirmAndEnqueue">开始材料化</Button>
                             }
                             @if (MatStatus is not null && MatStatus.Status is ReferenceMaterializationRunStates.Failed or ReferenceMaterializationRunStates.Cancelled)
                             {
@@ -108,26 +112,59 @@
                         </div>
                     </div>
 
-                    <!-- 手动章节分隔模板预览（W2-04） -->
                     <div class="flex items-center gap-2">
-                        <AwAUI.Shadcn.Input
-                            Class="flex-1"
-                            Placeholder="手动章节分隔模板（例如：第{num}章 或 ## {title}）"
-                            Value="@ManualDelimiterTemplate"
-                            ValueChanged="@(v => ManualDelimiterTemplate = v)" />
-                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="@(Busy || string.IsNullOrWhiteSpace(ManualDelimiterTemplate))" OnClick="PreviewManualSplit">预览切分</Button>
+                        @if (!string.IsNullOrEmpty(SplitProgress))
+                        {
+                            <span class="flex-1 text-xs text-primary">@SplitProgress</span>
+                            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" OnClick="@(_ => CancelSplit())">取消拆章</Button>
+                        }
+                        else
+                        {
+                            @if (ResumeInfo is { } resume)
+                            {
+                                <Button Size="ButtonSize.Sm" Disabled="Busy" OnClick="AnalyzeSplit">继续拆章（@resume.Completed/@resume.Total 段）</Button>
+                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="Busy" OnClick="RestartSplit">重新分析</Button>
+                            }
+                            else
+                            {
+                                <Button Size="ButtonSize.Sm" Disabled="Busy" OnClick="AnalyzeSplit">全书拆章</Button>
+                            }
+                            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="Busy" OnClick="RequestAgySplit">外部 agy…</Button>
+                        }
                     </div>
+                    @if (ResumeInfo is { } previous && string.IsNullOrEmpty(SplitProgress))
+                    {
+                        <span class="text-xs text-muted-foreground">上次使用 @previous.Model 。原文、模型或推理配置变化时将从头分析。重新分析会清除分段进度，保留已生成的预览。</span>
+                    }
+                    <span class="text-xs text-muted-foreground">全书拆章会分段向当前模型发送带行号的原文片段，可能多次调用。确认前仅生成预览。</span>
 
                     @if (SplitProfile is { } sp)
                     {
                         <div class="rounded-lg bg-background border border-border p-3 text-xs flex flex-col gap-1">
                             <span class="font-medium text-foreground">章节切分方案：@sp.ChapterCount 章（状态：@NovelistDisplayLabels.SplitProfileState(sp.Status)，模式：@NovelistDisplayLabels.SplitMode(sp.SplitMode)）</span>
-                            <span class="text-muted-foreground">分隔模板：@sp.DelimiterTemplate</span>
+                            @if (sp.SplitMode is ReferenceChapterSplitModes.Agent or ReferenceChapterSplitModes.Agy)
+                            {
+                                <span class="text-muted-foreground">@sp.ModelProvider / @sp.ModelId · 按原文标题行定位</span>
+                            }
                             @if (sp.Boundaries.Count > 0)
                             {
-                                <span class="text-muted-foreground truncate">
-                                    预览首章：@string.Join(" / ", sp.Boundaries.Take(3).Select(c => c.Title))
-                                </span>
+                                <div class="flex items-center gap-1">
+                                    <span class="text-muted-foreground">章节预览</span>
+                                    @if (sp.Boundaries.Count > PreviewPageSize)
+                                    {
+                                        <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" Disabled="@(PreviewPage <= 1)" OnClick="@(_ => PreviewPage = 1)">首页</Button>
+                                        <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" Disabled="@(PreviewPage <= 1)" OnClick="@(_ => PreviewPage--)">上一页</Button>
+                                        <span class="text-muted-foreground">@PreviewPage / @PreviewPages</span>
+                                        <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" Disabled="@(PreviewPage >= PreviewPages)" OnClick="@(_ => PreviewPage++)">下一页</Button>
+                                        <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" Disabled="@(PreviewPage >= PreviewPages)" OnClick="@(_ => PreviewPage = PreviewPages)">末页</Button>
+                                    }
+                                </div>
+                                <div class="novelist-scroll flex flex-col gap-1" style="max-height: 144px;">
+                                    @foreach (var chapter in sp.Boundaries.Skip((PreviewPage - 1) * PreviewPageSize).Take(PreviewPageSize))
+                                    {
+                                        <span @key="chapter.ChapterIndex" class="text-foreground truncate">@chapter.ChapterIndex · @chapter.Title · @(chapter.ContentEnd - chapter.ContentStart) 字符</span>
+                                    }
+                                </div>
                             }
                         </div>
                     }
@@ -304,6 +341,9 @@
 
 @code {
     private const int ChapterProgressPageSize = 10;
+    private const int PreviewPageSize = 20;
+    [State] private int _previewPage = 1;
+    private int PreviewPages => Math.Max(1, ((SplitProfile?.Boundaries.Count ?? 0) + PreviewPageSize - 1) / PreviewPageSize);
     private const int CandidatePageSize = 20;
     private const int BrowsePageSize = 20;
 
@@ -315,7 +355,14 @@
     [State] private string _liveStageNotice = string.Empty;
     [State] private ReferenceCorpusAssetTotalsPayload? _assetTotals;
     [State] private ReferenceChapterSplitProfilePayload? _splitProfile;
-    [State] private string _manualDelimiterTemplate = string.Empty;
+    [State] private ChapterIndexResumeInfo? _resumeInfo;
+    [State] private string _splitProgress = string.Empty;
+    [State] private string _splitDiagnostic = string.Empty;
+    private CancellationTokenSource? _splitCancellation;
+    private Guid _splitRequest;
+    private long _workspaceVersion;
+    private long _overviewVersion;
+    private bool _unmounted;
     [State] private ReferenceMaterializationStatusPayload? _matStatus;
     [State] private IReadOnlyList<ReferenceMaterializationChapterProgressPayload> _chapterProgressItems = Array.Empty<ReferenceMaterializationChapterProgressPayload>();
     [State] private int _chapterProgressPage = 1;
@@ -344,15 +391,21 @@
     protected override void OnMount()
     {
         base.OnMount();
-        _subs.Add(App.ActiveNovelIdCell.Subscribe(_ => RefreshAll()));
+        _unmounted = false;
+        _subs.Add(App.ActiveNovelIdCell.Subscribe(id => { OnActiveAnchorChanged(); _ = LoadOverviewAsync(); }));
         _subs.Add(App.ReferenceRefreshKeyCell.Subscribe(_ => RefreshAll()));
         _subs.Add(App.ActiveReferenceAnchorIdCell.Subscribe(_ => OnActiveAnchorChanged()));
         _subs.Add(App.Runtime.Events.Subscribe("corpus:materialization_progress", HandleMaterializationProgress));
+        _subs.Add(App.Runtime.Events.Subscribe<ReferenceChapterSplitProgress>(
+            ReferenceChapterSplitProgress.EventName, OnSplitProgress));
         RefreshAll();
     }
 
     protected override void OnUnmount()
     {
+        _unmounted = true;
+        _workspaceVersion++;
+        _splitCancellation?.Cancel();
         foreach (var sub in _subs)
         {
             sub.Dispose();
@@ -363,9 +416,15 @@
 
     private void OnActiveAnchorChanged()
     {
+        _workspaceVersion++;
+        CancelSplit();
         App.PostUi(() =>
         {
             SplitProfile = null;
+            ResumeInfo = null;
+            PreviewPage = 1;
+            SplitDiagnostic = string.Empty;
+            ErrorMessage = string.Empty;
             MatStatus = null;
             LiveStageNotice = string.Empty;
             ChapterProgressItems = Array.Empty<ReferenceMaterializationChapterProgressPayload>();
@@ -432,7 +491,7 @@
         else if (tab == "browse") _ = LoadBrowseMaterialsAsync(resetPage: true);
     }
 
-    private void OpenAnchorWorkspace(long anchorId)
+    internal void OpenAnchorWorkspace(long anchorId)
     {
         App.ActiveReferenceAnchorIdCell.Value = anchorId;
         ActiveTab = "workspace";
@@ -449,12 +508,16 @@
     private async Task LoadOverviewAsync()
     {
         var novelId = _currentNovelId;
+        var app = App;
+        var version = ++_overviewVersion;
+        bool Current() => !_unmounted && version == _overviewVersion && novelId == _currentNovelId;
         try
         {
-            var anchors = await App.Runtime.ReferenceAnchors.GetAnchorsAsync(novelId, CancellationToken.None);
-            var totals = await App.Runtime.ReferenceCorpusAnalysis.GetAssetTotalsAsync(new GetReferenceCorpusAssetTotalsPayload(novelId), CancellationToken.None);
-            App.PostUi(() =>
+            var anchors = await app.Runtime.ReferenceAnchors.GetAnchorsAsync(novelId, CancellationToken.None);
+            var totals = await app.Runtime.ReferenceCorpusAnalysis.GetAssetTotalsAsync(new GetReferenceCorpusAssetTotalsPayload(novelId), CancellationToken.None);
+            app.PostUi(() =>
             {
+                if (!Current()) return;
                 App.ReferenceAnchorsCell.Value = anchors;
                 if (anchors.Count == 0)
                 {
@@ -467,7 +530,7 @@
                 AssetTotals = totals;
             });
         }
-        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+        catch (Exception ex) { app.PostUi(() => { if (Current()) ErrorMessage = ex.Message; }); }
     }
 
     private async void AddReferenceBook(PointerEvent _)
@@ -521,25 +584,32 @@
         var novelId = _currentNovelId;
         var anchor = ActiveAnchor;
         if (anchor is null) return;
+        var version = ++_workspaceVersion;
+        bool Current() => !_unmounted && version == _workspaceVersion && novelId == _currentNovelId &&
+            anchor.AnchorId == ActiveAnchor?.AnchorId;
         try
         {
             // W2-04：重新进入制作页自动恢复最新切分方案
             var latestSplit = await App.Runtime.ReferenceMaterialization.GetLatestChapterSplitProfileAsync(
                 new GetLatestReferenceChapterSplitProfilePayload(novelId, anchor.AnchorId),
                 CancellationToken.None);
+            var resume = await App.Runtime.ChapterIndex.GetResumeInfoAsync(novelId, anchor.AnchorId, CancellationToken.None);
             var status = await App.Runtime.ReferenceMaterialization.GetMaterializationStatusAsync(
                 new GetReferenceMaterializationStatusPayload(novelId, anchor.AnchorId),
                 CancellationToken.None);
             App.PostUi(() =>
             {
-                SplitProfile = latestSplit;
-                if (latestSplit is not null && string.IsNullOrWhiteSpace(ManualDelimiterTemplate))
+                if (!Current()) return;
+                if (_splitCancellation is null)
                 {
-                    ManualDelimiterTemplate = latestSplit.DelimiterTemplate;
+                    if (SplitProfile?.SplitProfileId != latestSplit?.SplitProfileId) PreviewPage = 1;
+                    SplitProfile = latestSplit;
+                    ResumeInfo = resume;
                 }
                 MatStatus = status;
             });
 
+            if (!Current()) return;
             if (status is not null)
             {
                 await LoadChapterProgressCoreAsync(novelId, anchor.AnchorId, status.RunId, ChapterProgressPage);
@@ -549,6 +619,7 @@
             {
                 App.PostUi(() =>
                 {
+                    if (!Current()) return;
                     ChapterProgressItems = Array.Empty<ReferenceMaterializationChapterProgressPayload>();
                     ChapterProgressTotal = 0;
                     ChapterProgressTotalPages = 1;
@@ -558,7 +629,7 @@
                 });
             }
         }
-        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+        catch (Exception ex) { App.PostUi(() => { if (Current()) ErrorMessage = ex.Message; }); }
     }
 
     private void LoadChapterProgressPage(int page)
@@ -617,73 +688,143 @@
         catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
     }
 
-    private async void AnalyzeSplit(PointerEvent _)
+    private async void AnalyzeSplit(PointerEvent _) => await RunSplitAsync(ReferenceChapterSplitModes.Agent);
+    private async void RestartSplit(PointerEvent _) => await RunSplitAsync(ReferenceChapterSplitModes.Agent, restart: true);
+
+    private void RequestAgySplit(PointerEvent e) => RequestAgySplit();
+
+    internal void RequestAgySplit()
     {
         var anchor = ActiveAnchor;
         if (anchor is null || Busy) return;
         var novelId = _currentNovelId;
-        Busy = true;
-        try
-        {
-            var sp = await App.Runtime.ReferenceMaterialization.AnalyzeChapterSplitAsync(
-                new AnalyzeReferenceChapterSplitPayload(novelId, anchor.AnchorId),
-                CancellationToken.None);
-            App.PostUi(() =>
+        App.RequestConfirm("交给外部 agy 拆章",
+            $"允许本机 agy 使用其默认模型分段处理《{anchor.Title}》的带行号原文片段？内容可能发送至外部服务并产生费用。仅通过标准输入发送片段，不提供原文件路径。",
+            () =>
             {
-                SplitProfile = sp;
-                ManualDelimiterTemplate = sp.DelimiterTemplate;
-                App.Toasts.Success($"识别到 {sp.ChapterCount} 章切分");
-            });
-        }
-        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
-        finally { App.PostUi(() => Busy = false); }
+                // Release the modal immediately so progress and cancellation stay accessible.
+                if (!_unmounted && _currentNovelId == novelId && ActiveAnchor?.AnchorId == anchor.AnchorId &&
+                    ActiveAnchor.SourceFileHash == anchor.SourceFileHash)
+                    _ = RunSplitAsync(ReferenceChapterSplitModes.Agy);
+                return Task.CompletedTask;
+            },
+            confirmLabel: "允许本次拆章", isDestructive: false);
     }
 
-    private async void PreviewManualSplit(PointerEvent _)
+    private void OnSplitProgress(ReferenceChapterSplitProgress progress)
+    {
+        if (_unmounted || progress.RequestId != _splitRequest || progress.NovelId != _currentNovelId ||
+            progress.AnchorId != ActiveAnchor?.AnchorId || _splitCancellation is not { IsCancellationRequested: false }) return;
+        SplitProgress = $"{progress.Stage} · 已处理 {progress.ThroughLine} / {progress.TotalLines} 行 · {progress.HeadingCount} 个标题";
+    }
+
+    private void CancelSplit()
+    {
+        if (_splitCancellation is null) return;
+        _splitCancellation.Cancel();
+        SplitProgress = "正在取消拆章…";
+    }
+
+    private async Task RunSplitAsync(string mode, bool restart = false)
     {
         var anchor = ActiveAnchor;
-        if (anchor is null || Busy || string.IsNullOrWhiteSpace(ManualDelimiterTemplate)) return;
+        if (_unmounted || anchor is null || Busy) return;
         var novelId = _currentNovelId;
+        var app = App;
+        var runtime = app.Runtime;
+        var request = new ReferenceChapterIndexRequest(novelId, anchor.AnchorId, Guid.NewGuid(), mode, anchor.SourceFileHash, restart);
+        var cancel = new CancellationTokenSource();
+        _splitCancellation = cancel;
+        _splitRequest = request.RequestId;
+        _workspaceVersion++;
         Busy = true;
+        ErrorMessage = "";
+        SplitProgress = "正在读取原文…";
+        SplitDiagnostic = "";
+        ReferenceChapterSplitProfilePayload? preview = null;
+        string? error = null;
+        var diagnostic = "";
         try
         {
-            var sp = await App.Runtime.ReferenceMaterialization.PreviewChapterSplitAsync(
-                new PreviewReferenceChapterSplitPayload(novelId, anchor.AnchorId, ManualDelimiterTemplate.Trim()),
-                CancellationToken.None);
-            App.PostUi(() =>
+            preview = await Task.Run(async () =>
+                await runtime.ChapterIndex.AnalyzeBookAsync(request, cancel.Token), cancel.Token);
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+        {
+            // Leave the existing preview intact. The finally block clears the progress bar.
+            return;
+        }
+        catch (Exception ex)
+        {
+            diagnostic = $"Chapter indexing failed ({mode}, {request.RequestId}, {ex.GetType().Name}).";
+            DesktopLaunchLog.Write(diagnostic);
+            error = ex switch
             {
-                SplitProfile = sp;
-                App.Toasts.Success($"手动模板预览命中 {sp.ChapterCount} 章");
+                ReferenceMaterializationException { ErrorCode: ReferenceMaterializationErrorCodes.LlmRequestFailed } =>
+                    "模型请求失败，请检查服务商配置和连接。",
+                ReferenceMaterializationException { ErrorCode: ReferenceMaterializationErrorCodes.ChapterSplitOutputInvalid } =>
+                    "章节索引无效，请检查是否缺少标题或正文，再重新拆章。",
+                ReferenceMaterializationException => ex.Message,
+                ArgumentException => "拆章失败，请检查原文中的标题和正文。",
+                _ => "未能完成拆章，请检查原文是否变化以及所选模型是否可用。"
+            };
+        }
+        finally
+        {
+            app.PostUi(() =>
+            {
+                var cancelled = cancel.IsCancellationRequested;
+                cancel.Dispose();
+                if (_splitRequest != request.RequestId) return;
+                _splitCancellation = null;
+                if (_unmounted) return;
+                SplitProgress = "";
+                Busy = false;
+                if (mode == ReferenceChapterSplitModes.Agent || cancelled)
+                    _ = LoadWorkspaceDetailsAsync();
+                if (cancelled || novelId != _currentNovelId || ActiveAnchor?.AnchorId != anchor.AnchorId) return;
+                if (error is not null) { SplitDiagnostic = diagnostic; ErrorMessage = error; return; }
+                if (preview is null) return;
+                _workspaceVersion++;
+                PreviewPage = 1;
+                SplitProfile = preview;
+                if (mode == ReferenceChapterSplitModes.Agent) ResumeInfo = null;
+                app.Toasts.Success($"识别到 {preview.ChapterCount} 章，请核对预览");
             });
         }
-        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
-        finally { App.PostUi(() => Busy = false); }
     }
 
     private async void ConfirmAndEnqueue(PointerEvent _)
     {
         var anchor = ActiveAnchor;
-        if (anchor is null || SplitProfile is null || Busy) return;
+        if (anchor is null || SplitProfile is not { } profile || profile.AnchorId != anchor.AnchorId || Busy) return;
         var novelId = _currentNovelId;
+        var app = App;
+        bool Current() => !_unmounted && novelId == _currentNovelId && anchor.AnchorId == ActiveAnchor?.AnchorId;
         Busy = true;
         try
         {
-            await App.Runtime.ReferenceMaterialization.ConfirmChapterSplitAsync(
-                new ConfirmReferenceChapterSplitPayload(novelId, anchor.AnchorId, SplitProfile.SplitProfileId),
-                CancellationToken.None);
-            var st = await App.Runtime.ReferenceMaterialization.EnqueueMaterializationAsync(
-                new EnqueueReferenceMaterializationPayload(novelId, anchor.AnchorId, SplitProfile.SplitProfileId),
-                CancellationToken.None);
-            App.PostUi(() =>
+            if (profile.Status != ReferenceChapterSplitProfileStates.Confirmed)
             {
+                var confirmed = await app.Runtime.ReferenceMaterialization.ConfirmChapterSplitAsync(
+                    new ConfirmReferenceChapterSplitPayload(novelId, anchor.AnchorId, profile.SplitProfileId),
+                    CancellationToken.None);
+                app.PostUi(() => { if (Current()) SplitProfile = confirmed; });
+            }
+            var st = await app.Runtime.ReferenceMaterialization.EnqueueMaterializationAsync(
+                new EnqueueReferenceMaterializationPayload(novelId, anchor.AnchorId, profile.SplitProfileId),
+                CancellationToken.None);
+            app.PostUi(() =>
+            {
+                if (!Current()) return;
                 MatStatus = st;
                 LiveStageNotice = "已入队后台材料化，完成后将自动衔接 L2 观察与标本分析。";
                 App.Toasts.Success("已入队后台材料化");
             });
-            await LoadWorkspaceDetailsAsync();
+            if (Current()) await LoadWorkspaceDetailsAsync();
         }
-        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
-        finally { App.PostUi(() => Busy = false); }
+        catch (Exception ex) { app.PostUi(() => { if (Current()) ErrorMessage = ex.Message; }); }
+        finally { app.PostUi(() => { if (!_unmounted) Busy = false; }); }
     }
 
     private async void RetryMat(PointerEvent _)

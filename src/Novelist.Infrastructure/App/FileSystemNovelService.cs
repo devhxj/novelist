@@ -12,11 +12,6 @@ public sealed class FileSystemNovelService : INovelService
     private const int MaxDescriptionLength = 10_000;
     private const string CoverFileName = "cover.jpg";
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true
-    };
-
     private readonly AppInitializationOptions _options;
     private readonly IAppSettingsService _settings;
     private readonly IVersionControlService _versionControl;
@@ -302,7 +297,7 @@ public sealed class FileSystemNovelService : INovelService
         }
 
         await using var stream = File.OpenRead(path);
-        var store = await JsonSerializer.DeserializeAsync<NovelStoreDocument>(stream, JsonOptions, cancellationToken)
+        var store = await JsonSerializer.DeserializeAsync(stream, FileSystemJsonContext.Default.NovelStore, cancellationToken)
             ?? throw new InvalidOperationException("Novel store is empty or malformed.");
 
         ValidateStore(store);
@@ -321,7 +316,7 @@ public sealed class FileSystemNovelService : INovelService
         {
             await using (var stream = File.Create(tempPath))
             {
-                await JsonSerializer.SerializeAsync(stream, store, JsonOptions, cancellationToken);
+                await JsonSerializer.SerializeAsync(stream, store, FileSystemJsonContext.Default.NovelStore, cancellationToken);
             }
 
             File.Move(tempPath, path, overwrite: true);
@@ -589,7 +584,7 @@ public sealed class FileSystemNovelService : INovelService
         }
     }
 
-    private sealed class NovelStoreDocument
+    internal sealed class NovelStoreDocument
     {
         [JsonPropertyName("version")]
         public int Version { get; set; } = 1;

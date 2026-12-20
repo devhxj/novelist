@@ -16,7 +16,6 @@ public sealed class SqliteReferenceAdvancedMaterialService : IReferenceAdvancedM
         DefaultSortBy: "created_at",
         StableTieBreakers: ["material_id"]);
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly IReferenceCorpusDatabasePathResolver _pathResolver;
 
@@ -281,7 +280,7 @@ public sealed class SqliteReferenceAdvancedMaterialService : IReferenceAdvancedM
 
         try
         {
-            return JsonSerializer.Deserialize<List<EvidenceRef>>(evidenceJson, JsonOptions) ?? [];
+            return SqliteJson.Deserialize<List<EvidenceRef>>(evidenceJson) ?? [];
         }
         catch (JsonException)
         {
@@ -438,7 +437,7 @@ public sealed class SqliteReferenceAdvancedMaterialService : IReferenceAdvancedM
         return connection;
     }
 
-    private sealed record EvidenceRef(
+    internal sealed record EvidenceRef(
         [property: JsonPropertyName("node_id")] string NodeId,
         [property: JsonPropertyName("material_id")] string? MaterialId,
         [property: JsonPropertyName("start_offset")] int StartOffset,

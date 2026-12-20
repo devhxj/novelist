@@ -76,12 +76,14 @@ public sealed class StandardChatCompletionClientTokenLimitTests
         using var schema = JsonDocument.Parse("""{"type":"object","properties":{}}""");
         var request = CreateRequest(640) with
         {
+            AllowParallelToolCalls = false,
             Tools = [new ChatToolDefinition("submit_result", "Submit a result.", schema.RootElement.Clone(), Strict: true)]
         };
 
         await DrainAsync(client.StreamChatAsync(request, CancellationToken.None));
 
         using var payload = JsonDocument.Parse(Assert.Single(handler.Bodies));
+        Assert.False(payload.RootElement.GetProperty("parallel_tool_calls").GetBoolean());
         var tool = payload.RootElement.GetProperty("tools")[0];
         var strict = responsesEndpoint
             ? tool.GetProperty("strict").GetBoolean()

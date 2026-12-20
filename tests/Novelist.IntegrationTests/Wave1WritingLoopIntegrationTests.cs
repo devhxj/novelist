@@ -21,9 +21,23 @@ namespace Novelist.IntegrationTests;
 /// 覆盖 choices 访谈选项解析、章节细纲 outlines/NNN.md 单一真值与覆盖度/无重复推进、
 /// ApprovalMode 真实执行语义、历史会话完整回放与 Subagent 隔离，以及无头 UI 渲染。
 /// </summary>
+[Collection("AwAUI desktop")]
 public sealed class Wave1WritingLoopIntegrationTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "novelist-wave1-" + Guid.NewGuid().ToString("N"));
+
+    [Fact]
+    public void ChatMarkdownReusesParsedChoicesOnlyUntilTheContentChanges()
+    {
+        var message = new ChatUiMessage { Content = "第一段" };
+        var parsed = message.ParsedContent;
+        message.Thinking = "继续";
+        Assert.Same(parsed, message.ParsedContent);
+        message.Content += "\n```choices\n{\"options\":[\"出发\",\"等待\"]}\n```";
+        Assert.NotSame(parsed, message.ParsedContent);
+        Assert.Equal(["出发", "等待"], message.ParsedContent.Options);
+        Assert.Equal("第一段", message.ParsedContent.CleanMarkdown);
+    }
 
     [Fact]
     public void ChoiceBlockParserExtractsValidChoicesAndFallsBackSafelyOnInvalidJson()
@@ -83,7 +97,7 @@ public sealed class Wave1WritingLoopIntegrationTests : IDisposable
         {
             new(1, "s1", 1, "user", "帮我细化第一章", null, 10, null, 1, true, true, null, "main", null, now),
             new(2, "s1", 1, "system", "", null, 0, corpusMeta, 1, false, true, "corpus_usage", "main", null, now),
-            new(3, "s1", 1, "assistant", "前文记忆检查：主角尚未拿到钥匙", "子思考", 20, null, 1, false, true, null, "memory", "sub-mem-1", now),
+            new(3, "s1", 1, "assistant", "前文记忆检查：主角尚未拿到钥匙", "子思考", 20, toolMeta, 1, false, true, null, "memory", "sub-mem-1", now),
             new(4, "s1", 1, "assistant", "这是细化后的方案", "主思考", 30, toolMeta, 1, true, true, null, "main", null, now),
             new(5, "s1", 2, "system", "已压缩历史上下文", null, 0, null, 2, false, true, "compression", "main", null, now),
             new(6, "s1", 3, "system", "", null, 0, null, 2, false, true, "user_stopped", "main", null, now)
@@ -104,6 +118,7 @@ public sealed class Wave1WritingLoopIntegrationTests : IDisposable
         var sub = Assert.Single(assistant.Subagents);
         Assert.Equal("memory", sub.AgentType);
         Assert.Equal("记忆检索员", sub.DisplayTitle);
+        Assert.Equal("读取第1章", Assert.Single(sub.ToolCalls).DisplayText);
         Assert.Contains("主角尚未拿到钥匙", sub.Content);
 
         Assert.Equal("compression", replayed[2].SystemKind);
@@ -112,7 +127,7 @@ public sealed class Wave1WritingLoopIntegrationTests : IDisposable
         var (delType, delDetail) = ChatHistoryReplayer.ExtractApprovalSummary(new Dictionary<string, object?>
         {
             ["approval_type"] = "delete",
-            ["payload"] = new { table = "characters", id = 7, deleted = "林岚" }
+            ["payload"] = System.Text.Json.JsonSerializer.SerializeToElement(new { table = "characters", id = 7, deleted = "林岚" })
         });
         Assert.Equal("delete", delType);
         Assert.Contains("角色", delDetail);
@@ -228,12 +243,13 @@ public sealed class Wave1WritingLoopIntegrationTests : IDisposable
         var chapter = await runtime.Chapters.CreateChapterAsync(new CreateChapterPayload(novel.Id, "第一章"), CancellationToken.None);
         await runtime.Chapters.SaveContentAsync(new SaveContentPayload(novel.Id, "outlines/001.md", "- 节拍一：雨夜敲门\n- 节拍二：发现旧信"), CancellationToken.None);
 
-        var state = new AppState(runtime);
+        var state = HeadlessAppState.Create(runtime);
         state.ActiveNovelIdCell.Value = novel.Id;
         await state.OpenFileTabAsync(chapter.FilePath, "第1章", initialViewMode: "outline");
         state.OpenDiffTab("outlines/001.md", "第1章细纲差异", "- 节拍一：雨夜敲门", "- 节拍一：雨夜敲门\n- 节拍二：发现旧信", "tool-diff-1", "补充第二拍");
 
         var platform = new HeadlessPlatform();
+        Reactive.DefaultDispatcher = platform.Dispatcher;
         using var builder = AwAppBuilder.Create()
             .UsePlatform(platform)
             .UseSoftwareRenderer()
@@ -242,10 +258,11 @@ public sealed class Wave1WritingLoopIntegrationTests : IDisposable
             .UseInlineFormatting()
             .UseWindowOptions(new WindowOptions { Title = "Wave1 Writing Loop", Size = new Size(1280, 800) });
 
+        var chat = new ChatPanel { Width = 380 };
         var layout = new Div
         {
             Style = "display: flex; flex-direction: row; width: 100%; height: 100%;",
-            Children = { new ContentPanel(), new ChatPanel { Width = 380 } }
+            Children = { new ContentPanel(), chat }
         };
         var root = Context.Provide(runtime, Context.Provide(state, layout));
         using var host = builder.CreateHost(root);
@@ -256,6 +273,17 @@ public sealed class Wave1WritingLoopIntegrationTests : IDisposable
         using var diffShot = host.CaptureSnapshot(1.0f);
         Assert.NotNull(diffShot);
         Assert.Equal(1280, diffShot.Width);
+
+        var child = new ChatSubagentItem { SubTaskId = "call-1", AgentType = "review", Content = "**核对** 角色动机", Completed = true };
+        child.ToolCalls.Add(new ChatToolItem { ToolId = "read-1", ToolName = "read", DisplayText = "读取第1章", Phase = "completed", Success = true });
+        var reply = new ChatUiMessage { Id = "answer", Content = "审阅完成" };
+        reply.Subagents.Add(child);
+        chat.ApplyHistory(new("history", novel.Id, "审稿", "model", "", 1, 1, null, "", ""), [reply]);
+        chat.ToggleSubagent("answer:call-1");
+        host.RunFrame();
+        using var reviewShot = host.CaptureSnapshot(1.0f);
+        Assert.NotNull(reviewShot);
+        Assert.Equal(1280, reviewShot.Width);
 
         // 切回章节细纲编辑视图再渲染一帧
         state.CloseTab("diff:tool-diff-1");

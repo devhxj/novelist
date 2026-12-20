@@ -26,11 +26,6 @@ public sealed class FileSystemAppSettingsService : IPhase15AppSettingsService
     private const int MaxEndpointUrlLength = 2048;
     private const int MaxAvatarBytes = 5 * 1024 * 1024;
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true
-    };
-
     private readonly AppInitializationOptions _options;
     private readonly SemaphoreSlim _mutex = new(1, 1);
 
@@ -311,7 +306,7 @@ public sealed class FileSystemAppSettingsService : IPhase15AppSettingsService
         }
 
         await using var stream = File.OpenRead(path);
-        var settings = await JsonSerializer.DeserializeAsync<AppSettingsPayload>(stream, JsonOptions, cancellationToken);
+        var settings = await JsonSerializer.DeserializeAsync(stream, FileSystemJsonContext.Default.AppSettings, cancellationToken);
         return Validate(settings ?? DefaultSettings());
     }
 
@@ -325,7 +320,7 @@ public sealed class FileSystemAppSettingsService : IPhase15AppSettingsService
         {
             await using (var stream = File.Create(tempPath))
             {
-                await JsonSerializer.SerializeAsync(stream, settings, JsonOptions, cancellationToken);
+                await JsonSerializer.SerializeAsync(stream, settings, FileSystemJsonContext.Default.AppSettings, cancellationToken);
             }
 
             File.Move(tempPath, path, overwrite: true);

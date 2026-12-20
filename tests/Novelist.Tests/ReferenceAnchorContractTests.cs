@@ -1325,8 +1325,6 @@ public sealed class ReferenceAnchorContractTests
             "GetReferenceMaterialTagReviewQueue",
             "GetReferenceSourceSegmentDetail",
             "GetReferenceSourceProcessingDetail",
-            "AnalyzeReferenceChapterSplit",
-            "PreviewReferenceChapterSplit",
             "ConfirmReferenceChapterSplit",
             "EnqueueReferenceMaterialization",
             "GetReferenceMaterializationStatus",

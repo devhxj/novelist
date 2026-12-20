@@ -354,7 +354,8 @@
     {
         var novelId = App.ActiveNovelIdCell.Value;
         if (novelId <= 0 || string.IsNullOrWhiteSpace(FormName) || Saving) return;
-        var tagsJson = JsonSerializer.Serialize(FormTagsText.Split([',', '，'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        var tags = FormTagsText.Split([',', '，'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var tagsJson = JsonSerializer.Serialize(tags, DesktopJsonContext.Default.StringArray);
         long? parentId = FormParentLocationId > 0 ? FormParentLocationId : null;
         Saving = true;
         try
@@ -434,7 +435,7 @@
     private static IReadOnlyList<string> ParseTags(string? json)
     {
         if (string.IsNullOrWhiteSpace(json)) return Array.Empty<string>();
-        try { return JsonSerializer.Deserialize<string[]>(json) ?? Array.Empty<string>(); }
+        try { return JsonSerializer.Deserialize(json, DesktopJsonContext.Default.StringArray) ?? Array.Empty<string>(); }
         catch { return Array.Empty<string>(); }
     }
 }

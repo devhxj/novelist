@@ -15,10 +15,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateAnchorAsync(options, chapterCount: 12);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, FixtureHeadingLines(12));
         var store = new SqliteReferenceMaterializationRunStore(new ReferenceCorpusDatabasePathResolver(options));
 
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
@@ -46,14 +44,48 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task ProfileUpgradeKeepsConfirmedRunAndChapterProgressLinked()
+    {
+        var options = CreateOptions();
+        var anchor = await CreateAnchorAsync(options, chapterCount: 2);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 5);
+        var service = new SqliteReferenceMaterializationService(options);
+        await service.ConfirmChapterSplitAsync(new(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId), default);
+        var store = new SqliteReferenceMaterializationRunStore(new ReferenceCorpusDatabasePathResolver(options));
+        var run = await store.CreateAsync(CreateSeed(anchor.AnchorId, profile.SplitProfileId), default);
+        var before = await store.ListChapterProgressAsync(run.RunId, 1, 20, default);
+
+        await using (var connection = await OpenConnectionAsync(options))
+        {
+            await using var sql = connection.CreateCommand();
+            sql.CommandText = """
+                ALTER TABLE reference_chapter_split_profiles ADD COLUMN pattern_kind TEXT NOT NULL DEFAULT '';
+                ALTER TABLE reference_chapter_split_profiles ADD COLUMN delimiter_template TEXT NOT NULL DEFAULT '';
+                UPDATE reference_chapter_split_profiles SET split_mode = 'manual';
+                """;
+            await sql.ExecuteNonQueryAsync();
+        }
+
+        var saved = await service.GetLatestChapterSplitProfileAsync(new(anchor.NovelId, anchor.AnchorId), default);
+        Assert.NotNull(saved);
+        Assert.Equal(ReferenceChapterSplitProfileStates.Confirmed, saved.Status);
+        Assert.Equal(profile.Boundaries, saved.Boundaries);
+        var restored = await store.GetAsync(run.RunId, default);
+        Assert.NotNull(restored);
+        Assert.Equal(saved.SplitProfileId, restored.SplitProfileId);
+        Assert.Equal(run.Status, restored.Status);
+        var after = await store.ListChapterProgressAsync(run.RunId, 1, 20, default);
+        Assert.Equal(2, after.Total);
+        Assert.Equal(before.Items, after.Items);
+    }
+
+    [Fact]
     public async Task CreateRunFreezesBatchesAtTheConcurrentBatchSize()
     {
         var options = CreateOptions();
         var anchor = await CreateAnchorAsync(options, chapterCount: 2);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 5);
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -72,10 +104,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateAnchorAsync(options, chapterCount: 2);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 5);
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -97,10 +127,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateAnchorAsync(options, chapterCount: 2);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 5);
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -125,10 +153,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateAnchorAsync(options, chapterCount: 2);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 5);
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -170,10 +196,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateAnchorAsync(options, chapterCount: 2);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 5);
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -199,10 +223,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateAnchorAsync(options, chapterCount: 2);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 5);
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -297,10 +319,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateAnchorAsync(options, chapterCount: 2);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 5);
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -334,10 +354,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
         var options = CreateOptions();
         // 6 章跨 2 批（批大小 5）：保留"整批都有完整向量才推进下一批"的多批推进语义。
         var anchor = await CreateAnchorAsync(options, chapterCount: 6);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, FixtureHeadingLines(6));
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -391,10 +409,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateAnchorAsync(options, chapterCount: 2);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 5);
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -452,7 +468,7 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
         });
         Assert.Contains(library, row => row.FunctionTag.Length > 0 || row.TechniqueTag.Length > 0);
         Assert.Equal(status?.GenerationId, await ReadActiveGenerationAsync(options, anchor.AnchorId));
-        var materializationService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
+        var materializationService = new SqliteReferenceMaterializationService(options);
         var listed = await materializationService.ListActiveMaterialsAsync(
             new ListActiveReferenceMaterializationMaterialsPayload(anchor.NovelId, anchor.AnchorId, 1, 20),
             CancellationToken.None);
@@ -474,10 +490,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
             options,
             chapterCount: 2,
             sourceOverride: "# 第一章\n\n嗯。\n\n# 第二章\n\n他点头。\n");
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 5);
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -525,10 +539,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateAnchorAsync(options, chapterCount: 2);
-        var materialization = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await materialization.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var materialization = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 5);
         await materialization.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -744,7 +756,7 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
         var options = CreateOptions();
         var (anchor, status, vec) = await CreateCompletedGenerationAsync(options);
         await SetQualifierVersionAsync(options, status.RunId, "material-qualifier-v1");
-        var service = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
+        var service = new SqliteReferenceMaterializationService(options);
         var search = new SqliteReferenceMaterializationSemanticSearch(
             options,
             new ReferenceCorpusDatabasePathResolver(options),
@@ -769,10 +781,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateAnchorAsync(options, chapterCount: 6);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, FixtureHeadingLines(6));
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -808,10 +818,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
             options,
             chapterCount: 2,
             sourceOverride: "# 第一章\n\n" + new string('叙', 1_201) + "\n\n# 第二章\n\n正常正文。\n");
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 5);
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -837,10 +845,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateRegisteredSourceAnchorAsync(options);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "第{number}章 {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 4);
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -849,7 +855,7 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
         var preflight = new RecordingPreflight(new ReferenceMaterializationModelPreflightResult(
             new ReferenceMaterializationModelIdentityPayload("llm", "model"),
             new ReferenceMaterializationModelIdentityPayload("embedding", "model", 8)));
-        var service = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer(), modelPreflight: preflight);
+        var service = new SqliteReferenceMaterializationService(options, modelPreflight: preflight);
         var run = await service.EnqueueMaterializationAsync(
             new EnqueueReferenceMaterializationPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -920,10 +926,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateRegisteredSourceAnchorAsync(options);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "第{number}章 {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 4);
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -932,7 +936,7 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
         var preflight = new RecordingPreflight(new ReferenceMaterializationModelPreflightResult(
             new ReferenceMaterializationModelIdentityPayload("llm", "model"),
             new ReferenceMaterializationModelIdentityPayload("embedding", "model", 8)));
-        var service = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer(), modelPreflight: preflight);
+        var service = new SqliteReferenceMaterializationService(options, modelPreflight: preflight);
         var run = await service.EnqueueMaterializationAsync(
             new EnqueueReferenceMaterializationPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -1200,10 +1204,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
         var preflight = new RecordingPreflight(new ReferenceMaterializationModelPreflightResult(
             new ReferenceMaterializationModelIdentityPayload("llm", "model"),
             new ReferenceMaterializationModelIdentityPayload("embedding", "model", 8)));
-        var service = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer(), modelPreflight: preflight);
-        var profile = await service.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "第{number}章 {title}"),
-            CancellationToken.None);
+        var service = new SqliteReferenceMaterializationService(options, modelPreflight: preflight);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 4);
         await service.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -1335,10 +1337,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateAnchorAsync(options, chapterCount: 2);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 5);
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -1385,10 +1385,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateAnchorAsync(options, chapterCount: 6);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, FixtureHeadingLines(6));
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -1444,10 +1442,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateAnchorAsync(options, chapterCount: 6);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, FixtureHeadingLines(6));
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -1486,10 +1482,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateAnchorAsync(options, chapterCount: 6);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, FixtureHeadingLines(6));
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -1520,10 +1514,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateAnchorAsync(options, chapterCount: 12);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, FixtureHeadingLines(12));
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -1555,10 +1547,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateAnchorAsync(options, chapterCount: 12);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, FixtureHeadingLines(12));
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -1580,10 +1570,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateAnchorAsync(options, chapterCount: 2);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 5);
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -1602,10 +1590,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateAnchorAsync(options, chapterCount: 2);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 5);
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -1643,10 +1629,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
         var preflight = new RecordingPreflight(new ReferenceMaterializationModelPreflightResult(
             new ReferenceMaterializationModelIdentityPayload("provider", "model"),
             new ReferenceMaterializationModelIdentityPayload("embedding-provider", "embedding-model", 8)));
-        var service = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer(), modelPreflight: preflight);
-        var profile = await service.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var service = new SqliteReferenceMaterializationService(options, modelPreflight: preflight);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, FixtureHeadingLines(6));
         await service.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -1688,10 +1672,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
             options,
             chapterCount: 2,
             sourceOverride: $"# 第一章\n\n{repeated}\n\n# 第二章\n\n她终于说出了真相。\n");
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 5 + repeated.Count(c => c == '\n'));
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -1725,10 +1707,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
             options,
             chapterCount: 2,
             sourceOverride: $"# 第一章\n\n{repeated}\n\n# 第二章\n\n她终于说出了真相。\n");
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 5 + repeated.Count(c => c == '\n'));
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -1753,10 +1733,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
             options,
             chapterCount: 2,
             sourceOverride: $"# 第一章\n\n{repeated}\n\n# 第二章\n\n她终于说出了真相。\n");
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 5 + repeated.Count(c => c == '\n'));
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -1788,10 +1766,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateRegisteredSourceAnchorAsync(options);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "第{number}章 {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 4);
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -1800,7 +1776,7 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
         var preflight = new RecordingPreflight(new ReferenceMaterializationModelPreflightResult(
             new ReferenceMaterializationModelIdentityPayload("llm", "model"),
             new ReferenceMaterializationModelIdentityPayload("embedding", "model", 8)));
-        var service = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer(), modelPreflight: preflight);
+        var service = new SqliteReferenceMaterializationService(options, modelPreflight: preflight);
         var run = await service.EnqueueMaterializationAsync(
             new EnqueueReferenceMaterializationPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -1861,10 +1837,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateRegisteredSourceAnchorAsync(options);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "第{number}章 {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 4);
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -1873,7 +1847,7 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
         var preflight = new RecordingPreflight(new ReferenceMaterializationModelPreflightResult(
             new ReferenceMaterializationModelIdentityPayload("llm", "model"),
             new ReferenceMaterializationModelIdentityPayload("embedding", "model", 8)));
-        var service = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer(), modelPreflight: preflight);
+        var service = new SqliteReferenceMaterializationService(options, modelPreflight: preflight);
         var run = await service.EnqueueMaterializationAsync(
             new EnqueueReferenceMaterializationPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -1933,10 +1907,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateRegisteredSourceAnchorAsync(options);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "第{number}章 {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 4);
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -1945,7 +1917,7 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
         var preflight = new RecordingPreflight(new ReferenceMaterializationModelPreflightResult(
             new ReferenceMaterializationModelIdentityPayload("llm", "model"),
             new ReferenceMaterializationModelIdentityPayload("embedding", "model", 8)));
-        var service = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer(), modelPreflight: preflight);
+        var service = new SqliteReferenceMaterializationService(options, modelPreflight: preflight);
 
         // 旧 profile 的孤儿节点在再次入队时被尽力清理（不被候选证据引用即删）。
         var databasePath = Path.Combine(options.DefaultDataDirectory, "reference-anchor", "index.sqlite");
@@ -2015,10 +1987,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateRegisteredSourceAnchorAsync(options);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "第{number}章 {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 4);
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -2027,7 +1997,7 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
         var preflight = new RecordingPreflight(new ReferenceMaterializationModelPreflightResult(
             new ReferenceMaterializationModelIdentityPayload("llm", "model"),
             new ReferenceMaterializationModelIdentityPayload("embedding", "model", 8)));
-        var service = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer(), modelPreflight: preflight);
+        var service = new SqliteReferenceMaterializationService(options, modelPreflight: preflight);
         var run = await service.EnqueueMaterializationAsync(
             new EnqueueReferenceMaterializationPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -2108,10 +2078,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateRegisteredSourceAnchorAsync(options);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "第{number}章 {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 4);
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -2120,7 +2088,7 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
         var preflight = new RecordingPreflight(new ReferenceMaterializationModelPreflightResult(
             new ReferenceMaterializationModelIdentityPayload("llm", "model"),
             new ReferenceMaterializationModelIdentityPayload("embedding", "model", 8)));
-        var service = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer(), modelPreflight: preflight);
+        var service = new SqliteReferenceMaterializationService(options, modelPreflight: preflight);
         var run = await service.EnqueueMaterializationAsync(
             new EnqueueReferenceMaterializationPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -2154,10 +2122,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateRegisteredSourceAnchorAsync(options);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "第{number}章 {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 4);
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -2166,7 +2132,7 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
         var preflight = new RecordingPreflight(new ReferenceMaterializationModelPreflightResult(
             new ReferenceMaterializationModelIdentityPayload("llm", "model"),
             new ReferenceMaterializationModelIdentityPayload("embedding", "model", 8)));
-        var service = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer(), modelPreflight: preflight);
+        var service = new SqliteReferenceMaterializationService(options, modelPreflight: preflight);
         var run = await service.EnqueueMaterializationAsync(
             new EnqueueReferenceMaterializationPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -2233,10 +2199,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     {
         var options = CreateOptions();
         var anchor = await CreateRegisteredSourceAnchorAsync(options);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "第{number}章 {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 4);
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -2245,7 +2209,7 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
         var preflight = new RecordingPreflight(new ReferenceMaterializationModelPreflightResult(
             new ReferenceMaterializationModelIdentityPayload("llm", "model"),
             new ReferenceMaterializationModelIdentityPayload("embedding", "model", 8)));
-        var service = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer(), modelPreflight: preflight);
+        var service = new SqliteReferenceMaterializationService(options, modelPreflight: preflight);
         var run = await service.EnqueueMaterializationAsync(
             new EnqueueReferenceMaterializationPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -2344,6 +2308,10 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
             CancellationToken.None);
     }
 
+    // Each generated chapter occupies four lines, starting with its heading.
+    private static int[] FixtureHeadingLines(int count) =>
+        Enumerable.Range(0, count).Select(i => 1 + i * 4).ToArray();
+
     private async ValueTask<ReferenceAnchorPayload> CreateAnchorAsync(
         AppInitializationOptions options,
         int chapterCount,
@@ -2370,10 +2338,8 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
         string? sourceOverride = null)
     {
         var anchor = await CreateAnchorAsync(options, chapterCount: 2, sourceOverride);
-        var splitService = new SqliteReferenceMaterializationService(options, new EmptyChapterSplitAnalyzer());
-        var profile = await splitService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, "# {title}"),
-            CancellationToken.None);
+        var splitService = new SqliteReferenceMaterializationService(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 5);
         await splitService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -2711,16 +2677,6 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
             DefaultDataDirectory = Path.Combine(_root, "data"),
             EnableLegacyMigration = false
         };
-    }
-
-    private sealed class EmptyChapterSplitAnalyzer : Novelist.Core.App.IReferenceChapterSplitAnalyzer
-    {
-        public ValueTask<Novelist.Core.App.ReferenceChapterSplitModelResult> AnalyzeAsync(
-            Novelist.Core.App.ReferenceChapterSplitModelRequest input,
-            CancellationToken cancellationToken)
-        {
-            return ValueTask.FromResult(Novelist.Core.App.ReferenceChapterSplitModelResult.Empty);
-        }
     }
 
     private sealed class FailFirstCorpusDatabasePathResolver(IReferenceCorpusDatabasePathResolver inner)

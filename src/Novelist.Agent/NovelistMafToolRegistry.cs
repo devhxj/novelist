@@ -17,7 +17,7 @@ public sealed partial class NovelistMafToolRegistry
 {
     private static readonly JsonSerializerOptions DefaultSerializerOptions = new(JsonSerializerDefaults.Web)
     {
-        TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
+        TypeInfoResolver = AgentJsonContext.Default,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
     };
 
@@ -73,7 +73,7 @@ public sealed partial class NovelistMafToolRegistry
         _chapterContent = chapterContent;
         _approvals = approvals;
         _events = events ?? new NullBridgeEventSink();
-        _subagents = subagents;
+        _subagents = subagents is null ? null : new MafSubagentWorkflow(subagents);
         _preferences = preferences;
         _world = world;
         _planning = planning;
@@ -138,7 +138,7 @@ public sealed partial class NovelistMafToolRegistry
 
         return new JsonSerializerOptions(options)
         {
-            TypeInfoResolver = new DefaultJsonTypeInfoResolver()
+            TypeInfoResolver = AgentJsonContext.Default
         };
     }
 
@@ -444,7 +444,7 @@ public sealed partial class NovelistMafToolRegistry
                     ["change_type"] = changeType,
                     ["reason"] = reason ?? string.Empty
                 },
-                BridgeJson.SerializerOptions);
+                (JsonTypeInfo<Dictionary<string, object?>>)_serializerOptions.GetTypeInfo(typeof(Dictionary<string, object?>)));
 
             var approval = await _approvals.RequestApprovalAsync(
                 new ToolApprovalRequestPayload(
@@ -486,7 +486,7 @@ public sealed partial class NovelistMafToolRegistry
 
             await _events.EmitAsync(
                 "file:changed",
-                new { novel_id = _context.NovelId, path = normalizedPath },
+                new FileChangedEventPayload(_context.NovelId, normalizedPath),
                 cancellationToken);
 
             return new EditFileToolResult(
@@ -548,6 +548,7 @@ public sealed partial class NovelistMafToolRegistry
             Agent 类型：
             - memory：记忆检索分析员。可以搜索故事记忆、读取章节/大纲/状态文档，将分散的信息整合为连贯报告。
             - review：章节审稿人。可以读取章节内容、检索故事记忆，逐项检查角色一致性、情节逻辑、伏笔管理、读者认知和弧线推进，输出审稿意见。
+            - memory_review：仅在作者要求先查跨章记忆再审稿时使用。顺序执行记忆检索和审稿，将检索证据交给审稿人，返回最终审稿报告。会产生两次子任务的模型费用。
 
             instruction 应清晰描述任务目标和期望输出。
             """;
@@ -583,13 +584,15 @@ public sealed partial class NovelistMafToolRegistry
                 {
                     Name = ToolName,
                     Description = ToolDescription,
+                    // Keep the sequence until the executor has read it. It is intentionally absent from model JSON.
+                    MarshalResult = static (result, _, _) => ValueTask.FromResult(result),
                     SerializerOptions = _serializerOptions
                 });
         }
 
         [Description(ToolDescription)]
         private ValueTask<SubagentRunResult> RunSubagentAsync(
-            [Description("子 Agent 类型：memory / review")]
+            [Description("子 Agent 类型：memory / review / memory_review")]
             string agent_type,
             [Description("给子 Agent 的任务指令，描述需要完成的具体工作")]
             string instruction,
@@ -626,7 +629,7 @@ public sealed partial class NovelistMafToolRegistry
         }
     }
 
-    private sealed record ReadFileToolResult(
+    internal sealed record ReadFileToolResult(
         [property: JsonPropertyName("path")] string Path,
         [property: JsonPropertyName("display")] string Display,
         [property: JsonPropertyName("content")] string Content,
@@ -637,7 +640,7 @@ public sealed partial class NovelistMafToolRegistry
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
         bool Truncated);
 
-    private sealed record EditFileToolResult(
+    internal sealed record EditFileToolResult(
         [property: JsonPropertyName("path")] string Path,
         [property: JsonPropertyName("change_type")] string ChangeType,
         [property: JsonPropertyName("approved")] bool Approved,
@@ -683,8 +686,8 @@ public sealed partial class NovelistMafToolRegistry
         var normalized = (agentType ?? string.Empty).Trim();
         return normalized switch
         {
-            "memory" or "review" => normalized,
-            _ => throw new ArgumentException("agent_type 必须是 memory 或 review。", nameof(agentType))
+            "memory" or "review" or "memory_review" => normalized,
+            _ => throw new ArgumentException("agent_type 必须是 memory、review 或 memory_review。", nameof(agentType))
         };
     }
 

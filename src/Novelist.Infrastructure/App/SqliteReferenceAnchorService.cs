@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using Novelist.Contracts.App;
@@ -43,7 +44,6 @@ public sealed partial class SqliteReferenceAnchorService : IReferenceAnchorServi
     private static readonly Regex WindowsPathPattern = new(@"[A-Za-z]:[\\/](?:[^\\/:*?""<>|\r\n]+[\\/])*[^\\/:*?""<>|\r\n]*", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex UnixPathPattern = new(@"(?<![\w])/(?:Users|home|var|tmp|private|Volumes|mnt|opt|etc|root)/[^\s:'""]+", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex SensitiveFieldPattern = new(@"(?i)\b(source_text|prompt|candidate_text|api_key|authorization|password|token)\b\s*[:=]\s*[^\r\n;]+", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly JsonSerializerOptions JsonOptions = BridgeJson.SerializerOptions;
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> ImportIdentityLocks = new(StringComparer.Ordinal);
     private static readonly string[] DialogueMarkers = ["“", "”", "「", "」", "『", "』", "\"", "说：", "道：", "问：", "答："];
     private static readonly string[] SensoryMarkers = ["雨", "风", "雪", "光", "声", "呼吸", "气味", "冷", "热", "疼", "黑", "亮"];
@@ -2532,7 +2532,7 @@ public sealed partial class SqliteReferenceAnchorService : IReferenceAnchorServi
             : ValidateAllowedText(input.SourceTrust, nameof(input.SourceTrust), AllowedSourceTrustLevels);
         var userTagsJson = input.UserTags is null
             ? null
-            : JsonSerializer.Serialize(NormalizeUserTags(input.UserTags), JsonOptions);
+            : SqliteJson.Serialize(NormalizeUserTags(input.UserTags));
         var now = DateTimeOffset.UtcNow;
 
         await _mutex.WaitAsync(cancellationToken);
@@ -2610,7 +2610,7 @@ public sealed partial class SqliteReferenceAnchorService : IReferenceAnchorServi
             : ValidateAllowedText(input.SourceTrust, nameof(input.SourceTrust), AllowedSourceTrustLevels);
         var userTagsJson = input.UserTags is null
             ? null
-            : JsonSerializer.Serialize(NormalizeUserTags(input.UserTags), JsonOptions);
+            : SqliteJson.Serialize(NormalizeUserTags(input.UserTags));
         var now = DateTimeOffset.UtcNow;
 
         await _mutex.WaitAsync(cancellationToken);
@@ -2735,7 +2735,7 @@ public sealed partial class SqliteReferenceAnchorService : IReferenceAnchorServi
             command.Parameters.AddWithValue("$license_status", licenseStatus);
             command.Parameters.AddWithValue("$corpus_visibility", visibility);
             command.Parameters.AddWithValue("$source_trust", sourceTrust);
-            command.Parameters.AddWithValue("$user_tags_json", JsonSerializer.Serialize(userTags, JsonOptions));
+            command.Parameters.AddWithValue("$user_tags_json", SqliteJson.Serialize(userTags));
             command.Parameters.AddWithValue("$updated_at", FormatTimestamp(now));
             var affected = await command.ExecuteNonQueryAsync(cancellationToken);
             if (affected == 0)
@@ -2805,7 +2805,7 @@ public sealed partial class SqliteReferenceAnchorService : IReferenceAnchorServi
         command.Parameters.AddWithValue("$updated_at", FormatTimestamp(now));
         command.Parameters.AddWithValue("$corpus_visibility", visibility);
         command.Parameters.AddWithValue("$source_trust", sourceTrust);
-        command.Parameters.AddWithValue("$user_tags_json", JsonSerializer.Serialize(userTags, JsonOptions));
+        command.Parameters.AddWithValue("$user_tags_json", SqliteJson.Serialize(userTags));
         var anchorId = (long)(await command.ExecuteScalarAsync(cancellationToken)
             ?? throw new InvalidOperationException("SQLite did not return a reference anchor id."));
         var payloadNovelId = novelId ?? WorkspaceCorpusNovelId;
@@ -3852,15 +3852,13 @@ CancellationToken cancellationToken)
                     ValueText: rhythm.Label,
                     ValueNum: rhythm.CharCount,
                     ValueBool: null,
-                    ValueJson: JsonSerializer.Serialize(
-                        new
-                        {
-                            feature_key = "length_band",
-                            label = rhythm.Label,
-                            char_count = rhythm.CharCount,
-                            cadence = rhythm.Cadence
-                        },
-                        JsonOptions),
+                    ValueJson: new JsonObject
+                    {
+                        ["feature_key"] = "length_band",
+                        ["label"] = rhythm.Label,
+                        ["char_count"] = rhythm.CharCount,
+                        ["cadence"] = rhythm.Cadence
+                    }.ToJsonString(),
                     Intensity: null,
                     Confidence: 0.95,
                     EvidenceStart: 0,
@@ -3890,9 +3888,12 @@ CancellationToken cancellationToken)
                         ValueText: string.Join(",", sensory.Select(item => item.Sense)),
                         ValueNum: null,
                         ValueBool: null,
-                        ValueJson: JsonSerializer.Serialize(
-                            sensory.Select(item => new { sense = item.Sense, intensity = item.Intensity }),
-                            JsonOptions),
+                        ValueJson: new JsonArray(
+                            sensory.Select(item => (JsonNode)new JsonObject
+                            {
+                                ["sense"] = item.Sense,
+                                ["intensity"] = item.Intensity
+                            }).ToArray()).ToJsonString(),
                         Intensity: sensory.Max(item => item.Intensity),
                         Confidence: 0.72,
                         EvidenceStart: 0,
@@ -3932,17 +3933,15 @@ CancellationToken cancellationToken)
                         ValueText: emotionObservation.Surface,
                         ValueNum: null,
                         ValueBool: null,
-                        ValueJson: JsonSerializer.Serialize(
-                            new
-                            {
-                                feature_key = "emotion_state",
-                                surface = emotionObservation.Surface,
-                                subtext = emotionObservation.Subtext,
-                                direction = emotionObservation.Direction,
-                                mode = emotionObservation.Mode,
-                                deterministic_marker = emotion
-                            },
-                            JsonOptions),
+                        ValueJson: new JsonObject
+                        {
+                            ["feature_key"] = "emotion_state",
+                            ["surface"] = emotionObservation.Surface,
+                            ["subtext"] = emotionObservation.Subtext,
+                            ["direction"] = emotionObservation.Direction,
+                            ["mode"] = emotionObservation.Mode,
+                            ["deterministic_marker"] = emotion
+                        }.ToJsonString(),
                         Intensity: emotionObservation.Intensity,
                         Confidence: 0.68,
                         EvidenceStart: 0,
@@ -5510,7 +5509,7 @@ CancellationToken cancellationToken)
         command.Parameters.AddWithValue("$candidate_id", feedback.CandidateId);
         command.Parameters.AddWithValue("$blueprint_id", feedback.BlueprintId);
         command.Parameters.AddWithValue("$beat_id", feedback.BeatId);
-        command.Parameters.AddWithValue("$feedback_tags_json", JsonSerializer.Serialize(feedback.FeedbackTags, JsonOptions));
+        command.Parameters.AddWithValue("$feedback_tags_json", SqliteJson.Serialize(feedback.FeedbackTags));
         command.Parameters.AddWithValue("$note", feedback.Note);
         command.Parameters.AddWithValue("$edited_text_hash", feedback.EditedTextHash);
         command.Parameters.AddWithValue("$origin", feedback.Origin);
@@ -7929,7 +7928,7 @@ EndOffset = baseOffset + sentence.EndOffset
                     continue;
                 }
 
-                var score = EmbeddingDistanceScore(result.Distance);
+                var score = Math.Round(result.Relevance(embeddingOptions) * 4, 4);
                 if (score <= 0)
                 {
                     continue;
@@ -7975,16 +7974,6 @@ EndOffset = baseOffset + sentence.EndOffset
         AddScore(components, "confidence", material.FunctionConfidence + material.EmotionConfidence * 0.2 + material.PovConfidence * 0.1);
         AddScore(components, "length", Math.Max(0, 1.0 - material.Text.Length / 500.0));
         return components;
-    }
-
-    private static double EmbeddingDistanceScore(double distance)
-    {
-        if (double.IsNaN(distance) || double.IsInfinity(distance) || distance < 0)
-        {
-            return 0;
-        }
-
-        return Math.Round(Math.Max(0, 4.0 - distance * 4.0), 4);
     }
 
     private static double SearchTagScore(
@@ -8870,12 +8859,12 @@ return value is '。' or '！' or '？' or '!' or '?' or '.';
 
     private static IReadOnlyList<string> ReadStringList(string json)
     {
-        return JsonSerializer.Deserialize<IReadOnlyList<string>>(json, JsonOptions) ?? [];
+        return SqliteJson.Deserialize<IReadOnlyList<string>>(json) ?? [];
     }
 
     private static IReadOnlyList<long> ReadLongList(string json)
     {
-        return JsonSerializer.Deserialize<IReadOnlyList<long>>(json, JsonOptions) ?? [];
+        return SqliteJson.Deserialize<IReadOnlyList<long>>(json) ?? [];
     }
 
     private static IReadOnlyList<string> AddLongParameters(

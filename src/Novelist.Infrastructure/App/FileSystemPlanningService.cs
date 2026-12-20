@@ -21,11 +21,6 @@ public sealed class FileSystemPlanningService : IPlanningService
     private static readonly string[] ArcNodeStatuses = ["pending", "completed", "abandoned"];
     private static readonly string[] ReaderPerspectiveTypes = ["known", "suspense", "misconception"];
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true
-    };
-
     private readonly AppInitializationOptions _options;
     private readonly INovelService _novels;
     private readonly SemaphoreSlim _mutex = new(1, 1);
@@ -842,7 +837,7 @@ public sealed class FileSystemPlanningService : IPlanningService
         }
 
         await using var stream = File.OpenRead(path);
-        var store = await JsonSerializer.DeserializeAsync<PlanningStoreDocument>(stream, JsonOptions, cancellationToken)
+        var store = await JsonSerializer.DeserializeAsync(stream, FileSystemJsonContext.Default.PlanningStore, cancellationToken)
             ?? throw new InvalidOperationException("Planning store is empty or malformed.");
 
         ValidateStore(store);
@@ -863,7 +858,7 @@ public sealed class FileSystemPlanningService : IPlanningService
         {
             await using (var stream = File.Create(tempPath))
             {
-                await JsonSerializer.SerializeAsync(stream, store, JsonOptions, cancellationToken);
+                await JsonSerializer.SerializeAsync(stream, store, FileSystemJsonContext.Default.PlanningStore, cancellationToken);
             }
 
             File.Move(tempPath, path, overwrite: true);
@@ -1140,7 +1135,7 @@ public sealed class FileSystemPlanningService : IPlanningService
         }
     }
 
-    private sealed class PlanningStoreDocument
+    internal sealed class PlanningStoreDocument
     {
         [JsonPropertyName("version")]
         public int Version { get; set; } = 1;

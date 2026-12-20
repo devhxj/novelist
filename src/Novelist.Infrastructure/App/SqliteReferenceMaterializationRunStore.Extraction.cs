@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Novelist.Contracts.App;
 using Novelist.Core.App;
@@ -176,11 +177,12 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
             throw new ArgumentOutOfRangeException(nameof(chapterIndex), "Chapter index must be positive.");
         }
 
-        var planJson = JsonSerializer.Serialize(rounds.Select(round => new
-        {
-            material_types = round.MaterialTypes,
-            focus = round.Focus,
-        }));
+        var planJson = new JsonArray(
+            rounds.Select(round => (JsonNode)new JsonObject
+            {
+                ["material_types"] = SqliteJson.SerializeToNode(round.MaterialTypes),
+                ["focus"] = round.Focus
+            }).ToArray()).ToJsonString();
         // 写入侧 round-trip 校验：序列化结果必须能被读取校验重新接受。_extractor
         // 的实现错误（空趟/类型缺失/重复/legacy 类型）在这里 fail fast，而不是
         // 把坏计划落库、再把垃圾 pass_material_types 发给模型。
@@ -496,7 +498,7 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
                 insert.Parameters.AddWithValue("$confidence", material.Confidence);
                 insert.Parameters.AddWithValue("$scores_json", SerializeScores(material.Scores));
                 insert.Parameters.AddWithValue("$tags_json", SerializeTags(material.Tags));
-                insert.Parameters.AddWithValue("$reason_codes_json", JsonSerializer.Serialize(material.ReasonCodes));
+                insert.Parameters.AddWithValue("$reason_codes_json", SqliteJson.Serialize(material.ReasonCodes));
                 insert.Parameters.AddWithValue("$created_at", FormatTimestamp(DateTimeOffset.UtcNow));
                 await insert.ExecuteNonQueryAsync(cancellationToken);
             }

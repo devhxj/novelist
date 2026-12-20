@@ -22,6 +22,7 @@ using Novelist.Infrastructure.App;
 
 namespace Novelist.IntegrationTests;
 
+[Collection("AwAUI desktop")]
 public sealed class Wave2CorpusPipelineIntegrationTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "novelist-wave2-tests", Guid.NewGuid().ToString("N"));
@@ -57,10 +58,8 @@ public sealed class Wave2CorpusPipelineIntegrationTests : IDisposable
         var listed = await runtime.ReferenceAnchors.GetAnchorsAsync(0, CancellationToken.None);
         Assert.Contains(listed, a => a.AnchorId == anchor.AnchorId && a.Title == "全局雨夜范本");
 
-        // W2-04：手动分隔模板预览 + 离开重进后 GetLatestChapterSplitProfileAsync 自动恢复
-        var preview = await runtime.ReferenceMaterialization.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(0, anchor.AnchorId, "第{number}章 {title}"),
-            CancellationToken.None);
+        // W2-04：全书拆章后重新加载已保存的预览
+        var preview = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 4);
         Assert.Equal(2, preview.ChapterCount);
 
         var restored = await runtime.ReferenceMaterialization.GetLatestChapterSplitProfileAsync(
@@ -113,14 +112,12 @@ public sealed class Wave2CorpusPipelineIntegrationTests : IDisposable
             new ReferenceMaterializationModelIdentityPayload("embedding-provider", "embedding-model", 8)));
         var matService = new SqliteReferenceMaterializationService(
             options,
-            new EmptySplitAnalyzer(),
             resolver,
             modelPreflight: preflight,
-            events: events);
+            events: events,
+            indexAnalyzer: new ChapterIndexFixture(1, 5));
 
-        var profile = await matService.PreviewChapterSplitAsync(
-            new PreviewReferenceChapterSplitPayload(novel.Id, anchor.AnchorId, "第{number}章 {title}"),
-            CancellationToken.None);
+        var profile = await matService.AnalyzeBookAsync(ChapterIndexFixture.Request(anchor), default);
         await matService.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(novel.Id, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -289,7 +286,7 @@ public sealed class Wave2CorpusPipelineIntegrationTests : IDisposable
         var options = CreateOptions();
         await using var runtime = DesktopAppRuntime.Create(options);
         await runtime.Initialization.InitializeAsync(options.DefaultDataDirectory, CancellationToken.None);
-        var appState = new AppState(runtime);
+        var appState = HeadlessAppState.Create(runtime);
 
         var sourcePath = CreateSourceFile("headless-ref.txt", "第1章 开始\n雨声落下来。\n");
         var anchor = await runtime.ReferenceAnchors.RegisterMaterializationSourceAsync(
@@ -310,16 +307,27 @@ public sealed class Wave2CorpusPipelineIntegrationTests : IDisposable
             .UseInlineFormatting()
             .UseWindowOptions(new WindowOptions { Title = "Wave2 Global Corpus", Size = new Size(1080, 720) });
 
+        var corpus = new CorpusAreaView();
         var layout = new Div
         {
             Style = "display: flex; flex-direction: column; width: 100%; height: 100%;",
-            Children = { new CorpusAreaView(), new StatusBar() }
+            Children = { corpus, new StatusBar() }
         };
         var root = Context.Provide(runtime, Context.Provide(appState, layout));
         using var host = builder.CreateHost(root);
         ArcTheme.Attach(host.Root);
         NovelistTheme.Apply(host.Root, isDark: false);
 
+        host.RunFrame();
+
+        corpus.OpenAnchorWorkspace(anchor.AnchorId);
+        host.RunFrame();
+        corpus.RequestAgySplit();
+        var request = Assert.IsType<ConfirmDialogRequest>(appState.ConfirmRequestCell.Value);
+        Assert.Contains(anchor.Title, request.Message);
+        Assert.Contains("agy", request.Message);
+        Assert.False(request.IsDestructive);
+        appState.ConfirmRequestCell.Value = null;
         host.RunFrame();
 
         // 模拟后台广播材料化进度事件 -> StatusBar 计数联动 >0 并在完成后归 0
@@ -381,12 +389,6 @@ public sealed class Wave2CorpusPipelineIntegrationTests : IDisposable
                 Thread.Sleep(40);
             }
         }
-    }
-
-    private sealed class EmptySplitAnalyzer : IReferenceChapterSplitAnalyzer
-    {
-        public ValueTask<ReferenceChapterSplitModelResult> AnalyzeAsync(ReferenceChapterSplitModelRequest input, CancellationToken cancellationToken)
-            => ValueTask.FromResult(new ReferenceChapterSplitModelResult("line", "第{number}章 {title}", 0.9, [0], "provider-a", "model-a"));
     }
 
     private sealed class StaticPreflight(ReferenceMaterializationModelPreflightResult result) : IReferenceMaterializationModelPreflight

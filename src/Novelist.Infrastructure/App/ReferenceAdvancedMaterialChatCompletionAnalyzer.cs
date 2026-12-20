@@ -1,7 +1,5 @@
 using System.Text;
-using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Novelist.Contracts.App;
 using Novelist.Core.App;
 
@@ -15,12 +13,6 @@ public sealed class ReferenceAdvancedMaterialChatCompletionAnalyzer : IReference
     private const int MaxPromptChars = 32 * 1024;
     private const int MaxNodeTextChars = 4 * 1024;
     private const int MaxObservations = 6;
-
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-    };
 
     private readonly IAppSettingsService _settings;
     private readonly IChatCompletionClient _completion;
@@ -102,33 +94,36 @@ public sealed class ReferenceAdvancedMaterialChatCompletionAnalyzer : IReference
     private static string BuildUserPrompt(ReferenceAdvancedMaterialAnalysisInput input)
     {
         var nodeText = Truncate(input.NodeText, MaxNodeTextChars);
-        var json = JsonSerializer.Serialize(BuildPromptPayload(input, nodeText), JsonOptions);
+        var json = AotJson.Serialize(BuildPromptPayload(input, nodeText));
         if (json.Length <= MaxPromptChars)
         {
             return json;
         }
 
         var maxTextChars = Math.Max(0, MaxNodeTextChars - (json.Length - MaxPromptChars));
-        return JsonSerializer.Serialize(BuildPromptPayload(input, Truncate(input.NodeText, maxTextChars)), JsonOptions);
+        return AotJson.Serialize(BuildPromptPayload(input, Truncate(input.NodeText, maxTextChars)));
     }
 
-    private static object BuildPromptPayload(ReferenceAdvancedMaterialAnalysisInput input, string nodeText)
+    private static Dictionary<string, object?> BuildPromptPayload(
+    ReferenceAdvancedMaterialAnalysisInput input,
+    string nodeText)
     {
-        return new
+        return new Dictionary<string, object?>
         {
-            run_id = (string?)null,
-            anchor_id = input.AnchorId,
-            node_id = input.NodeId,
-            node_type = input.NodeType,
-            family = input.Family,
-            node_text = nodeText,
-            max_observations = MaxObservations,
-            vocabulary = ReferenceAdvancedMaterialFeatureVocabulary.ForFamily(input.Family).Select(feature => new
-            {
-                feature_key = feature.FeatureKey,
-                values = feature.Values,
-                description = feature.Description
-            })
+            ["anchor_id"] = input.AnchorId,
+            ["node_id"] = input.NodeId,
+            ["node_type"] = input.NodeType,
+            ["family"] = input.Family,
+            ["node_text"] = nodeText,
+            ["max_observations"] = MaxObservations,
+            ["vocabulary"] = ReferenceAdvancedMaterialFeatureVocabulary.ForFamily(input.Family)
+        .Select(feature => new Dictionary<string, object?>
+        {
+            ["feature_key"] = feature.FeatureKey,
+            ["values"] = feature.Values,
+            ["description"] = feature.Description
+        })
+        .ToArray()
         };
     }
 

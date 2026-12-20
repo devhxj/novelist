@@ -19,9 +19,9 @@ public sealed record ReferenceCorpusTechniqueSpecimenAnalysisInput(
     string NodeText,
  IReadOnlyList<ReferenceCorpusTechniqueObservationEvidence> Observations)
 {
-public int? MaxOutputTokens { get; init; }
+    public int? MaxOutputTokens { get; init; }
 
- public ReferenceCorpusFrozenModelSelection? ModelSelection { get; init; }
+    public ReferenceCorpusFrozenModelSelection? ModelSelection { get; init; }
 }
 
 public sealed record ReferenceCorpusTechniqueObservationEvidence(
@@ -354,7 +354,7 @@ public static class ReferenceCorpusTechniqueSpecimenOutputValidator
                 return false;
             }
 
-            normalized.Add(new JsonObject
+            normalized.AddNode(new JsonObject
             {
                 ["slot_name"] = slotName,
                 ["purpose"] = purpose,
@@ -431,11 +431,11 @@ public static class ReferenceCorpusTechniqueSpecimenOutputValidator
                     return false;
                 }
 
-                normalizedIds.Add(observationId);
+                normalizedIds.AddNode(JsonValue.Create(observationId));
                 allEvidenceIds.Add(observationId);
             }
 
-            normalizedFactors.Add(new JsonObject
+            normalizedFactors.AddNode(new JsonObject
             {
                 ["factor"] = factorText,
                 ["observation_ids"] = normalizedIds,
@@ -705,7 +705,7 @@ public static class ReferenceCorpusTechniqueSpecimenOutputValidator
         var array = new JsonArray();
         foreach (var value in values)
         {
-            array.Add(value);
+            array.AddNode(JsonValue.Create(value));
         }
 
         return array.ToJsonString(JsonOptions);

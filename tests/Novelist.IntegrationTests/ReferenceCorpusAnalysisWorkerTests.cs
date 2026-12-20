@@ -611,7 +611,7 @@ private sealed class RetryAfterFeatureAnalyzer : IReferenceCorpusFeatureFamilyAn
  throw new BridgeRequestException(
  "provider_rate_limited",
  "Rate limited.",
- new { retry_after_seconds = 17 },
+ new Dictionary<string, object?> { ["retry_after_seconds"] = 17 },
 retryable: true);
 }
 

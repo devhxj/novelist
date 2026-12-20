@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Novelist.Contracts.App;
 
@@ -6,7 +7,6 @@ namespace Novelist.Infrastructure.App;
 
 internal sealed class SqliteReferenceCorpusTechniqueVectorMaintenanceScheduler
 {
- private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
  private readonly string _databasePath;
 
  public SqliteReferenceCorpusTechniqueVectorMaintenanceScheduler(string databasePath)
@@ -26,7 +26,7 @@ internal sealed class SqliteReferenceCorpusTechniqueVectorMaintenanceScheduler
  await EnsureSchemaAsync(connection, cancellationToken);
  var scopeKey = ScopeKey(input, providerKey, modelId, dimensions);
  var jobId = "m3-vector-maintenance:" + scopeKey;
- var queryJson = JsonSerializer.Serialize(input.QueryContext, JsonOptions);
+ var queryJson = SqliteJson.Serialize(input.QueryContext);
  await using var command = connection.CreateCommand();
  command.CommandText = """
  INSERT INTO reference_technique_vector_maintenance_jobs
@@ -95,7 +95,7 @@ internal sealed class SqliteReferenceCorpusTechniqueVectorMaintenanceScheduler
  if (await reader.ReadAsync(cancellationToken))
  {
  var job = ReadJob(reader);
- var queryContext = JsonSerializer.Deserialize<ReferenceCorpusQueryContextPayload>(reader.GetString(2), JsonOptions)
+ var queryContext = SqliteJson.Deserialize<ReferenceCorpusQueryContextPayload>(reader.GetString(2))
  ?? throw new InvalidOperationException("Maintenance query context is empty.");
  claimed = new(job, queryContext, reader.IsDBNull(3) ? null : reader.GetString(3));
  }
@@ -181,15 +181,15 @@ internal sealed class SqliteReferenceCorpusTechniqueVectorMaintenanceScheduler
  string modelId,
  int dimensions)
  {
- var json = JsonSerializer.Serialize(new
+ var json = new JsonObject
  {
- input.QueryContext.Scope,
- input.QueryContext.ChapterContext.NovelId,
- node_type = input.NodeType ?? ReferenceCorpusNodeTypes.Sentence,
- providerKey,
- modelId,
- dimensions
- }, JsonOptions);
+  ["scope"] = JsonSerializer.SerializeToNode(input.QueryContext.Scope, SqliteJson.TypeInfo<ReferenceCorpusScopePayload>()),
+ ["novelId"] = input.QueryContext.ChapterContext.NovelId,
+ ["node_type"] = input.NodeType ?? ReferenceCorpusNodeTypes.Sentence,
+ ["providerKey"] = providerKey,
+ ["modelId"] = modelId,
+ ["dimensions"] = dimensions
+ }.ToJsonString();
  return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(json))).ToLowerInvariant();
  }
 

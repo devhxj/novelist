@@ -4,7 +4,7 @@ namespace Novelist.Contracts.App;
 
 // 高级写作素材（L2）：物理落点为统一外壳表 reference_advanced_materials。
 // 三层 × 五类，每书一套；evidence_refs 强制非空，机理层 boundary 必填。
-// 词表冻结（设计文档 docs/reference-anchor-implementation/advanced-materials-plan.md §2.2）。
+// 契约与持久化约定见 docs/architecture/04-data-contracts-and-engineering-standards.md。
 
 public static class ReferenceAdvancedMaterialLayers
 {

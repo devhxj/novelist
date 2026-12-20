@@ -12,7 +12,10 @@ public sealed record ChatInputPayload(
     [property: JsonPropertyName("reasoning_effort")] string ReasoningEffort,
     [property: JsonPropertyName("chapter_number")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    int? ChapterNumber = null);
+    int? ChapterNumber = null)
+{
+    [JsonIgnore] public Guid RequestId { get; init; }
+}
 
 public sealed record ChatCorpusUsageItemPayload(
     [property: JsonPropertyName("material_id")] string MaterialId,
@@ -108,12 +111,23 @@ public sealed record PageRequestPayload(
 
 public sealed class AgentEventPayload
 {
+    [JsonPropertyName("session_id")]
+    public string SessionId { get; init; } = "";
+
+    [JsonPropertyName("approval_id")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ApprovalId { get; init; }
+
     [JsonPropertyName("turn_id")]
     public int TurnId { get; init; }
 
     [JsonPropertyName("sub_task_id")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SubTaskId { get; init; }
+
+    [JsonPropertyName("agent_type")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AgentType { get; init; }
 
     [JsonPropertyName("seq")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

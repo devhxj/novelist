@@ -42,7 +42,7 @@ public static class ReferenceCorpusFeatureFamilies
         Commercial
     ];
 
-    // 场景级 family（轻量化聚焦方案 §4）：scene/trope，分析单位 Scene 节点；
+    // 场景级 family：scene/trope，分析单位 Scene 节点；
     // 枚举词表以内置技能方法论为种子，桥段词表随积累生长（复核选择题归类/命名新桥段）。
     public static IReadOnlyList<string> SceneFamilies { get; } =
     [

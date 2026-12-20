@@ -1,7 +1,6 @@
 using System.Text;
 using System.Text.Json;
 using Novelist.Contracts.App;
-using Novelist.Contracts.Bridge;
 using Novelist.Core.App;
 
 namespace Novelist.Infrastructure.App;
@@ -11,7 +10,6 @@ public sealed class ReferenceStyleChatCompletionLlmAnalyzer : IReferenceStyleLlm
     private const int MaxOutputChars = 64 * 1024;
     private const int MaxPromptChars = 32 * 1024;
     private const int MaxWindowTextChars = 1200;
-    private static readonly JsonSerializerOptions JsonOptions = BridgeJson.SerializerOptions;
 
     private readonly IAppSettingsService _settings;
     private readonly IChatCompletionClient _completion;
@@ -83,47 +81,45 @@ public sealed class ReferenceStyleChatCompletionLlmAnalyzer : IReferenceStyleLlm
 
     private static string BuildUserPrompt(ReferenceStyleLlmAnalysisRequestPayload request)
     {
-        var normalized = new
-        {
-            profile_id = request.ProfileId,
-            schema_version = ReferenceStyleLlmAnalysisSchemaVersions.V1,
-            requested_feature_keys = NormalizeFeatureKeys(request.RequestedFeatureKeys),
-            taxonomy = BuildPromptTaxonomy(request.RequestedFeatureKeys),
-            windows = BuildPromptWindows(request.Windows)
-        };
-        var json = JsonSerializer.Serialize(normalized, JsonOptions);
+        var featureKeys = NormalizeFeatureKeys(request.RequestedFeatureKeys);
+        var taxonomy = BuildPromptTaxonomy(featureKeys);
+        var windows = BuildPromptWindows(request.Windows).ToList();
+
+        var json = JsonSerializer.Serialize(
+            BuildPromptEnvelope(request, featureKeys, taxonomy, windows),
+            ReferenceStyleJsonContext.Default.ReferenceStylePromptEnvelope);
         if (json.Length <= MaxPromptChars)
         {
             return json;
         }
 
-        var windows = new List<object>();
-        foreach (var window in BuildPromptWindows(request.Windows))
+        while (windows.Count > 0)
         {
-            windows.Add(window);
-            var compact = new
+            windows.RemoveAt(windows.Count - 1);
+            var compact = BuildPromptEnvelope(request, featureKeys, taxonomy, windows);
+            if (JsonSerializer.Serialize(compact, ReferenceStyleJsonContext.Default.ReferenceStylePromptEnvelope).Length <= MaxPromptChars)
             {
-                profile_id = request.ProfileId,
-                schema_version = ReferenceStyleLlmAnalysisSchemaVersions.V1,
-                requested_feature_keys = NormalizeFeatureKeys(request.RequestedFeatureKeys),
-                taxonomy = BuildPromptTaxonomy(request.RequestedFeatureKeys),
-                windows
-            };
-            if (JsonSerializer.Serialize(compact, JsonOptions).Length > MaxPromptChars)
-            {
-                windows.RemoveAt(windows.Count - 1);
                 break;
             }
         }
 
-        return JsonSerializer.Serialize(new
-        {
-            profile_id = request.ProfileId,
-            schema_version = ReferenceStyleLlmAnalysisSchemaVersions.V1,
-            requested_feature_keys = NormalizeFeatureKeys(request.RequestedFeatureKeys),
-            taxonomy = BuildPromptTaxonomy(request.RequestedFeatureKeys),
-            windows
-        }, JsonOptions);
+        return JsonSerializer.Serialize(
+            BuildPromptEnvelope(request, featureKeys, taxonomy, windows),
+            ReferenceStyleJsonContext.Default.ReferenceStylePromptEnvelope);
+    }
+
+    private static ReferenceStylePromptEnvelope BuildPromptEnvelope(
+        ReferenceStyleLlmAnalysisRequestPayload request,
+        IReadOnlyList<string> featureKeys,
+        IReadOnlyList<ReferenceStylePromptTaxonomyEntry> taxonomy,
+        IReadOnlyList<ReferenceStylePromptWindow> windows)
+    {
+        return new ReferenceStylePromptEnvelope(
+            request.ProfileId,
+            ReferenceStyleLlmAnalysisSchemaVersions.V1,
+            featureKeys,
+            taxonomy,
+            windows);
     }
 
     private static IReadOnlyList<string> NormalizeFeatureKeys(IReadOnlyList<string>? featureKeys)
@@ -136,25 +132,23 @@ public sealed class ReferenceStyleChatCompletionLlmAnalyzer : IReferenceStyleLlm
             .ToArray();
     }
 
-    private static IReadOnlyList<object> BuildPromptTaxonomy(IReadOnlyList<string>? featureKeys)
+    private static IReadOnlyList<ReferenceStylePromptTaxonomyEntry> BuildPromptTaxonomy(IReadOnlyList<string> featureKeys)
     {
-        return NormalizeFeatureKeys(featureKeys)
+        return featureKeys
             .Where(ReferenceStyleTaxonomy.IsSupportedFeatureKey)
             .Select(featureKey =>
             {
                 var feature = ReferenceStyleTaxonomy.GetFeature(featureKey);
-                return new
-                {
-                    feature_key = feature.FeatureKey,
-                    description = feature.Description,
-                    allowed_labels = feature.Labels,
-                    compatible_beat_duties = feature.CompatibleBeatDuties
-                };
+                return new ReferenceStylePromptTaxonomyEntry(
+                    feature.FeatureKey,
+                    feature.Description,
+                    feature.Labels,
+                    feature.CompatibleBeatDuties);
             })
             .ToArray();
     }
 
-    private static IReadOnlyList<object> BuildPromptWindows(IReadOnlyList<ReferenceStyleAnalysisWindowPayload>? windows)
+    private static IReadOnlyList<ReferenceStylePromptWindow> BuildPromptWindows(IReadOnlyList<ReferenceStyleAnalysisWindowPayload>? windows)
     {
         return (windows ?? [])
             .Where(window => window.AnchorId > 0 &&
@@ -162,17 +156,15 @@ public sealed class ReferenceStyleChatCompletionLlmAnalyzer : IReferenceStyleLlm
                 !string.IsNullOrWhiteSpace(window.SourceSegmentId) &&
                 !string.IsNullOrWhiteSpace(window.TextHash) &&
                 window.EndOffset > window.StartOffset)
-            .Select(window => new
-            {
-                window_id = window.WindowId.Trim(),
-                anchor_id = window.AnchorId,
-                source_segment_id = window.SourceSegmentId.Trim(),
-                material_id = string.IsNullOrWhiteSpace(window.MaterialId) ? null : window.MaterialId.Trim(),
-                start_offset = window.StartOffset,
-                end_offset = window.EndOffset,
-                text_hash = window.TextHash.Trim(),
-                text = TruncateWindowText(window.Text)
-            })
+            .Select(window => new ReferenceStylePromptWindow(
+                window.WindowId.Trim(),
+                window.AnchorId,
+                window.SourceSegmentId.Trim(),
+                string.IsNullOrWhiteSpace(window.MaterialId) ? null : window.MaterialId.Trim(),
+                window.StartOffset,
+                window.EndOffset,
+                window.TextHash.Trim(),
+                TruncateWindowText(window.Text)))
             .ToArray();
     }
 

@@ -4,14 +4,13 @@ using AwAUI.Desktop;
 using AwAUI.DevTools;
 using AwAUI.Platform;
 using AwAUI.Shadcn;
+using AwAUI.Text;
 using AwAUI.UI;
-using Novelist.App.UI;
 using Novelist.App.UI.State;
-using Novelist.App.UI.Theme;
 using Novelist.App.UI.Views;
 using Novelist.Contracts.App;
 using Novelist.Core.App;
-using Novelist.Core.Bridge;
+using Novelist.Infrastructure.App;
 using StreamMark.AwAUI.Extensions;
 using StreamMark.Mermaid;
 using DrawingPoint = System.Drawing.Point;
@@ -23,14 +22,23 @@ namespace Novelist.App.Desktop;
 public sealed class AwAuiDesktopApplication
 {
     public void Run(string[] args, CancellationToken cancellationToken = default)
+        => Run(args, null, null, cancellationToken);
+
+    internal void Run(string[] args, AppInitializationOptions? options, Action<AppState>? onOpened, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var settings = DesktopLaunchSettings.Create(args);
+        var launchSettings = Task.Run(() => DesktopLaunchSettings.Create(args, options), cancellationToken);
+        NovelistAwApplication.PrewarmResources();
+        var settings = launchSettings.GetAwaiter().GetResult();
         DesktopLaunchLog.Write($"Starting Novelist AwAUI desktop host (software={settings.UseSoftwareRenderer}, devtools={settings.EnableDevTools}).");
 
         var runtime = DesktopAppRuntime.Create(settings.AppOptions);
-        var awApp = new NovelistAwApplication(settings, runtime);
+        var awApp = new NovelistAwApplication(settings, runtime)
+        {
+            LocalSettingsDirectory = options?.ConfigDirectory,
+            OnOpened = onOpened
+        };
 
         using var builder = AwAppBuilder.Create()
             .UsePlatformDetect()
@@ -56,7 +64,7 @@ public sealed class AwAuiDesktopApplication
         }
         finally
         {
-            runtime.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            awApp.ShutdownAsync().GetAwaiter().GetResult();
             DesktopLaunchLog.Write("AwAUI desktop window closed and runtime disposed.");
         }
     }
@@ -66,7 +74,13 @@ public sealed class NovelistAwApplication : Application
 {
     private readonly DesktopWindowSettings _settings;
     private readonly DesktopAppRuntime _runtime;
-    private static int _globalRegistered;
+    private static readonly Lock RegistrationLock = new();
+    private static bool _globalRegistered;
+    private readonly CancellationTokenSource _lifetime = new();
+    private Task _workerStartup = Task.CompletedTask;
+    private Task _workspaceStartup = Task.CompletedTask;
+    internal string? LocalSettingsDirectory { get; init; }
+    internal Action<AppState>? OnOpened { get; init; }
 
     public NovelistAwApplication(DesktopWindowSettings settings, DesktopAppRuntime runtime)
     {
@@ -74,30 +88,59 @@ public sealed class NovelistAwApplication : Application
         _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
     }
 
-    public static MarkdownServices MarkdownServices { get; private set; } = AwA.Arc.Markdown.DefaultServices;
+    public static MarkdownServices MarkdownServices => MarkdownDefaults.Value;
+
+    private static readonly Lazy<MarkdownServices> MarkdownDefaults = new(() => new MarkdownServices
+    {
+        Plugins =
+        [
+            .. AwA.Arc.Markdown.DefaultServices.Plugins,
+            new MermaidPlugin(new MermaidDiagramRenderer())
+        ]
+    });
 
     public static void EnsureLibrariesRegistered()
     {
-        if (Interlocked.Exchange(ref _globalRegistered, 1) != 0)
+        lock (RegistrationLock)
         {
-            return;
+            if (_globalRegistered)
+            {
+                return;
+            }
+
+            ShadcnTheme.Register();
+            ArcControls.Register();
+            ArcTheme.Register();
+            ArcEditorControls.Register();
+            ArcHighlighting.Enable();
+            _globalRegistered = true;
         }
+    }
 
-        ShadcnTheme.Register();
-        ArcControls.Register();
-        ArcTheme.Register();
-        ArcEditorControls.Register();
-        ArcHighlighting.Enable();
-
-        // 注册纯托管 Mermaid 图表渲染插件，供 AI 回复和大纲 Markdown 预览直接使用。
-        MarkdownServices = new MarkdownServices
+    internal static void PrewarmResources()
+    {
+        // 只预热 AwAUI 自身的线程安全缓存。组件注册和窗口操作保留在 UI 线程。
+        _ = Task.Run(() => WarmCache("fonts", static () => _ = SystemFonts.Default.FontFiles));
+        EnsureLibrariesRegistered();
+        _ = Task.Run(() => WarmCache("styles", static () =>
         {
-            Plugins =
-            [
-                .. AwA.Arc.Markdown.DefaultServices.Plugins,
-                new MermaidPlugin(new MermaidDiagramRenderer())
-            ]
-        };
+            foreach (var sheet in AppStyleSheets.Registered)
+            {
+                _ = sheet.StyleSheet;
+            }
+        }));
+    }
+
+    private static void WarmCache(string name, Action warm)
+    {
+        try
+        {
+            warm();
+        }
+        catch (Exception ex)
+        {
+            DesktopLaunchLog.Write($"Unable to prewarm {name}. The renderer will retry on demand.", ex);
+        }
     }
 
     public override void Initialize()
@@ -112,6 +155,8 @@ public sealed class NovelistAwApplication : Application
             return;
         }
 
+        var startup = Task.Run(() => WorkspaceSnapshot.LoadAsync(_runtime, _lifetime.Token));
+        _workspaceStartup = startup;
         var window = new Window(new WindowOptions
         {
             Title = _settings.Title,
@@ -125,20 +170,19 @@ public sealed class NovelistAwApplication : Application
                 : WindowDecorations.ExtendClientArea
         });
 
-        var appState = new AppState(_runtime);
+        var appState = new AppState(_runtime, LocalSettingsDirectory);
         Node rootContent = Context.Provide(_runtime,
             Context.Provide(appState, new NovelistRootView()));
 
-        window.Opened += _ =>
+        window.Opened += openedWindow =>
         {
-            var host = window.Host;
+            var host = openedWindow.Host;
             if (host is not null)
             {
                 _runtime.Events.AttachDispatcher(host.Dispatcher);
                 _runtime.FileDialogs.Attach(window.StorageProvider, host.Dispatcher);
-                ArcTheme.Attach(host.Root);
-                NovelistTheme.Apply(host.Root, appState.IsDark);
                 appState.AttachHost(window, host);
+                host.FrameCompleted += AfterFirstFrame;
 
                 if (_settings.EnableDevTools)
                 {
@@ -155,8 +199,15 @@ public sealed class NovelistAwApplication : Application
             }
 
             RestorePlacement(window);
-            StartRuntimeInBackground();
+            _workspaceStartup = appState.CheckStartupAsync(startup, _lifetime.Token);
+            OnOpened?.Invoke(appState);
         };
+
+        void AfterFirstFrame(UIHost host)
+        {
+            host.FrameCompleted -= AfterFirstFrame;
+            _workerStartup = Task.Run(StartWorkersAsync);
+        }
 
         window.Closing += () =>
         {
@@ -169,9 +220,38 @@ public sealed class NovelistAwApplication : Application
         window.Show();
     }
 
-    private void StartRuntimeInBackground()
+    private async Task StartWorkersAsync()
     {
-        _ = _runtime.StartAsync();
+        try
+        {
+            await _runtime.StartAsync(_lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            // The window closed during startup.
+        }
+        catch (Exception ex)
+        {
+            DesktopLaunchLog.Write("Failed to start corpus workers.", ex);
+        }
+    }
+
+    internal async Task ShutdownAsync()
+    {
+        _lifetime.Cancel();
+        try
+        {
+            await Task.WhenAll(_workspaceStartup, _workerStartup).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            // A pending workspace read was cancelled before the window opened.
+        }
+        finally
+        {
+            _lifetime.Dispose();
+            await _runtime.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
     private void RestorePlacement(Window window)

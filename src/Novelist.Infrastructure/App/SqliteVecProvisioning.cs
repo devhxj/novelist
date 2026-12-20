@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using Novelist.Core.App;
 
 namespace Novelist.Infrastructure.App;
 
@@ -54,7 +55,20 @@ public sealed record SqliteVecSearchRequest(
 
 public sealed record SqliteVecSearchRecord(
     long RowId,
-    double Distance);
+    double Distance)
+{
+    // vec0's default is Euclidean distance. For unit vectors ||x-y||² = 2 - 2 cos(x,y).
+    internal double Relevance(EmbeddingRequestOptions options)
+    {
+        if (!double.IsFinite(Distance) || Distance < 0) return 0;
+        var score = IsLocalBge(options) ? 1.0 - Distance * Distance / 2 : 1.0 - Distance;
+        return Math.Clamp(score, 0, 1);
+    }
+
+    internal static bool IsLocalBge(EmbeddingRequestOptions options) =>
+        (options.ProviderType == "onnx" || (options.ProviderType == "" && options.ProviderKey == "onnx")) &&
+        (options.ModelId == BuiltinOnnxEmbeddingModel.ModelId || BuiltinOnnxEmbeddingModel.IsM3(options.ModelId));
+}
 
 public sealed class SqliteVecTableProvisioner : ISqliteVecTableProvisioner, ISqliteVecQueryProvider
 {
@@ -80,20 +94,26 @@ public sealed class SqliteVecTableProvisioner : ISqliteVecTableProvisioner, ISql
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
         ArgumentNullException.ThrowIfNull(request);
         var extensionPath = ResolveExtensionPath();
-
         var builder = new SqliteConnectionStringBuilder { DataSource = databasePath, Pooling = false };
         await using var connection = new SqliteConnection(builder.ToString());
         await connection.OpenAsync(cancellationToken);
-        connection.EnableExtensions();
-        connection.LoadExtension(extensionPath);
+        await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await ProvisionInTransactionAsync(connection, transaction, request, cancellationToken, extensionPath);
+        await transaction.CommitAsync(cancellationToken);
+    }
 
+    internal async ValueTask ProvisionInTransactionAsync(SqliteConnection connection, SqliteTransaction transaction,
+        SqliteVecProvisionRequest request, CancellationToken cancellationToken, string? extensionPath = null)
+    {
+        connection.EnableExtensions();
+        connection.LoadExtension(extensionPath ?? ResolveExtensionPath());
         await using (var create = connection.CreateCommand())
         {
+            create.Transaction = transaction;
             create.CommandText = request.CreateTableSql;
             await create.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
         await using (var delete = connection.CreateCommand())
         {
             delete.Transaction = transaction;
@@ -105,20 +125,10 @@ public sealed class SqliteVecTableProvisioner : ISqliteVecTableProvisioner, ISql
         // O(N) 次往返，百章量级的书会放大到十万级语句；128 行/语句（256 参数）
         // 在 SQLite 默认变量上限内，把语句数砍两个数量级。
         const int rowsPerStatement = 128;
-        var serialized = new string[request.Vectors.Count];
-        for (var i = 0; i < request.Vectors.Count; i++)
-        {
-            if (request.Vectors[i].Vector.Count != request.Dimensions)
-            {
-                throw new InvalidOperationException("Vector dimensions do not match the sqlite-vec table definition.");
-            }
-
-            serialized[i] = JsonSerializer.Serialize(request.Vectors[i].Vector);
-        }
-
         var sql = new StringBuilder();
         for (var offset = 0; offset < request.Vectors.Count; offset += rowsPerStatement)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var rows = Math.Min(rowsPerStatement, request.Vectors.Count - offset);
             sql.Clear();
             sql.Append("INSERT INTO ").Append(QuoteIdentifier(request.TableName)).Append("(rowid, embedding) VALUES ");
@@ -137,14 +147,17 @@ public sealed class SqliteVecTableProvisioner : ISqliteVecTableProvisioner, ISql
             insert.CommandText = sql.ToString();
             for (var i = 0; i < rows; i++)
             {
-                insert.Parameters.AddWithValue($"$r{offset + i}", request.Vectors[offset + i].RowId);
-                insert.Parameters.AddWithValue($"$e{offset + i}", serialized[offset + i]);
+                var record = request.Vectors[offset + i];
+                if (record.Vector.Count != request.Dimensions)
+                    throw new InvalidOperationException("Vector dimensions do not match the sqlite-vec table definition.");
+                insert.Parameters.AddWithValue($"$r{offset + i}", record.RowId);
+                insert.Parameters.AddWithValue($"$e{offset + i}", SqliteJson.Serialize(record.Vector));
             }
 
             await insert.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        await transaction.CommitAsync(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
     }
 
     public async ValueTask<IReadOnlyList<SqliteVecSearchRecord>> SearchAsync(
@@ -175,7 +188,7 @@ public sealed class SqliteVecTableProvisioner : ISqliteVecTableProvisioner, ISql
             ORDER BY distance
             LIMIT $top_k;
             """;
-        command.Parameters.AddWithValue("$query", JsonSerializer.Serialize(request.QueryVector));
+        command.Parameters.AddWithValue("$query", SqliteJson.Serialize(request.QueryVector));
         command.Parameters.AddWithValue("$top_k", request.TopK);
 
         var results = new List<SqliteVecSearchRecord>();

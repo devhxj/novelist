@@ -186,7 +186,7 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
         var vectors = new List<SqliteVecVectorRecord>();
         while (await reader.ReadAsync(cancellationToken))
         {
-            var vector = JsonSerializer.Deserialize<float[]>(reader.GetString(2));
+            var vector = SqliteJson.Deserialize<float[]>(reader.GetString(2));
             if (vector is null || vector.Length != run.EmbeddingDimensions ||
                 vector.Any(value => float.IsNaN(value) || float.IsInfinity(value)))
             {

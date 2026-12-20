@@ -184,12 +184,12 @@ public sealed class ReferenceAdvancedMaterialPipelineService : IReferenceAdvance
             command.Parameters.AddWithValue("$observation_count", observationCount);
             command.Parameters.AddWithValue(
                 "$diagnostics_json",
-                JsonSerializer.Serialize(new
-                {
-                    code = "advanced_material_pipeline_failed",
-                    message = Truncate(exception.Message, 1_200),
-                    type = exception.GetType().Name,
-                }));
+ AotJson.Serialize(new Dictionary<string, object?>
+ {
+     ["code"] = "advanced_material_pipeline_failed",
+     ["message"] = Truncate(exception.Message, 1_200),
+     ["type"] = exception.GetType().Name,
+ }));
             command.Parameters.AddWithValue("$run_id", runId);
             await command.ExecuteNonQueryAsync(CancellationToken.None);
         }
