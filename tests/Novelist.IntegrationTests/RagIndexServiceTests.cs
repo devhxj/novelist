@@ -65,6 +65,38 @@ public sealed class RagIndexServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task EmbeddingRetriesKeepTheSameBodyAndHeaders()
+    {
+        var attempts = 0;
+        var handler = new RecordingHttpMessageHandler(request =>
+        {
+            Assert.Equal("application/json; charset=utf-8", request.Content!.Headers.ContentType?.ToString());
+            Assert.Equal("Bearer test-key", request.Headers.Authorization?.ToString());
+            return ++attempts switch
+            {
+                1 => new HttpResponseMessage(HttpStatusCode.TooManyRequests),
+                2 => throw new HttpRequestException("temporary failure"),
+                _ => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent("""{"data":[{"index":0,"embedding":[0.2,0.3]}]}""")
+                }
+            };
+        });
+        using var http = new HttpClient(handler);
+        var client = new StandardEmbeddingClient(http);
+        var options = new EmbeddingRequestOptions("custom", "https://example.invalid/v1", "test-key", "embed", null, null);
+
+        var result = await client.EmbedAsync(["中文段落"], options, CancellationToken.None);
+
+        Assert.Equal(2, result.Dimensions);
+        Assert.Equal(3, handler.Requests.Distinct().Count());
+        var body = JsonElement.Parse(Assert.Single(handler.RequestBodies.Distinct()));
+        Assert.Equal("中文段落", body.GetProperty("input")[0].GetString());
+        Assert.False(body.TryGetProperty("dimensions", out _));
+        Assert.False(body.TryGetProperty("user", out _));
+    }
+
+    [Fact]
     public async Task StandardEmbeddingClientNormalizesKnownEndpointSuffixesBeforePosting()
     {
         var handler = new RecordingHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)

@@ -127,7 +127,7 @@ public sealed class FileSystemSkillCatalogService : ISkillCatalogService
         var payload = BuildExtractStylePayload(provider, endpointType, modelId, sample, reasoningEffort);
 
         using var request = new HttpRequestMessage(HttpMethod.Post, LlmEndpoint.BuildEndpointUrl(provider.BaseUrl, endpointType, modelId));
-        request.Content = new StringContent(AotJson.Serialize(payload), Encoding.UTF8, "application/json");
+        request.Content = AotJson.CreateContent(payload);
         LlmHeaders.Apply(request, endpointType, provider.ApiKey);
 
         using var response = await SendAsync(request, cancellationToken);

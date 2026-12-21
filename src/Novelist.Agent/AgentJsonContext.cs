@@ -12,7 +12,7 @@ public sealed partial class NovelistMafToolRegistry
     /// </summary>
     [JsonSourceGenerationOptions(
         JsonSerializerDefaults.Web,
-        WriteIndented = false,
+        GenerationMode = JsonSourceGenerationMode.Metadata,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]
     [JsonSerializable(typeof(SearchStoryMemoryResultPayload))]
     [JsonSerializable(typeof(ReadFileToolResult))]

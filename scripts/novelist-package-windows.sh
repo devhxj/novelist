@@ -36,6 +36,8 @@ if ! command -v iscc >/dev/null 2>&1; then
 fi
 
 export VERSION="$version"
-iscc build/package/windows/setup.iss
+# Inno 默认从脚本目录解析相对路径，传入本次发布的绝对目录，避免打入旧文件。
+publish_dir="$(cygpath -aw "${PUBLISH_DIR:-build/bin/novelist}")"
+MSYS2_ARG_CONV_EXCL="/DPublishDir=" iscc "/DPublishDir=$publish_dir" build/package/windows/setup.iss
 
 echo "Windows installer -> build/dist/novelist-v${version}-windows-amd64.exe"

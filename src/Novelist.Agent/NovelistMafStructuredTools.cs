@@ -14,7 +14,7 @@ namespace Novelist.Agent;
 
 public sealed partial class NovelistMafToolRegistry
 {
-    private partial void AddStructuredTools(List<AIFunction> tools, NovelistMafToolContext context)
+    private partial void AddStructuredTools(ToolSet tools, NovelistMafToolContext context)
     {
         var structured = new StructuredMafTools(
             _chapterContent,
@@ -123,53 +123,59 @@ public sealed partial class NovelistMafToolRegistry
             _serializerOptions = serializerOptions;
         }
 
-        public void AddAvailableTools(List<AIFunction> tools)
+        public void AddAvailableTools(ToolSet tools)
         {
+            void Add(string method, string name, string description)
+            {
+                if (tools.Includes(name))
+                    tools.Functions.Add(CreateFunction(method, name, description));
+            }
+
             if (_chapters is not null)
             {
-                tools.Add(CreateFunction(nameof(GetChapterListAsync), GetChapterListToolName, GetChapterListDescription));
+                Add(nameof(GetChapterListAsync), GetChapterListToolName, GetChapterListDescription);
             }
 
             if (_preferences is not null)
             {
-                tools.Add(CreateFunction(nameof(GetPreferencesAsync), GetPreferencesToolName, GetPreferencesDescription));
-                tools.Add(CreateFunction(nameof(CreatePreferenceAsync), CreatePreferenceToolName, CreatePreferenceDescription));
-                tools.Add(CreateFunction(nameof(UpdatePreferenceAsync), UpdatePreferenceToolName, UpdatePreferenceDescription));
+                Add(nameof(GetPreferencesAsync), GetPreferencesToolName, GetPreferencesDescription);
+                Add(nameof(CreatePreferenceAsync), CreatePreferenceToolName, CreatePreferenceDescription);
+                Add(nameof(UpdatePreferenceAsync), UpdatePreferenceToolName, UpdatePreferenceDescription);
             }
 
             if (_world is not null)
             {
-                tools.Add(CreateFunction(nameof(GetCharactersAsync), GetCharactersToolName, GetCharactersDescription));
-                tools.Add(CreateFunction(nameof(GetCharacterRelationsAsync), GetCharacterRelationsToolName, GetCharacterRelationsDescription));
-                tools.Add(CreateFunction(nameof(CreateCharacterAsync), CreateCharacterToolName, CreateCharacterDescription));
-                tools.Add(CreateFunction(nameof(UpdateCharacterAsync), UpdateCharacterToolName, UpdateCharacterDescription));
-                tools.Add(CreateFunction(nameof(UpdateCharacterRelationshipAsync), UpdateCharacterRelationshipToolName, UpdateCharacterRelationshipDescription));
-                tools.Add(CreateFunction(nameof(GetLocationsAsync), GetLocationsToolName, GetLocationsDescription));
-                tools.Add(CreateFunction(nameof(CreateLocationAsync), CreateLocationToolName, CreateLocationDescription));
-                tools.Add(CreateFunction(nameof(UpdateLocationAsync), UpdateLocationToolName, UpdateLocationDescription));
-                tools.Add(CreateFunction(nameof(CreateLocationRelationAsync), CreateLocationRelationToolName, CreateLocationRelationDescription));
-                tools.Add(CreateFunction(nameof(UpdateLocationRelationAsync), UpdateLocationRelationToolName, UpdateLocationRelationDescription));
+                Add(nameof(GetCharactersAsync), GetCharactersToolName, GetCharactersDescription);
+                Add(nameof(GetCharacterRelationsAsync), GetCharacterRelationsToolName, GetCharacterRelationsDescription);
+                Add(nameof(CreateCharacterAsync), CreateCharacterToolName, CreateCharacterDescription);
+                Add(nameof(UpdateCharacterAsync), UpdateCharacterToolName, UpdateCharacterDescription);
+                Add(nameof(UpdateCharacterRelationshipAsync), UpdateCharacterRelationshipToolName, UpdateCharacterRelationshipDescription);
+                Add(nameof(GetLocationsAsync), GetLocationsToolName, GetLocationsDescription);
+                Add(nameof(CreateLocationAsync), CreateLocationToolName, CreateLocationDescription);
+                Add(nameof(UpdateLocationAsync), UpdateLocationToolName, UpdateLocationDescription);
+                Add(nameof(CreateLocationRelationAsync), CreateLocationRelationToolName, CreateLocationRelationDescription);
+                Add(nameof(UpdateLocationRelationAsync), UpdateLocationRelationToolName, UpdateLocationRelationDescription);
             }
 
             if (_planning is not null)
             {
-                tools.Add(CreateFunction(nameof(GetTimelineAsync), GetTimelineToolName, GetTimelineDescription));
-                tools.Add(CreateFunction(nameof(CreateTimelineEntryAsync), CreateTimelineEntryToolName, CreateTimelineEntryDescription));
-                tools.Add(CreateFunction(nameof(UpdateTimelineEntryAsync), UpdateTimelineEntryToolName, UpdateTimelineEntryDescription));
-                tools.Add(CreateFunction(nameof(UpdateChapterPlanAsync), UpdateChapterPlanToolName, UpdateChapterPlanDescription));
-                tools.Add(CreateFunction(nameof(GetStoryArcsAsync), GetStoryArcsToolName, GetStoryArcsDescription));
-                tools.Add(CreateFunction(nameof(CreateStoryArcAsync), CreateStoryArcToolName, CreateStoryArcDescription));
-                tools.Add(CreateFunction(nameof(UpdateStoryArcAsync), UpdateStoryArcToolName, UpdateStoryArcDescription));
-                tools.Add(CreateFunction(nameof(CreateArcNodeAsync), CreateArcNodeToolName, CreateArcNodeDescription));
-                tools.Add(CreateFunction(nameof(UpdateArcNodeAsync), UpdateArcNodeToolName, UpdateArcNodeDescription));
-                tools.Add(CreateFunction(nameof(GetReaderPerspectiveAsync), GetReaderPerspectiveToolName, GetReaderPerspectiveDescription));
-                tools.Add(CreateFunction(nameof(CreateReaderPerspectiveEntryAsync), CreateReaderPerspectiveEntryToolName, CreateReaderPerspectiveEntryDescription));
-                tools.Add(CreateFunction(nameof(UpdateReaderPerspectiveEntryAsync), UpdateReaderPerspectiveEntryToolName, UpdateReaderPerspectiveEntryDescription));
+                Add(nameof(GetTimelineAsync), GetTimelineToolName, GetTimelineDescription);
+                Add(nameof(CreateTimelineEntryAsync), CreateTimelineEntryToolName, CreateTimelineEntryDescription);
+                Add(nameof(UpdateTimelineEntryAsync), UpdateTimelineEntryToolName, UpdateTimelineEntryDescription);
+                Add(nameof(UpdateChapterPlanAsync), UpdateChapterPlanToolName, UpdateChapterPlanDescription);
+                Add(nameof(GetStoryArcsAsync), GetStoryArcsToolName, GetStoryArcsDescription);
+                Add(nameof(CreateStoryArcAsync), CreateStoryArcToolName, CreateStoryArcDescription);
+                Add(nameof(UpdateStoryArcAsync), UpdateStoryArcToolName, UpdateStoryArcDescription);
+                Add(nameof(CreateArcNodeAsync), CreateArcNodeToolName, CreateArcNodeDescription);
+                Add(nameof(UpdateArcNodeAsync), UpdateArcNodeToolName, UpdateArcNodeDescription);
+                Add(nameof(GetReaderPerspectiveAsync), GetReaderPerspectiveToolName, GetReaderPerspectiveDescription);
+                Add(nameof(CreateReaderPerspectiveEntryAsync), CreateReaderPerspectiveEntryToolName, CreateReaderPerspectiveEntryDescription);
+                Add(nameof(UpdateReaderPerspectiveEntryAsync), UpdateReaderPerspectiveEntryToolName, UpdateReaderPerspectiveEntryDescription);
             }
 
             if (_world is not null && _planning is not null && _preferences is not null)
             {
-                tools.Add(CreateFunction(nameof(DeleteRecordAsync), DeleteRecordToolName, DeleteRecordDescription));
+                Add(nameof(DeleteRecordAsync), DeleteRecordToolName, DeleteRecordDescription);
             }
         }
 

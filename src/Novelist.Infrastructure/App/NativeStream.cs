@@ -16,20 +16,20 @@ internal sealed class NativeStream(string format)
     private int _output;
     public bool Complete { get; private set; }
 
-    public IEnumerable<ChatCompletionStreamEvent> Read(JsonElement frame)
+    public void Read(JsonElement frame, List<ChatCompletionStreamEvent> events)
     {
         if (frame.Str("type") == "error" || frame.Str("event_type") is "error" or "interaction.failed" ||
             frame.Get("error").ValueKind == JsonValueKind.Object)
             throw new InvalidOperationException("模型服务返回流式错误，请检查接口和模型配置。");
-        return format switch
+        switch (format)
         {
-            LlmEndpoint.Messages => ReadMessages(frame),
-            LlmEndpoint.Gemini => ReadGemini(frame),
-            _ => ReadInteraction(frame)
-        };
+            case LlmEndpoint.Messages: ReadMessages(frame, events); break;
+            case LlmEndpoint.Gemini: ReadGemini(frame, events); break;
+            default: ReadInteraction(frame, events); break;
+        }
     }
 
-    private IEnumerable<ChatCompletionStreamEvent> ReadMessages(JsonElement frame)
+    private void ReadMessages(JsonElement frame, List<ChatCompletionStreamEvent> events)
     {
         var delta = frame.Get("delta");
         switch (frame.Str("type"))
@@ -41,8 +41,8 @@ internal sealed class NativeStream(string format)
                 Start(frame, frame.Get("content_block"));
                 break;
             case "content_block_delta":
-                if (delta.Str("text") is { Length: > 0 } text) yield return new(ChatCompletionStreamEventKind.Content, text);
-                if (delta.Str("thinking") is { Length: > 0 } thinking) yield return new(ChatCompletionStreamEventKind.Thinking, thinking);
+                if (delta.Str("text") is { Length: > 0 } text) events.Add(new(ChatCompletionStreamEventKind.Content, text));
+                if (delta.Str("thinking") is { Length: > 0 } thinking) events.Add(new(ChatCompletionStreamEventKind.Thinking, thinking));
                 if (delta.Str("type") == "input_json_delta") Append(frame, delta.Str("partial_json"));
                 break;
             case "content_block_stop":
@@ -59,20 +59,20 @@ internal sealed class NativeStream(string format)
         }
     }
 
-    private IEnumerable<ChatCompletionStreamEvent> ReadGemini(JsonElement frame)
+    private void ReadGemini(JsonElement frame, List<ChatCompletionStreamEvent> events)
     {
-        var candidate = frame.Items("candidates").FirstOrDefault();
+        var candidate = frame.FirstItem("candidates");
         foreach (var part in candidate.Get("content").Items("parts"))
         {
             if (part.Str("text") is { Length: > 0 } text)
-                yield return new(part.Get("thought").ValueKind == JsonValueKind.True
-                    ? ChatCompletionStreamEventKind.Thinking : ChatCompletionStreamEventKind.Content, text);
+                events.Add(new(part.Get("thought").ValueKind == JsonValueKind.True
+                    ? ChatCompletionStreamEventKind.Thinking : ChatCompletionStreamEventKind.Content, text));
             if (part.Get("functionCall") is { ValueKind: JsonValueKind.Object } call)
             {
                 var id = call.Str("id");
                 var signature = part.Get("thoughtSignature");
                 _calls.Add(Call(id.Length == 0 ? $"local_{Guid.NewGuid():N}" : id, call.Str("name"), call.Get("args"),
-                    signature.ValueKind == JsonValueKind.String ? signature : null));
+                    signature.ValueKind == JsonValueKind.String ? signature.Clone() : null));
             }
         }
         if (frame.Get("usageMetadata") is { ValueKind: JsonValueKind.Object } usage)
@@ -87,7 +87,7 @@ internal sealed class NativeStream(string format)
         }
     }
 
-    private IEnumerable<ChatCompletionStreamEvent> ReadInteraction(JsonElement frame)
+    private void ReadInteraction(JsonElement frame, List<ChatCompletionStreamEvent> events)
     {
         var delta = frame.Get("delta");
         switch (frame.Str("event_type"))
@@ -97,7 +97,7 @@ internal sealed class NativeStream(string format)
                 break;
             case "step.delta":
                 if (delta.Str("type") == "text" && delta.Str("text") is { Length: > 0 } text)
-                    yield return new(ChatCompletionStreamEventKind.Content, text);
+                    events.Add(new(ChatCompletionStreamEventKind.Content, text));
                 if (delta.Str("type") == "arguments_delta") Append(frame, delta.Str("arguments"));
                 if (delta.Str("type") == "thought_signature" && delta.Str("signature") is { Length: > 0 } signature)
                     _thoughts.Add(AotJson.SerializeToElement(new Dictionary<string, object?>
@@ -136,7 +136,8 @@ internal sealed class NativeStream(string format)
             context = AotJson.SerializeToElement(new Dictionary<string, object?> { ["items"] = _thoughts }).Get("items");
             _thoughts.Clear();
         }
-        if (_ordered.ContainsKey(index) || !_blocks.TryAdd(index, new(data, context)))
+        var saved = data.Str("type") is "tool_use" or "function_call" ? data.Clone() : default;
+        if (_ordered.ContainsKey(index) || !_blocks.TryAdd(index, new(saved, context)))
             throw new InvalidOperationException("模型返回了重复的内容序号。");
     }
 

@@ -8,6 +8,8 @@ namespace Novelist.Agent;
 public sealed class NovelistMafChatToolExecutor : IChatToolExecutor
 {
     private readonly NovelistMafToolRegistry _registry;
+    private readonly Lock _definitionLock = new();
+    private IReadOnlyList<ChatToolDefinition>? _definitions;
 
     public NovelistMafChatToolExecutor(NovelistMafToolRegistry registry)
     {
@@ -16,13 +18,17 @@ public sealed class NovelistMafChatToolExecutor : IChatToolExecutor
 
     public IReadOnlyList<ChatToolDefinition> GetToolDefinitions(long novelId)
     {
-        return _registry
-            .CreateTools(new NovelistMafToolContext(novelId))
-            .Select(function => new ChatToolDefinition(
-                function.Name,
-                function.Description,
-                function.JsonSchema.Clone()))
-            .ToArray();
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(novelId);
+        // 工具定义仅取决于注册的服务。缓存只读的名称、说明和参数，不持有绑定作品的函数实例。
+        lock (_definitionLock)
+        {
+            return _definitions ??= _registry.CreateTools(new NovelistMafToolContext(novelId))
+                .Select(function => new ChatToolDefinition(
+                    function.Name,
+                    function.Description,
+                    function.JsonSchema.Clone()))
+                .ToList().AsReadOnly();
+        }
     }
 
     public async ValueTask<ChatToolExecutionResult> ExecuteAsync(
@@ -43,7 +49,7 @@ public sealed class NovelistMafChatToolExecutor : IChatToolExecutor
             context.ReasoningEffort,
             context.CurrentSequence,
             call.ArgumentsJson,
-            context.EditBaseline));
+            context.EditBaseline), call.Name);
         var function = tools.SingleOrDefault(item => string.Equals(item.Name, call.Name, StringComparison.Ordinal));
         if (function is null)
         {
@@ -55,7 +61,7 @@ public sealed class NovelistMafChatToolExecutor : IChatToolExecutor
             var arguments = ParseArguments(call.ArgumentsJson);
             var result = await function.InvokeAsync(arguments, cancellationToken);
             var data = result is JsonElement element
-                ? element.Clone()
+                ? element
                 : JsonSerializer.SerializeToElement(result!, NovelistMafToolRegistry.AgentJsonContext.Default.Object);
             int? lastSequence = result is ISequencedChatToolResult sequenced
                 ? sequenced.LastSequence

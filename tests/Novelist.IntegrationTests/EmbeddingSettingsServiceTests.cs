@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Microsoft.ML.OnnxRuntime.Tensors;
 using Novelist.Contracts.App;
 using Novelist.Contracts.Bridge;
 using Novelist.Core.App;
@@ -408,6 +409,41 @@ public sealed class EmbeddingSettingsServiceTests : IDisposable
         Assert.Equal(1f, vector[0]);
         Assert.Equal(0f, vector[1]);
         Assert.All(vector.Skip(2), value => Assert.Equal(0f, value));
+    }
+
+    [Fact]
+    public async Task WordPiecePreservesWholeWordsSubwordsAndSpecialTokensAtTheLimit()
+    {
+        Directory.CreateDirectory(_root);
+        var path = Path.Combine(_root, "vocab.txt");
+        await File.WriteAllLinesAsync(path, ["[UNK]", "[CLS]", "[SEP]", "[PAD]", "你", "，", "play", "##er", "a"]);
+        var tokenizer = BertWordPieceTokenizer.Load(path);
+        var full = tokenizer.Encode("你，PLAYER\tPLAYx A", 10);
+        Assert.Equal([1L, 4, 5, 6, 7, 0, 8, 2, 3, 3], full.InputIds);
+        Assert.Equal([1L, 1, 1, 1, 1, 1, 1, 1, 0, 0], full.AttentionMask);
+        Assert.All(full.TokenTypeIds, id => Assert.Equal(0, id));
+        Assert.Equal([1L, 6, 2], tokenizer.Encode("Player你", 3).InputIds);
+        Assert.Equal([1L, 0, 2], tokenizer.Encode("PlayX你", 3).InputIds);
+        Assert.Equal([1L, 0, 4, 2], tokenizer.Encode(new string('a', 101) + "你", 4).InputIds);
+        Assert.Equal([1L, 2, 3], tokenizer.Encode("", 3).InputIds);
+    }
+
+    [Fact]
+    public void ClsPoolingCopiesOnlyTheFirstVectorOfEachSequence()
+    {
+        var inputs = new LocalOnnxTensorInputs(new long[6], new long[6], new long[6], 2, 3);
+        float[] values = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+        var tensor = new DenseTensor<float>(values.AsMemory(), [2, 3, 2]);
+        var cls = LocalOnnxEmbeddingRunner.CreateTensorOutput("last_hidden_state", tensor, inputs, true);
+        var mean = LocalOnnxEmbeddingRunner.CreateTensorOutput("last_hidden_state", tensor, inputs, false);
+        Assert.False(mean.IsPooledOutput);
+        Assert.Equal(values, mean.Values);
+        Array.Clear(values);
+        Assert.True(cls.IsPooledOutput);
+        Assert.Equal((2, 1, 2), (cls.BatchSize, cls.SequenceLength, cls.HiddenSize));
+        Assert.Equal([1f, 2, 7, 8], cls.Values);
+        Assert.Throws<BridgeRequestException>(() => LocalOnnxEmbeddingRunner.CreateTensorOutput(
+            "last_hidden_state", tensor, inputs with { SequenceLength = 2 }, true));
     }
 
     [Fact]

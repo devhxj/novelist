@@ -113,17 +113,19 @@ public sealed partial class StandardChatCompletionClient
         public bool Complete { get; private set; }
         public JsonElement? Usage { get; private set; }
 
-        public IEnumerable<ChatCompletionStreamEvent> Read(JsonElement frame, string apiKey)
+        public void Read(JsonElement frame, string apiKey, List<ChatCompletionStreamEvent> events)
         {
+            if (frame.Get("error").ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
+                throw ProviderError("模型返回了流式错误。", false);
             var response = frame.Get("response");
             var delta = frame.Str("delta");
             switch (frame.Str("type"))
             {
                 case "response.output_text.delta" when delta.Length > 0:
-                    yield return new(ChatCompletionStreamEventKind.Content, delta);
+                    events.Add(new(ChatCompletionStreamEventKind.Content, delta));
                     break;
                 case "response.reasoning_text.delta" or "response.reasoning_summary_text.delta" when delta.Length > 0:
-                    yield return new(ChatCompletionStreamEventKind.Thinking, delta);
+                    events.Add(new(ChatCompletionStreamEventKind.Thinking, delta));
                     break;
                 case "response.output_item.done":
                     var item = frame.Get("item");
@@ -137,7 +139,7 @@ public sealed partial class StandardChatCompletionClient
                     if (response.ValueKind != JsonValueKind.Object || response.Str("status") is not ("" or "completed") ||
                         response.Get("error").ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
                         throw ProviderError("模型响应未正常完成。", false);
-                    if (response.Get("usage") is { ValueKind: JsonValueKind.Object } usage) Usage = usage;
+                    if (response.Get("usage") is { ValueKind: JsonValueKind.Object } usage) Usage = usage.Clone();
                     Complete = true;
                     break;
                 case "response.incomplete":

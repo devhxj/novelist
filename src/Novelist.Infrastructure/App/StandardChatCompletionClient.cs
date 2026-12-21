@@ -117,7 +117,7 @@ public sealed partial class StandardChatCompletionClient : IChatCompletionClient
                 throw ProviderError("模型返回错误或未完成响应，请检查接口和模型。", false);
             var text = type switch
             {
-                LlmEndpoint.Chat => root.Items("choices").FirstOrDefault().Get("message").Str("content"),
+                LlmEndpoint.Chat => root.FirstItem("choices").Get("message").Str("content"),
                 LlmEndpoint.Responses => root.Str("output_text") is { Length: > 0 } value ? value :
                     string.Concat(root.Items("output").SelectMany(item => item.Items("content")).Select(p => p.Str("text"))),
                 _ => NativeApi.ReadText(type, root)
@@ -266,10 +266,7 @@ public sealed partial class StandardChatCompletionClient : IChatCompletionClient
     {
         var request = new HttpRequestMessage(HttpMethod.Post, provider.EndpointUrl)
         {
-            Content = new StringContent(
-                AotJson.Serialize(payload),
-                Encoding.UTF8,
-                "application/json")
+            Content = AotJson.CreateContent(payload)
         };
         if (payload.GetValueOrDefault("stream") is true || provider.EndpointUrl.Query == "?alt=sse")
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));

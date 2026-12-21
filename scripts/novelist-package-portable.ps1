@@ -52,9 +52,6 @@ try {
         NATIVE_AOT = '1'
         BUNDLE_BGE_SMALL = '1'
         PUBLISH_DIR = "build/tmp/$name/full"
-        OptimizationPreference = 'Size'
-        IlcDehydrate = 'false'
-        IlcFoldIdenticalMethodBodies = 'true'
     }
     $previous = @{}
     Push-Location -LiteralPath $repo

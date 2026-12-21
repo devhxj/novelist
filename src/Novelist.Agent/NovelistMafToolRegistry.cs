@@ -87,7 +87,10 @@ public sealed partial class NovelistMafToolRegistry
         _serializerOptions = EnsureTypeInfoResolver(serializerOptions ?? DefaultSerializerOptions);
     }
 
-    public IReadOnlyList<AIFunction> CreateTools(NovelistMafToolContext context)
+    public IReadOnlyList<AIFunction> CreateTools(NovelistMafToolContext context) => CreateTools(context, null);
+
+    // 列举时生成全部可用工具。执行时只构造指定工具，始终绑定本次调用的作品、会话和审批上下文。
+    internal IReadOnlyList<AIFunction> CreateTools(NovelistMafToolContext context, string? requested)
     {
         ArgumentNullException.ThrowIfNull(context);
         if (context.NovelId <= 0)
@@ -95,10 +98,9 @@ public sealed partial class NovelistMafToolRegistry
             throw new ArgumentOutOfRangeException(nameof(context), context.NovelId, "Novel id must be positive.");
         }
 
-        var tools = new List<AIFunction>
-        {
-            new StoryMemoryMafTool(_storyMemory, context.NovelId, _serializerOptions).CreateFunction()
-        };
+        var tools = new ToolSet(requested);
+        if (tools.Includes(StoryMemoryMafTool.ToolName))
+            tools.Functions.Add(new StoryMemoryMafTool(_storyMemory, context.NovelId, _serializerOptions).CreateFunction());
 
         AddWebTools(tools);
         AddStructuredTools(tools, context);
@@ -106,10 +108,11 @@ public sealed partial class NovelistMafToolRegistry
 
         if (_chapterContent is not null)
         {
-            tools.Add(new ReadMafTool(_chapterContent, context.NovelId, _serializerOptions).CreateFunction());
-            if (_approvals is not null)
+            if (tools.Includes(ReadMafTool.ToolName))
+                tools.Functions.Add(new ReadMafTool(_chapterContent, context.NovelId, _serializerOptions).CreateFunction());
+            if (_approvals is not null && tools.Includes(EditMafTool.ToolName))
             {
-                tools.Add(new EditMafTool(
+                tools.Functions.Add(new EditMafTool(
                     _chapterContent,
                     _approvals,
                     _events,
@@ -118,19 +121,24 @@ public sealed partial class NovelistMafToolRegistry
             }
         }
 
-        if (_subagents is not null)
-        {
-            tools.Add(new RunSubagentMafTool(_subagents, context, _serializerOptions).CreateFunction());
-        }
+        if (_subagents is not null && tools.Includes(RunSubagentMafTool.ToolName))
+            tools.Functions.Add(new RunSubagentMafTool(_subagents, context, _serializerOptions).CreateFunction());
 
-        return tools;
+        return tools.Functions;
     }
 
-    private partial void AddStructuredTools(List<AIFunction> tools, NovelistMafToolContext context);
+    internal sealed class ToolSet(string? requested)
+    {
+        public List<AIFunction> Functions { get; } = new(requested is null ? 0 : 1);
 
-    private partial void AddWebTools(List<AIFunction> tools);
+        public bool Includes(string name) => requested is null || requested == name;
+    }
 
-    private partial void AddReferenceTools(List<AIFunction> tools, NovelistMafToolContext context);
+    private partial void AddStructuredTools(ToolSet tools, NovelistMafToolContext context);
+
+    private partial void AddWebTools(ToolSet tools);
+
+    private partial void AddReferenceTools(ToolSet tools, NovelistMafToolContext context);
 
     private static JsonSerializerOptions EnsureTypeInfoResolver(JsonSerializerOptions options)
     {
@@ -147,7 +155,7 @@ public sealed partial class NovelistMafToolRegistry
 
     private sealed class StoryMemoryMafTool
     {
-        private const string ToolName = "search_story_memory";
+        public const string ToolName = "search_story_memory";
         private const string ToolDescription = """
             语义检索小说记忆，在已索引的章节内容中查找与查询最相关的文本片段。
 
@@ -223,7 +231,7 @@ public sealed partial class NovelistMafToolRegistry
 
     private sealed class ReadMafTool
     {
-        private const string ToolName = "read";
+        public const string ToolName = "read";
         private const string ToolDescription = """
             读取小说文件或技能文件。
 
@@ -327,7 +335,7 @@ public sealed partial class NovelistMafToolRegistry
 
     private sealed class EditMafTool
     {
-        private const string ToolName = "edit";
+        public const string ToolName = "edit";
         private const string ToolDescription = """
             编辑小说文件（章节正文、章节大纲、故事状态 novelist.md 或技能文件）。支持三种编辑模式：
 
@@ -546,7 +554,7 @@ public sealed partial class NovelistMafToolRegistry
 
     private sealed class RunSubagentMafTool
     {
-        private const string ToolName = "run_subagent";
+        public const string ToolName = "run_subagent";
         private const string ToolDescription = """
             启动专项子 Agent 执行任务，子 Agent 独立运行多轮思考后返回报告。
 
@@ -589,7 +597,7 @@ public sealed partial class NovelistMafToolRegistry
                 {
                     Name = ToolName,
                     Description = ToolDescription,
-                    // Keep the sequence until the executor has read it. It is intentionally absent from model JSON.
+                    // 执行器需要先读取事件序号，再将不含序号的结果交给模型。
                     MarshalResult = static (result, _, _) => ValueTask.FromResult(result),
                     SerializerOptions = _serializerOptions
                 });

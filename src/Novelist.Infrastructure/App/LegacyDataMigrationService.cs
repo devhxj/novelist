@@ -229,11 +229,11 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
             return;
         }
 
-        await WriteJsonAtomicAsync(targetPath, new NovelStoreDocument
+        await WriteJsonAtomicAsync(targetPath, new FileSystemNovelService.NovelStoreDocument
         {
             NextId = NextId(payloads.Keys),
             Items = payloads.Values.OrderBy(item => item.Id).ToList()
-        }, cancellationToken);
+        }, FileSystemJsonContext.Default.NovelStore, cancellationToken);
 
         AddOperation(manifest, "import_novels", "sqlite_import", target: targetPath, imported: payloads.Count);
     }
@@ -292,7 +292,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
             ApprovalMode: approvalMode,
             ChatPanelWidth: width,
             LastSessionId: ReadString(row, "last_session_id"),
-            UserName: ReadString(row, "user_name")), cancellationToken);
+            UserName: ReadString(row, "user_name")), FileSystemJsonContext.Default.AppSettings, cancellationToken);
 
         AddOperation(manifest, "import_app_settings", "sqlite_import", target: targetPath, imported: 1);
     }
@@ -369,7 +369,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
             {
                 NextId = NextId(ordered.Select(item => item.Id)),
                 Items = ordered
-            }, cancellationToken);
+            }, LegacyJsonContext.Default.LegacyChapterStore, cancellationToken);
             imported += ordered.Count;
         }
 
@@ -427,11 +427,11 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
             return;
         }
 
-        await WriteJsonAtomicAsync(targetPath, new PreferenceStoreDocument
+        await WriteJsonAtomicAsync(targetPath, new FileSystemPreferenceService.PreferenceStoreDocument
         {
             NextId = NextId(items.Select(item => item.Id)),
             Items = items.OrderBy(item => item.Id).ToList()
-        }, cancellationToken);
+        }, FileSystemJsonContext.Default.PreferenceStore, cancellationToken);
 
         AddOperation(manifest, "import_preferences", "sqlite_import", target: targetPath, imported: items.Count, skipped: skipped, status: skipped > 0 ? "completed_with_warnings" : "completed", warning: skipped > 0 ? "Some preference rows were skipped because they referenced missing novels." : null);
     }
@@ -560,7 +560,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
                 ReadDate(row, "updated_at", now)));
         }
 
-        await WriteJsonAtomicAsync(targetPath, new WorldEntityStoreDocument
+        await WriteJsonAtomicAsync(targetPath, new FileSystemWorldEntityService.WorldEntityStoreDocument
         {
             NextCharacterId = NextId(characters.Select(item => item.Id)),
             NextCharacterRelationId = NextId(characterRelations.Select(item => item.Id)),
@@ -570,7 +570,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
             CharacterRelations = DeduplicateById(characterRelations, item => item.Id),
             Locations = DeduplicateById(locations, item => item.Id),
             LocationRelations = DeduplicateById(locationRelations, item => item.Id)
-        }, cancellationToken);
+        }, FileSystemJsonContext.Default.WorldEntityStore, cancellationToken);
 
         var imported = characters.Count + characterRelations.Count + locations.Count + locationRelations.Count;
         AddOperation(manifest, "import_world_entities", "sqlite_import", target: targetPath, imported: imported, skipped: skipped, status: skipped > 0 ? "completed_with_warnings" : "completed", warning: skipped > 0 ? "Some world entity rows were skipped because they had invalid ids or dangling references." : null);
@@ -590,7 +590,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
             return;
         }
 
-        var store = new PlanningStoreDocument();
+        var store = new FileSystemPlanningService.PlanningStoreDocument();
         var skipped = 0;
         var now = DateTimeOffset.UtcNow;
 
@@ -700,14 +700,14 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         store.NextArcNodeId = NextId(store.ArcNodes.Select(item => item.Id));
         store.NextReaderPerspectiveId = NextId(store.ReaderPerspectives.Select(item => item.Id));
 
-        await WriteJsonAtomicAsync(targetPath, store, cancellationToken);
+        await WriteJsonAtomicAsync(targetPath, store, FileSystemJsonContext.Default.PlanningStore, cancellationToken);
         var imported = store.ChapterPlans.Count + store.TimelineEntries.Count + store.StoryArcs.Count + store.ArcNodes.Count + store.ReaderPerspectives.Count;
         AddOperation(manifest, "import_planning", "sqlite_import", target: targetPath, imported: imported, skipped: skipped, status: skipped > 0 ? "completed_with_warnings" : "completed", warning: skipped > 0 ? "Some planning rows were skipped because they had invalid ids, enums, or dangling references." : null);
     }
 
     private static async ValueTask ImportChapterPlansFromDbAsync(
         SqliteConnection connection,
-        PlanningStoreDocument store,
+        FileSystemPlanningService.PlanningStoreDocument store,
         MigrationImportState state,
         CancellationToken cancellationToken)
     {
@@ -727,7 +727,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
     private static async ValueTask ImportChapterPlansFromFilesAsync(
         string target,
         IReadOnlyCollection<long> novelIds,
-        PlanningStoreDocument? store,
+        FileSystemPlanningService.PlanningStoreDocument? store,
         MigrationManifest manifest,
         CancellationToken cancellationToken)
     {
@@ -771,7 +771,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
             return;
         }
 
-        var store = new ChatSessionStoreDocument();
+        var store = new FileSystemChatSessionService.ChatSessionStoreDocument();
         var validSessionIds = new HashSet<string>(StringComparer.Ordinal);
         var now = DateTimeOffset.UtcNow;
         var skipped = 0;
@@ -786,7 +786,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
                 continue;
             }
 
-            store.Sessions.Add(new ChatSessionDocument
+            store.Sessions.Add(new FileSystemChatSessionService.ChatSessionDocument
             {
                 SessionId = sessionId,
                 NovelId = novelId,
@@ -816,7 +816,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
                 continue;
             }
 
-            store.Messages.Add(new ChatMessageDocument
+            store.Messages.Add(new FileSystemChatSessionService.ChatMessageDocument
             {
                 Id = id,
                 SessionId = sessionId,
@@ -843,7 +843,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         }
 
         store.NextMessageId = NextId(store.Messages.Select(item => item.Id));
-        await WriteJsonAtomicAsync(targetPath, store, cancellationToken);
+        await WriteJsonAtomicAsync(targetPath, store, FileSystemJsonContext.Default.ChatSessionStore, cancellationToken);
         AddOperation(manifest, "import_chat_sessions", "sqlite_import", target: targetPath, imported: store.Sessions.Count + store.Messages.Count, skipped: skipped, status: skipped > 0 ? "completed_with_warnings" : "completed", warning: skipped > 0 ? "Some chat rows were skipped because they were malformed or referenced missing sessions." : null);
     }
 
@@ -861,7 +861,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         }
 
         var rows = await ReadTableAsync(connection, "writing_log", cancellationToken);
-        var items = new List<WritingLogRecord>();
+        var items = new List<FileSystemWritingStatisticsService.WritingLogRecord>();
         var skipped = 0;
         var now = DateTimeOffset.UtcNow;
         foreach (var row in rows)
@@ -875,7 +875,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
                 continue;
             }
 
-            items.Add(new WritingLogRecord
+            items.Add(new FileSystemWritingStatisticsService.WritingLogRecord
             {
                 Id = id,
                 Date = ReadRequiredString(row, "date", ReadDate(row, "created_at", now).UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
@@ -892,11 +892,11 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
             return;
         }
 
-        await WriteJsonAtomicAsync(targetPath, new WritingLogDocument
+        await WriteJsonAtomicAsync(targetPath, new FileSystemWritingStatisticsService.WritingLogDocument
         {
             NextId = NextId(items.Select(item => item.Id)),
             Items = items.OrderBy(item => item.Id).ToList()
-        }, cancellationToken);
+        }, FileSystemJsonContext.Default.WritingLog, cancellationToken);
         AddOperation(manifest, "import_writing_log", "sqlite_import", target: targetPath, imported: items.Count, skipped: skipped, status: skipped > 0 ? "completed_with_warnings" : "completed", warning: skipped > 0 ? "Some writing log rows were skipped because they had invalid ids." : null);
     }
 
@@ -1266,7 +1266,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         return await command.ExecuteScalarAsync(cancellationToken) is not null;
     }
 
-    private static void UpsertChapterPlan(PlanningStoreDocument store, ChapterPlanPayload plan)
+    private static void UpsertChapterPlan(FileSystemPlanningService.PlanningStoreDocument store, ChapterPlanPayload plan)
     {
         var index = store.ChapterPlans.FindIndex(item => item.NovelId == plan.NovelId && string.Equals(item.Scope, plan.Scope, StringComparison.Ordinal));
         if (index < 0)
@@ -1333,7 +1333,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         CancellationToken cancellationToken)
     {
         await using var stream = File.OpenRead(targetPath);
-        var store = await JsonSerializer.DeserializeAsync(stream, LegacyJsonContext.Default.LegacyNovelStore, cancellationToken);
+        var store = await JsonSerializer.DeserializeAsync(stream, FileSystemJsonContext.Default.NovelStore, cancellationToken);
         return store?.Items.Where(item => item.Id > 0).Select(item => item.Id).ToArray() ?? [];
     }
 
@@ -1342,37 +1342,11 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         return $"chapters/{number.ToString("D3", CultureInfo.InvariantCulture)}.md";
     }
 
-    private static ValueTask WriteJsonAtomicAsync(string path, NovelStoreDocument value, CancellationToken cancellationToken)
- => WriteJsonAtomicCoreAsync(path, value, LegacyJsonContext.Default.LegacyNovelStore, cancellationToken);
-
-    private static ValueTask WriteJsonAtomicAsync(string path, AppSettingsPayload value, CancellationToken cancellationToken)
-    => WriteJsonAtomicCoreAsync(path, value, FileSystemJsonContext.Default.AppSettings, cancellationToken);
-
-    private static ValueTask WriteJsonAtomicAsync(string path, ChapterStoreDocument value, CancellationToken cancellationToken)
-    => WriteJsonAtomicCoreAsync(path, value, LegacyJsonContext.Default.LegacyChapterStore, cancellationToken);
-
-    private static ValueTask WriteJsonAtomicAsync(string path, PreferenceStoreDocument value, CancellationToken cancellationToken)
-    => WriteJsonAtomicCoreAsync(path, value, LegacyJsonContext.Default.LegacyPreferenceStore, cancellationToken);
-
-    private static ValueTask WriteJsonAtomicAsync(string path, WorldEntityStoreDocument value, CancellationToken cancellationToken)
-    => WriteJsonAtomicCoreAsync(path, value, LegacyJsonContext.Default.LegacyWorldEntityStore, cancellationToken);
-
-    private static ValueTask WriteJsonAtomicAsync(string path, PlanningStoreDocument value, CancellationToken cancellationToken)
-    => WriteJsonAtomicCoreAsync(path, value, LegacyJsonContext.Default.LegacyPlanningStore, cancellationToken);
-
-    private static ValueTask WriteJsonAtomicAsync(string path, ChatSessionStoreDocument value, CancellationToken cancellationToken)
-    => WriteJsonAtomicCoreAsync(path, value, LegacyJsonContext.Default.LegacyChatSessionStore, cancellationToken);
-
-    private static ValueTask WriteJsonAtomicAsync(string path, WritingLogDocument value, CancellationToken cancellationToken)
-    => WriteJsonAtomicCoreAsync(path, value, LegacyJsonContext.Default.LegacyWritingLog, cancellationToken);
-
-    private static ValueTask WriteJsonAtomicAsync(string path, MigrationManifest value, CancellationToken cancellationToken)
-    => WriteJsonAtomicCoreAsync(path, value, LegacyJsonContext.Default.LegacyMigrationManifest, cancellationToken);
-    private static async ValueTask WriteJsonAtomicCoreAsync<T>(
-    string path,
-    T value,
-    JsonTypeInfo<T> typeInfo,
-    CancellationToken cancellationToken)
+    private static async ValueTask WriteJsonAtomicAsync<T>(
+        string path,
+        T value,
+        JsonTypeInfo<T> typeInfo,
+        CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temp = $"{path}.{Guid.NewGuid():N}.tmp";
@@ -1399,7 +1373,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         MigrationManifest manifest,
         CancellationToken cancellationToken)
     {
-        await WriteJsonAtomicAsync(path, manifest, cancellationToken);
+        await WriteJsonAtomicAsync(path, manifest, LegacyJsonContext.Default.LegacyMigrationManifest, cancellationToken);
     }
 
     private static async ValueTask WriteEncryptedLlmConfigAsync(
@@ -1968,18 +1942,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         public string? Error { get; set; }
     }
 
-    internal sealed class NovelStoreDocument
-    {
-        [JsonPropertyName("version")]
-        public int Version { get; set; } = 1;
-
-        [JsonPropertyName("next_id")]
-        public long NextId { get; set; } = 1;
-
-        [JsonPropertyName("items")]
-        public List<NovelPayload> Items { get; set; } = [];
-    }
-
+    // 旧章节没有软删除记录和下一章编号，保留原迁移格式，由章节服务在读取时补齐。
     internal sealed class ChapterStoreDocument
     {
         [JsonPropertyName("version")]
@@ -1990,219 +1953,6 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
 
         [JsonPropertyName("items")]
         public List<ChapterPayload> Items { get; set; } = [];
-    }
-
-    internal sealed class PreferenceStoreDocument
-    {
-        [JsonPropertyName("version")]
-        public int Version { get; set; } = 1;
-
-        [JsonPropertyName("next_id")]
-        public long NextId { get; set; } = 1;
-
-        [JsonPropertyName("items")]
-        public List<PreferenceItemPayload> Items { get; set; } = [];
-    }
-
-    internal sealed class WorldEntityStoreDocument
-    {
-        [JsonPropertyName("version")]
-        public int Version { get; set; } = 1;
-
-        [JsonPropertyName("next_character_id")]
-        public long NextCharacterId { get; set; } = 1;
-
-        [JsonPropertyName("next_character_relation_id")]
-        public long NextCharacterRelationId { get; set; } = 1;
-
-        [JsonPropertyName("next_location_id")]
-        public long NextLocationId { get; set; } = 1;
-
-        [JsonPropertyName("next_location_relation_id")]
-        public long NextLocationRelationId { get; set; } = 1;
-
-        [JsonPropertyName("characters")]
-        public List<CharacterPayload> Characters { get; set; } = [];
-
-        [JsonPropertyName("character_relations")]
-        public List<CharacterRelationPayload> CharacterRelations { get; set; } = [];
-
-        [JsonPropertyName("locations")]
-        public List<LocationPayload> Locations { get; set; } = [];
-
-        [JsonPropertyName("location_relations")]
-        public List<LocationRelationPayload> LocationRelations { get; set; } = [];
-    }
-
-    internal sealed class PlanningStoreDocument
-    {
-        [JsonPropertyName("version")]
-        public int Version { get; set; } = 1;
-
-        [JsonPropertyName("next_timeline_entry_id")]
-        public long NextTimelineEntryId { get; set; } = 1;
-
-        [JsonPropertyName("next_story_arc_id")]
-        public long NextStoryArcId { get; set; } = 1;
-
-        [JsonPropertyName("next_arc_node_id")]
-        public long NextArcNodeId { get; set; } = 1;
-
-        [JsonPropertyName("next_reader_perspective_id")]
-        public long NextReaderPerspectiveId { get; set; } = 1;
-
-        [JsonPropertyName("chapter_plans")]
-        public List<ChapterPlanPayload> ChapterPlans { get; set; } = [];
-
-        [JsonPropertyName("timeline_entries")]
-        public List<TimelineEntryPayload> TimelineEntries { get; set; } = [];
-
-        [JsonPropertyName("story_arcs")]
-        public List<StoryArcPayload> StoryArcs { get; set; } = [];
-
-        [JsonPropertyName("arc_nodes")]
-        public List<ArcNodePayload> ArcNodes { get; set; } = [];
-
-        [JsonPropertyName("reader_perspectives")]
-        public List<ReaderPerspectivePayload> ReaderPerspectives { get; set; } = [];
-    }
-
-    internal sealed class ChatSessionStoreDocument
-    {
-        [JsonPropertyName("version")]
-        public int Version { get; set; } = 1;
-
-        [JsonPropertyName("next_message_id")]
-        public long NextMessageId { get; set; } = 1;
-
-        [JsonPropertyName("sessions")]
-        public List<ChatSessionDocument> Sessions { get; set; } = [];
-
-        [JsonPropertyName("messages")]
-        public List<ChatMessageDocument> Messages { get; set; } = [];
-    }
-
-    internal sealed class ChatSessionDocument
-    {
-        [JsonPropertyName("session_id")]
-        public string SessionId { get; set; } = string.Empty;
-
-        [JsonPropertyName("novel_id")]
-        public long NovelId { get; set; }
-
-        [JsonPropertyName("title")]
-        public string Title { get; set; } = string.Empty;
-
-        [JsonPropertyName("model")]
-        public string Model { get; set; } = string.Empty;
-
-        [JsonPropertyName("reasoning_effort")]
-        public string ReasoningEffort { get; set; } = string.Empty;
-
-        [JsonPropertyName("summary")]
-        public string Summary { get; set; } = string.Empty;
-
-        [JsonPropertyName("pending_changes")]
-        public string PendingChanges { get; set; } = string.Empty;
-
-        [JsonPropertyName("extra_metadata")]
-        public string ExtraMetadata { get; set; } = string.Empty;
-
-        [JsonPropertyName("active_version")]
-        public int ActiveVersion { get; set; } = 1;
-
-        [JsonPropertyName("last_turn_id")]
-        public int LastTurnId { get; set; }
-
-        [JsonPropertyName("usage")]
-        public string UsageJson { get; set; } = string.Empty;
-
-        [JsonPropertyName("created_at")]
-        public DateTimeOffset CreatedAt { get; set; }
-
-        [JsonPropertyName("updated_at")]
-        public DateTimeOffset UpdatedAt { get; set; }
-    }
-
-    internal sealed class ChatMessageDocument
-    {
-        [JsonPropertyName("id")]
-        public long Id { get; set; }
-
-        [JsonPropertyName("session_id")]
-        public string SessionId { get; set; } = string.Empty;
-
-        [JsonPropertyName("turn_id")]
-        public int TurnId { get; set; }
-
-        [JsonPropertyName("role")]
-        public string Role { get; set; } = string.Empty;
-
-        [JsonPropertyName("content")]
-        public string Content { get; set; } = string.Empty;
-
-        [JsonPropertyName("thinking_content")]
-        public string? ThinkingContent { get; set; }
-
-        [JsonPropertyName("token_count")]
-        public int TokenCount { get; set; }
-
-        [JsonPropertyName("extra_metadata")]
-        public string? ExtraMetadata { get; set; }
-
-        [JsonPropertyName("version")]
-        public int Version { get; set; } = 1;
-
-        [JsonPropertyName("to_api")]
-        public bool ToApi { get; set; }
-
-        [JsonPropertyName("to_frontend")]
-        public bool ToFrontend { get; set; }
-
-        [JsonPropertyName("event_type")]
-        public string? EventType { get; set; }
-
-        [JsonPropertyName("agent_type")]
-        public string AgentType { get; set; } = "main";
-
-        [JsonPropertyName("sub_task_id")]
-        public string? SubTaskId { get; set; }
-
-        [JsonPropertyName("created_at")]
-        public DateTimeOffset CreatedAt { get; set; }
-    }
-
-    internal sealed class WritingLogDocument
-    {
-        [JsonPropertyName("version")]
-        public int Version { get; set; } = 1;
-
-        [JsonPropertyName("next_id")]
-        public long NextId { get; set; } = 1;
-
-        [JsonPropertyName("items")]
-        public List<WritingLogRecord> Items { get; set; } = [];
-    }
-
-    internal sealed class WritingLogRecord
-    {
-        [JsonPropertyName("id")]
-        public long Id { get; set; }
-
-        [JsonPropertyName("date")]
-        public string Date { get; set; } = string.Empty;
-
-        [JsonPropertyName("novel_id")]
-        public long NovelId { get; set; }
-
-        [JsonPropertyName("chapter_id")]
-        public long ChapterId { get; set; }
-
-        [JsonPropertyName("word_delta")]
-        public int WordDelta { get; set; }
-
-        [JsonPropertyName("created_at")]
-        public DateTimeOffset CreatedAt { get; set; }
     }
 
     internal sealed class LegacyLlmConfigDocument

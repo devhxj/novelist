@@ -15,6 +15,12 @@
     <NovelistUpdateCheckTimeoutMs Condition="'$(NovelistUpdateCheckTimeoutMs)' == ''">5000</NovelistUpdateCheckTimeoutMs>
   </PropertyGroup>
 
+  <!-- 常规发布、安装程序和便携包共用同一套原生编译选项。保留异常堆栈和中文资源。 -->
+  <PropertyGroup Condition="'$(PublishAot)' == 'true' and '$(Configuration)' == 'Release' and '$(RuntimeIdentifier)' == 'win-x64'">
+    <OptimizationPreference Condition="'$(OptimizationPreference)' == ''">Size</OptimizationPreference>
+    <IlcFoldIdenticalMethodBodies Condition="'$(IlcFoldIdenticalMethodBodies)' == ''">true</IlcFoldIdenticalMethodBodies>
+  </PropertyGroup>
+
   <ItemGroup>
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
       <_Parameter1>Novelist:UpdateCheckEndpointUrl</_Parameter1>

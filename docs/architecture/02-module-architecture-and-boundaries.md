@@ -20,11 +20,13 @@ Core 引用 Contracts。Agent 和 Infrastructure 分别依赖 Core 与 Contracts
 
 [ModelSelection](../../src/Novelist.App/UI/State/ModelSelection.cs) 读取已启用且配置完整的模型，按已保存的 `SelectedModelKey` 定位选择。仅在第一个 `/` 处分隔供应商和模型 ID。选择落盘后才允许启动拆章，所选模型不可用时由用户重新选择。
 
-[配置服务](../../src/Novelist.Infrastructure/App/FileSystemLlmConfigurationService.cs) 加密保存供应商、地址、协议、模型和能力。首次使用只预设 DeepSeek。已保存的卡片缺少 Base URL 时保持停用，保留密钥和模型。每次读取都解析当前数据目录并核对完整密文，内容相同才复用只读配置。[LlmEndpoint](../../src/Novelist.Core/App/LlmEndpoint.cs) 统一构造界面预览、模型列表、测试连接、聊天、风格提取和搜索的请求地址。协议由用户选择，域名不参与判断。
+[配置服务](../../src/Novelist.Infrastructure/App/FileSystemLlmConfigurationService.cs) 加密保存供应商、地址、协议、模型和能力。首次使用只预设 DeepSeek。已保存的卡片缺少 Base URL 时保持停用，保留密钥和模型。每次读取都解析当前数据目录并核对完整密文，内容相同才复用只读配置和已排序的可用模型列表。[LlmEndpoint](../../src/Novelist.Core/App/LlmEndpoint.cs) 统一构造界面预览、模型列表、测试连接、聊天、风格提取和搜索的请求地址。协议由用户选择，域名不参与判断。
 
 [模型客户端](../../src/Novelist.Infrastructure/App/StandardChatCompletionClient.cs) 统一校验配置和非流式回复。对话、拆章、画像和作者包在任务开始时记录模型配置版本。按供应商键将请求起点错开至少 2 秒，等待结束后再次核对该模型的配置和凭据，变化时停止发送。详见[版本与复用](04-data-contracts-and-engineering-standards.md#文本模型版本)。
 
-[流式读取](../../src/Novelist.Infrastructure/App/StandardChatCompletionClient.Stream.cs) 对 [Chat Completions](../../src/Novelist.Infrastructure/App/StandardChatCompletionClient.Chat.cs)、[Responses](../../src/Novelist.Infrastructure/App/StandardChatCompletionClient.Responses.cs) 和 [其余三种协议](../../src/Novelist.Infrastructure/App/NativeStream.cs) 统一检查完成事件和工具参数。每次等待读取完整 SSE 行的时限为 120 秒，处理已收到的事件不占用这段时间。正文增量即时显示，整批工具调用通过校验后交给宿主审批和执行。签名只在本轮工具历史中传递。[检测工具](../../src/Novelist.Infrastructure/App/StandardChatCompletionClient.Probe.cs) 使用独立的合成对话，不接入工作区工具。
+[动态请求编码](../../src/Novelist.Infrastructure/App/AotJson.cs) 将聊天、连接测试、风格提取和搜索的请求体直接写为 UTF-8。语料特征和技法分析的提示词保留中文原文，省略值为 `null` 的字典字段，保留数组里的 `null`。[在线向量客户端](../../src/Novelist.Infrastructure/App/StandardEmbeddingClient.cs) 每批输入只编码一次，重试时复用同一份请求体。
+
+[流式读取](../../src/Novelist.Infrastructure/App/StandardChatCompletionClient.Stream.cs) 对 [Chat Completions](../../src/Novelist.Infrastructure/App/StandardChatCompletionClient.Chat.cs)、[Responses](../../src/Novelist.Infrastructure/App/StandardChatCompletionClient.Responses.cs) 和 [其余三种协议](../../src/Novelist.Infrastructure/App/NativeStream.cs) 统一检查完成事件和工具参数。每次等待读取完整 SSE 行的时限为 120 秒，处理已收到的事件不占用这段时间。解析每帧后释放 JSON 缓冲区，单独保存后续事件需要的用量、签名和工具内容。正文增量即时显示，整批工具调用通过校验后交给宿主审批和执行。签名只在本轮工具历史中传递。[检测工具](../../src/Novelist.Infrastructure/App/StandardChatCompletionClient.Probe.cs) 使用独立的合成对话，不接入工作区工具。
 
 ## 对话与审稿
 
@@ -33,7 +35,7 @@ Core 引用 Contracts。Agent 和 Infrastructure 分别依赖 Core 与 Contracts
 3. [ChatTurn](../../src/Novelist.Infrastructure/App/FileSystemChatSessionService.ChatTurn.cs) 处理流式正文、工具执行和用量，保存工具结果并按需压缩上下文。取消后保留已经执行的工具记录。回放历史只展示结果。
 4. `run_subagent` 可启动 `memory` 或 `review`。选择 `memory_review` 时，[MafSubagentWorkflow](../../src/Novelist.Agent/MafSubagentWorkflow.cs) 先检索记忆，再将原任务与最多 16,000 个 UTF-16 代码单元的检索报告交给审稿人。任一步出错或取消都停止，成功时只把最终报告返回主对话。
 
-两个只读子任务可以查故事记忆、读取作品内容、列出章节和查询设定。工具白名单由会话服务约束，禁止联网、写入和递归委派。主代理的工具执行仍经过 [NovelistMafChatToolExecutor](../../src/Novelist.Agent/NovelistMafChatToolExecutor.cs) 和宿主安全检查。
+两个只读子任务可以查故事记忆、读取作品内容、列出章节和查询设定。工具白名单由会话服务约束，禁止联网、写入和递归委派。[工具执行器](../../src/Novelist.Agent/NovelistMafChatToolExecutor.cs) 只缓存工具名称、说明和参数结构。执行时按名称创建工具，绑定本次作品、会话和审批上下文。
 
 ## 全书拆章
 
@@ -90,6 +92,6 @@ Core 引用 Contracts。Agent 和 Infrastructure 分别依赖 Core 与 Contracts
 
 设置、检索和索引共用 `HybridEmbeddingClient`。[SqliteRagIndexService](../../src/Novelist.Infrastructure/App/SqliteRagIndexService.cs) 管理作品文本片段和 sqlite-vec 向量，同时服务于全书搜索与故事记忆。模型、维度、路径或服务端点变化时需要重建。索引发布将正文片段、向量、配置摘要和就绪状态放在同一事务中，失败时回滚。参考书材料化有独立的运行与向量索引。
 
-[LocalOnnxEmbeddingClient](../../src/Novelist.Infrastructure/App/LocalOnnxEmbeddingClient.cs) 使用 WordPiece 和 `vocab.txt` 为 BGE Small 生成 512 维稠密向量。桌面关闭时先停止后台工作，再释放共享模型资源。
+[LocalOnnxEmbeddingClient](../../src/Novelist.Infrastructure/App/LocalOnnxEmbeddingClient.cs) 使用 WordPiece 和 `vocab.txt` 为 BGE Small 生成 512 维稠密向量。内置模型每批最多处理 16 段，动态输入只补齐到批内最长序列。从连续的三维输出中只复制每段的 `[CLS]` 向量，再做归一化。进程可用的逻辑处理器超过 12 个时，内置模型的算子线程数限制为 6。桌面关闭时先停止后台工作，再释放共享模型资源。
 
 `GitVersionControlService` 使用 LibGit2Sharp 管理每部作品的本地历史。`GitHistoryView` 和文件审批共用差异显示组件。前者提供只读浏览，后者与审批协调器交互。

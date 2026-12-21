@@ -22,7 +22,6 @@ public sealed class StandardEmbeddingClient : IEmbeddingClient
     private const int ResponseReadLimitBytes = 32 * 1024 * 1024;
     private const int MaxAttempts = 3;
     private const string ProviderTypeApi = "api";
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly HttpClient _httpClient;
 
@@ -44,8 +43,8 @@ public sealed class StandardEmbeddingClient : IEmbeddingClient
         var normalizedInputs = NormalizeInputs(inputs);
         var normalizedOptions = NormalizeOptions(options);
 
-        using var request = CreateRequest(normalizedInputs, normalizedOptions);
-        using var response = await SendWithRetryAsync(request, normalizedOptions.ApiKey, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        using var response = await SendWithRetryAsync(normalizedInputs, normalizedOptions, cancellationToken);
         var body = await ReadContentLimitedAsync(response.Content, cancellationToken);
         if ((int)response.StatusCode >= 400)
         {
@@ -131,9 +130,10 @@ public sealed class StandardEmbeddingClient : IEmbeddingClient
         };
     }
 
-    private static HttpRequestMessage CreateRequest(
+    private async ValueTask<HttpResponseMessage> SendWithRetryAsync(
         IReadOnlyList<string> inputs,
-        EmbeddingRequestOptions options)
+        EmbeddingRequestOptions options,
+        CancellationToken cancellationToken)
     {
         var payload = new EmbeddingRequestBody
         {
@@ -143,32 +143,16 @@ public sealed class StandardEmbeddingClient : IEmbeddingClient
             User = options.User
         };
 
-        var request = new HttpRequestMessage(HttpMethod.Post, options.EndpointUrl)
-        {
-            Content = new StringContent(
-                JsonSerializer.Serialize(payload, HttpClientJsonContext.Default.EmbeddingRequestBody),
-                Encoding.UTF8,
-                "application/json")
-        };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.ApiKey);
-        return request;
-    }
-
-    // 重试原则按场景判断：嵌入调用运行在无人值守管线（材料化嵌入、RAG 索引）内部，
-    // 幂等且廉价，也没有对应的单独重试按钮，瞬时 429/5xx 值得有界重试自行吸收；
-    // 交互式聊天与材料化章节提取则快速失败，由用户决定重试。
-    private async ValueTask<HttpResponseMessage> SendWithRetryAsync(
-        HttpRequestMessage originalRequest,
-        string apiKey,
-        CancellationToken cancellationToken)
-    {
-        var body = originalRequest.Content is null
-            ? Array.Empty<byte>()
-            : await originalRequest.Content.ReadAsByteArrayAsync(cancellationToken);
-
+        // 每批输入只编码一次。每次重试独立释放请求和内容，保留原始字节供下次发送。
+        var body = JsonSerializer.SerializeToUtf8Bytes(payload, HttpClientJsonContext.Default.EmbeddingRequestBody);
         for (var attempt = 1; attempt <= MaxAttempts; attempt++)
         {
-            using var request = CloneRequest(originalRequest, body);
+            cancellationToken.ThrowIfCancellationRequested();
+            using var request = new HttpRequestMessage(HttpMethod.Post, options.EndpointUrl)
+            {
+                Content = AotJson.CreateContent(body)
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.ApiKey);
             try
             {
                 var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
@@ -190,33 +174,13 @@ public sealed class StandardEmbeddingClient : IEmbeddingClient
             }
             catch (HttpRequestException ex)
             {
-                throw ProviderError($"请求失败: {ex.Message.Replace(apiKey, "[redacted]", StringComparison.Ordinal)}", retryable: true);
+                throw ProviderError($"请求失败: {ex.Message.Replace(options.ApiKey, "[redacted]", StringComparison.Ordinal)}", retryable: true);
             }
 
             await DelayBeforeRetryAsync(attempt, cancellationToken);
         }
 
         throw ProviderError("Embedding request failed after retries.", retryable: true);
-    }
-
-    private static HttpRequestMessage CloneRequest(HttpRequestMessage source, byte[] body)
-    {
-        var request = new HttpRequestMessage(source.Method, source.RequestUri);
-        foreach (var header in source.Headers)
-        {
-            request.Headers.TryAddWithoutValidation(header.Key, header.Value);
-        }
-
-        if (body.Length > 0)
-        {
-            request.Content = new ByteArrayContent(body);
-            foreach (var header in source.Content!.Headers)
-            {
-                request.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
-            }
-        }
-
-        return request;
     }
 
     private static async ValueTask DelayBeforeRetryAsync(int attempt, CancellationToken cancellationToken)

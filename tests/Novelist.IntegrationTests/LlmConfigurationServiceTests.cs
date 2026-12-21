@@ -603,8 +603,10 @@ public sealed class LlmConfigurationServiceTests : IDisposable
         }
 
         var truncated = new NativeStream(format);
+        var partial = new List<ChatCompletionStreamEvent>();
         foreach (var line in stream.Split('\n').SkipLast(1))
-            Assert.DoesNotContain(truncated.Read(JsonElement.Parse(line)), e => e.ToolCall != null);
+            truncated.Read(JsonElement.Parse(line), partial);
+        Assert.DoesNotContain(partial, e => e.ToolCall != null);
         Assert.Throws<InvalidOperationException>(() => truncated.Finish().ToArray());
     }
 
@@ -622,8 +624,13 @@ public sealed class LlmConfigurationServiceTests : IDisposable
             {"type":"content_block_stop","index":0}
             {"type":"message_stop"}
             """;
+        var pending = new List<ChatCompletionStreamEvent>();
         foreach (var line in events.Split('\n'))
-            Assert.Empty(stream.Read(JsonElement.Parse(line)));
+        {
+            using var frame = JsonDocument.Parse(line);
+            stream.Read(frame.RootElement, pending);
+        }
+        Assert.Empty(pending);
         var calls = stream.Finish().Select(e => e.ToolCall!).ToArray();
         Assert.Equal(["first", "second"], calls.Select(c => c.Id));
         Assert.Equal([1, 2], calls.Select(c => JsonElement.Parse(c.ArgumentsJson).GetProperty("n").GetInt32()));
@@ -632,6 +639,37 @@ public sealed class LlmConfigurationServiceTests : IDisposable
     private static ProviderViewPayload OfflineProvider(string format = "chat") =>
         new($"test-{Guid.NewGuid():N}", "离线", "https://gateway.invalid/team", format, "", "dummy", "", "",
             0.25, "custom", [], [new("writer", "写作", 8192, 1024, false, [], false)]);
+
+    [Theory]
+    [InlineData("chat")]
+    [InlineData("responses")]
+    public async Task StreamKeepsUsageAndEventOrderAfterFramesAreReleased(string format)
+    {
+        var options = CreateOptions();
+        await InitializeAsync(options);
+        var provider = OfflineProvider(format);
+        var config = new FileSystemLlmConfigurationService(options);
+        await config.SaveConfigAsync(new([provider]), default);
+        var body = format == "chat" ? """
+            data: {"choices":[{"delta":{"reasoning_content":"想","content":"写"}},{"delta":{"content":"跳过"}}]}
+            data: {"choices":[],"usage":{"total_tokens":7}}
+            data: [DONE]
+            """ : """
+            data: {"type":"response.reasoning_text.delta","delta":"想"}
+            data: {"type":"response.output_text.delta","delta":"写"}
+            data: {"type":"response.completed","response":{"status":"completed","usage":{"total_tokens":7}}}
+            """;
+        using var http = new HttpClient(new RecordingHttpMessageHandler(_ => new(HttpStatusCode.OK)
+        {
+            Content = new StringContent(body, Encoding.UTF8, "text/event-stream")
+        }));
+        var client = new StandardChatCompletionClient(config, http);
+        var events = await client.StreamChatAsync(new(provider.Key, "writer", "", [new("user", "开始")]), default).ToListAsync();
+        Assert.Equal([ChatCompletionStreamEventKind.Thinking, ChatCompletionStreamEventKind.Content,
+            ChatCompletionStreamEventKind.Usage], events.Select(e => e.Kind));
+        Assert.Equal(("想", "写"), (events[0].Data, events[1].Data));
+        Assert.Equal(7, events[2].Usage!.Value.GetProperty("total_tokens").GetInt32());
+    }
 
     private const string HeadingsFrame = """
         data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call","function":{"name":"submit_headings","arguments":"{\"lines\":[1]}"}}]}}]}
@@ -842,6 +880,8 @@ public sealed class LlmConfigurationServiceTests : IDisposable
         var size = new FileInfo(file).Length;
         var original = await client.CaptureAsync(provider.Key, "writer", default);
         Assert.NotNull(original);
+        var initialModels = await reader.GetModelsAsync(default);
+        Assert.Equal("写作", Assert.Single(initialModels).ModelName);
 
         // 模拟另一进程用同长度的密钥保存，并保留原文件时间。
         await writer.SaveConfigAsync(new([provider with { ApiKey = "other" }]), default);
@@ -851,6 +891,15 @@ public sealed class LlmConfigurationServiceTests : IDisposable
         Assert.NotNull(current);
         Assert.Equal(original.Profile, current.Profile);
         Assert.NotEqual(original.Credential, current.Credential);
+
+        await writer.SaveConfigAsync(new([provider with
+        {
+            CustomModels = [provider.CustomModels[0] with { Name = "创作" }]
+        }]), default);
+        File.SetLastWriteTimeUtc(file, time);
+        Assert.Equal(size, new FileInfo(file).Length);
+        Assert.Equal("创作", Assert.Single(await reader.GetModelsAsync(default)).ModelName);
+        Assert.Equal("写作", initialModels[0].ModelName);
 
         await File.WriteAllBytesAsync(file, []);
         await Assert.ThrowsAsync<InvalidOperationException>(() => reader.GetConfigAsync(default).AsTask());
@@ -880,6 +929,8 @@ public sealed class LlmConfigurationServiceTests : IDisposable
         AssertReadOnly(view.Providers[0].BuiltinModels);
         AssertReadOnly(view.Providers[0].BuiltinModels[0].ReasoningLevels!);
         var available = await service.GetModelsAsync(default);
+        AssertReadOnly(available);
+        Assert.Same(available, await service.GetModelsAsync(default));
         AssertReadOnly(available[0].ReasoningLevels);
         Assert.All(available, item => Assert.Equal("high", Assert.Single(item.ReasoningLevels)));
 

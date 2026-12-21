@@ -14,6 +14,7 @@ public sealed partial class StandardChatCompletionClient
         var chat = type == LlmEndpoint.Chat ? new ChatStream() : null;
         var responses = type == LlmEndpoint.Responses ? new ResponsesStream() : null;
         var native = LlmEndpoint.IsNative(type) ? new NativeStream(type) : null;
+        var events = new List<ChatCompletionStreamEvent>(3);
         await using var stream = await content.ReadAsStreamAsync(token);
         using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 8192);
         using var reads = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -26,20 +27,23 @@ public sealed partial class StandardChatCompletionClient
             if (line is null) throw ProviderError("模型响应在完成前中断，请重试。", true);
             if (line.Length > SseLineLimitChars) throw ProviderError("模型返回的 SSE 行过长。", false);
             if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
-            var data = line.AsSpan(5).Trim();
-            if (data.SequenceEqual("[DONE]"))
+            var data = line.AsMemory(5).Trim();
+            if (data.Span.SequenceEqual("[DONE]"))
             {
                 if (chat is null) throw ProviderError("模型未返回协议要求的结束事件。", true);
                 break;
             }
 
-            JsonElement frame;
-            try { frame = JsonElement.Parse(data); }
-            catch (JsonException) { throw ProviderError("模型返回了不完整的流式数据。", false); }
-            if (frame.ValueKind != JsonValueKind.Object) throw ProviderError("模型响应格式无效。", false);
-            if (responses is not null && frame.Get("error").ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
-                throw ProviderError("模型返回了流式错误。", false);
-            var events = chat?.Read(frame) ?? responses?.Read(frame, provider.ApiKey) ?? native!.Read(frame);
+            // 每帧解析后立即归还 JSON 缓冲区。跨帧保存的用量、签名和工具内容须单独复制。
+            events.Clear();
+            using (var document = ParseFrame(data))
+            {
+                var frame = document.RootElement;
+                if (frame.ValueKind != JsonValueKind.Object) throw ProviderError("模型响应格式无效。", false);
+                if (chat is not null) chat.Read(frame, events);
+                else if (responses is not null) responses.Read(frame, provider.ApiKey, events);
+                else native!.Read(frame, events);
+            }
             foreach (var item in events) yield return item;
             if (native?.Complete == true || responses?.Complete == true) break;
         }
@@ -71,6 +75,12 @@ public sealed partial class StandardChatCompletionClient
         }
         foreach (var call in calls) yield return new(ChatCompletionStreamEventKind.ToolCall, ToolCall: call);
         if (responses?.Usage is { } usage) yield return new(ChatCompletionStreamEventKind.Usage, Usage: usage);
+    }
+
+    private static JsonDocument ParseFrame(ReadOnlyMemory<char> data)
+    {
+        try { return JsonDocument.Parse(data); }
+        catch (JsonException) { throw ProviderError("模型返回了不完整的流式数据。", false); }
     }
 
     internal TimeSpan StreamIdleTimeout { get; set; } = TimeSpan.FromSeconds(120);

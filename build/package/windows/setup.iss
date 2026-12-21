@@ -5,6 +5,9 @@
   #define MyAppVersion "dev"
 #endif
 #define MyAppExeName "novelist.exe"
+#ifndef PublishDir
+  #define PublishDir "..\..\bin\novelist"
+#endif
 
 [Setup]
 AppName={#MyAppName}
@@ -14,14 +17,14 @@ DefaultDirName={code:GetDefaultDir}
 DefaultGroupName={#MyAppName}
 OutputDir=..\..\dist
 OutputBaseFilename=novelist-v{#MyAppVersion}-windows-amd64
-Compression=lzma2
+Compression=lzma2/ultra
 SolidCompression=yes
 UninstallDisplayName={#MyAppName}
 ArchitecturesInstallIn64BitMode=x64compatible
 DirExistsWarning=no
 
 [Files]
-Source: "..\..\bin\novelist\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Tasks]
 Name: "desktopicon"; Description: "为所有用户创建桌面快捷方式"; GroupDescription: "快捷方式:"; Flags: checkedonce

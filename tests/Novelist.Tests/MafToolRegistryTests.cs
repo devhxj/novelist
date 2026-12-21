@@ -93,6 +93,29 @@ public sealed class MafToolRegistryTests
     }
 
     [Fact]
+    public async Task CachedDefinitionsStayReadOnlyAndCallsUseTheCurrentNovel()
+    {
+        var memory = new RecordingStoryMemorySearchService();
+        var executor = new NovelistMafChatToolExecutor(new NovelistMafToolRegistry(memory));
+        var definitions = executor.GetToolDefinitions(7);
+        Assert.Same(definitions, executor.GetToolDefinitions(8));
+        Assert.Throws<NotSupportedException>(() => Assert.IsAssignableFrom<IList<ChatToolDefinition>>(definitions).Clear());
+        Assert.Throws<ArgumentOutOfRangeException>(() => executor.GetToolDefinitions(0));
+
+        var context = new ChatToolExecutionContext(8, "second", 2);
+        var call = new ChatToolCall("call_2", "search_story_memory", """{"query":"暗号"}""");
+        var unknown = await executor.ExecuteAsync(context, call with { Name = "SEARCH_STORY_MEMORY" }, CancellationToken.None);
+        Assert.False(unknown.Success);
+        Assert.Null(memory.LastInput);
+        var result = await executor.ExecuteAsync(context, call, CancellationToken.None);
+        Assert.True(result.Success);
+        Assert.Equal(8, memory.LastInput!.NovelId);
+        var missing = await executor.ExecuteAsync(context, call with { Name = "edit" }, CancellationToken.None);
+        Assert.False(missing.Success);
+        Assert.Contains("not registered", missing.Error);
+    }
+
+    [Fact]
     public void CreateToolsIncludesReadAndEditWhenWorkspaceServicesAreConfigured()
     {
         var events = new RecordingBridgeEventSink();

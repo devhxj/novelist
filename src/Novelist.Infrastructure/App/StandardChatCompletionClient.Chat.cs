@@ -85,23 +85,24 @@ public sealed partial class StandardChatCompletionClient
     {
         private readonly Dictionary<int, StreamingToolCall> _calls = [];
 
-        public IEnumerable<ChatCompletionStreamEvent> Read(JsonElement root)
+        public void Read(JsonElement root, List<ChatCompletionStreamEvent> events)
         {
             if (root.Get("error").ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
                 throw ProviderError("聊天请求返回错误，请检查模型和网关。", false);
             if (root.Get("usage") is { ValueKind: JsonValueKind.Object } usage)
-                yield return new(ChatCompletionStreamEventKind.Usage, Usage: usage);
-            var choice = root.Items("choices").FirstOrDefault();
+                events.Add(new(ChatCompletionStreamEventKind.Usage, Usage: usage.Clone()));
+            var choice = root.FirstItem("choices");
             var finish = choice.Str("finish_reason");
             if (finish is not ("" or "stop" or "tool_calls"))
                 throw ProviderError(finish == "length" ? "模型输出预算耗尽。" : "聊天响应未正常结束。", false);
             var delta = choice.Get("delta");
             if (delta.Str("reasoning_content") is { Length: > 0 } thinking)
-                yield return new(ChatCompletionStreamEventKind.Thinking, thinking);
+                events.Add(new(ChatCompletionStreamEventKind.Thinking, thinking));
             if (delta.Str("content") is { Length: > 0 } text)
-                yield return new(ChatCompletionStreamEventKind.Content, text);
+                events.Add(new(ChatCompletionStreamEventKind.Content, text));
 
-            foreach (var item in delta.Items("tool_calls"))
+            if (delta.Get("tool_calls") is not { ValueKind: JsonValueKind.Array } calls) return;
+            foreach (var item in calls.EnumerateArray())
             {
                 var index = item.Get("index");
                 var i = index.ValueKind == JsonValueKind.Undefined ? 0 :

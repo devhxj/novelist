@@ -36,7 +36,16 @@ public sealed class FileSystemLlmConfigurationService : ILlmConfigurationService
     private readonly AppInitializationOptions _options;
     private readonly HttpClient _httpClient;
     private readonly SemaphoreSlim _mutex = new(1, 1);
-    private (byte[] Content, LlmConfigViewPayload View)? _cache;
+    private ConfigSnapshot? _cache;
+
+    private sealed class ConfigSnapshot(byte[] content, LlmConfigViewPayload view)
+    {
+        public byte[] Content { get; } = content;
+        public LlmConfigViewPayload View { get; } = view;
+
+        // 同一份密文只排序一次。配置被替换时，模型列表和视图一起失效。
+        public Lazy<IReadOnlyList<AvailableModelPayload>> Models { get; } = new(() => BuildModels(view));
+    }
 
     public FileSystemLlmConfigurationService(
         AppInitializationOptions? options = null,
@@ -46,7 +55,13 @@ public sealed class FileSystemLlmConfigurationService : ILlmConfigurationService
         _httpClient = httpClient ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
     }
 
-    public async ValueTask<LlmConfigViewPayload> GetConfigAsync(CancellationToken cancellationToken)
+    public async ValueTask<LlmConfigViewPayload> GetConfigAsync(CancellationToken cancellationToken) =>
+        (await LoadAsync(cancellationToken)).View;
+
+    public async ValueTask<IReadOnlyList<AvailableModelPayload>> GetModelsAsync(CancellationToken cancellationToken) =>
+        (await LoadAsync(cancellationToken)).Models.Value;
+
+    private async ValueTask<ConfigSnapshot> LoadAsync(CancellationToken cancellationToken)
     {
         await _mutex.WaitAsync(cancellationToken);
         try
@@ -55,7 +70,7 @@ public sealed class FileSystemLlmConfigurationService : ILlmConfigurationService
             if (!File.Exists(path))
             {
                 _cache = null;
-                return BuildConfigView(new());
+                return new([], BuildConfigView(new()));
             }
 
             await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
@@ -79,19 +94,17 @@ public sealed class FileSystemLlmConfigurationService : ILlmConfigurationService
         }
     }
 
-    private LlmConfigViewPayload ReadConfig(ReadOnlySpan<byte> encrypted)
+    private ConfigSnapshot ReadConfig(ReadOnlySpan<byte> encrypted)
     {
         // 其他实例也能替换配置文件。每次核对完整密文，内容一致才复用只读视图。
         if (_cache is { } cached && encrypted.SequenceEqual(cached.Content))
-            return cached.View;
+            return cached;
 
         _cache = null;
         var user = JsonSerializer.Deserialize(Decrypt(encrypted), FileSystemJsonContext.Default.UserLlmConfig)
             ?? throw new InvalidOperationException("LLM config is empty or malformed.");
         NormalizeUserConfig(user);
-        var view = BuildConfigView(user);
-        _cache = (encrypted.ToArray(), view);
-        return view;
+        return _cache = new(encrypted.ToArray(), BuildConfigView(user));
     }
 
     public async ValueTask SaveConfigAsync(LlmConfigViewPayload input, CancellationToken cancellationToken)
@@ -111,9 +124,8 @@ public sealed class FileSystemLlmConfigurationService : ILlmConfigurationService
         }
     }
 
-    public async ValueTask<IReadOnlyList<AvailableModelPayload>> GetModelsAsync(CancellationToken cancellationToken)
+    private static IReadOnlyList<AvailableModelPayload> BuildModels(LlmConfigViewPayload config)
     {
-        var config = await GetConfigAsync(cancellationToken);
         return config.Providers
             .Where(p => p.Enabled && !string.IsNullOrWhiteSpace(p.ApiKey) && !string.IsNullOrWhiteSpace(p.BaseUrl))
             .SelectMany(provider => provider.BuiltinModels.Concat(provider.CustomModels).Select(model => new AvailableModelPayload(
@@ -127,7 +139,7 @@ public sealed class FileSystemLlmConfigurationService : ILlmConfigurationService
                 model.SupportsVision) { SupportsTools = model.SupportsTools }))
             .OrderBy(model => model.ProviderName, StringComparer.Ordinal)
             .ThenBy(model => model.ModelName, StringComparer.Ordinal)
-            .ToArray();
+            .ToList().AsReadOnly();
     }
 
     public ValueTask<IReadOnlyList<ModelInfoPayload>> DiscoverModelsAsync(
@@ -234,10 +246,7 @@ public sealed class FileSystemLlmConfigurationService : ILlmConfigurationService
             payload["thinking"] = new Dictionary<string, object?> { ["type"] = "disabled" };
 
         using var request = new HttpRequestMessage(HttpMethod.Post, endpointUrl);
-        request.Content = new StringContent(
-            AotJson.Serialize(payload),
-            Encoding.UTF8,
-            "application/json");
+        request.Content = AotJson.CreateContent(payload);
 
         LlmHeaders.Apply(request, endpointType, apiKey);
         var body = await SendAsync(request, apiKey, cancellationToken);

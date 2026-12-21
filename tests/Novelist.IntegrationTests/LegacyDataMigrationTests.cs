@@ -77,6 +77,11 @@ public sealed class LegacyDataMigrationTests : IDisposable
         Assert.Equal("session_legacy", settingsPayload.LastSessionId);
         Assert.Equal("旧作者", settingsPayload.UserName);
 
+        var chapterIndex = JsonElement.Parse(await File.ReadAllBytesAsync(
+            Path.Combine(newData, "novels", "1", "metadata", "chapters.json")));
+        Assert.Equal(102, chapterIndex.GetProperty("next_id").GetInt64());
+        Assert.False(chapterIndex.TryGetProperty("deleted_items", out _));
+        Assert.False(chapterIndex.TryGetProperty("next_chapter_number", out _));
         var chapters = new FileSystemChapterContentService(options, novelService);
         var chapter = Assert.Single(await chapters.GetChaptersAsync(1, CancellationToken.None));
         Assert.Equal(101, chapter.Id);

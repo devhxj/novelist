@@ -3,16 +3,10 @@ using System.Text.Json.Serialization;
 
 namespace Novelist.Infrastructure.App;
 
-[JsonSourceGenerationOptions(JsonSerializerDefaults.Web, WriteIndented = true)]
-[JsonSerializable(typeof(LegacyDataMigrationService.NovelStoreDocument), TypeInfoPropertyName = "LegacyNovelStore")]
+// 仅保留迁移专用格式。其余目标文件与日常读写共用 FileSystemJsonContext。
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web, WriteIndented = true,
+    GenerationMode = JsonSourceGenerationMode.Metadata)]
 [JsonSerializable(typeof(LegacyDataMigrationService.ChapterStoreDocument), TypeInfoPropertyName = "LegacyChapterStore")]
-[JsonSerializable(typeof(LegacyDataMigrationService.PreferenceStoreDocument), TypeInfoPropertyName = "LegacyPreferenceStore")]
-[JsonSerializable(typeof(LegacyDataMigrationService.WorldEntityStoreDocument), TypeInfoPropertyName = "LegacyWorldEntityStore")]
-[JsonSerializable(typeof(LegacyDataMigrationService.PlanningStoreDocument), TypeInfoPropertyName = "LegacyPlanningStore")]
-[JsonSerializable(typeof(LegacyDataMigrationService.ChatSessionStoreDocument), TypeInfoPropertyName = "LegacyChatSessionStore")]
-[JsonSerializable(typeof(LegacyDataMigrationService.WritingLogDocument), TypeInfoPropertyName = "LegacyWritingLog")]
 [JsonSerializable(typeof(LegacyDataMigrationService.MigrationManifest), TypeInfoPropertyName = "LegacyMigrationManifest")]
 [JsonSerializable(typeof(LegacyDataMigrationService.LegacyLlmConfigDocument), TypeInfoPropertyName = "LegacyLlmConfig")]
-internal partial class LegacyJsonContext : JsonSerializerContext
-{
-}
+internal sealed partial class LegacyJsonContext : JsonSerializerContext;

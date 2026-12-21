@@ -77,7 +77,7 @@ public sealed class DeepSeekWebSearchService : IWebSearchService, IDisposable
         var endpoint = LlmEndpoint.BuildSearchUrl(provider.BaseUrl, provider.EndpointType);
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
-            Content = new StringContent(AotJson.Serialize(payload), Encoding.UTF8, "application/json")
+            Content = AotJson.CreateContent(payload)
         };
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         request.Headers.TryAddWithoutValidation("x-api-key", provider.ApiKey.Trim());

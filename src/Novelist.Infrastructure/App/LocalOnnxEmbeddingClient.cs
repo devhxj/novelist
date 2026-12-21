@@ -588,7 +588,7 @@ public sealed record LocalOnnxTensorInputs(
 
         if (trimPadding)
         {
-            // WordPiece right-pads to 512. Dynamic graphs only need the longest non-padding prefix.
+            // 动态模型只需保留本批最长的有效序列。
             sequenceLength = inputs.Max(input => input.TokenCount);
         }
         var inputIds = new long[inputs.Count * sequenceLength];
@@ -633,13 +633,13 @@ public sealed class BertWordPieceTokenizer
     private const string PadToken = "[PAD]";
     private const int MaxInputCharsPerWord = 100;
 
-    private readonly IReadOnlyDictionary<string, long> _vocabulary;
+    private readonly Dictionary<string, long> _vocabulary;
     private readonly long _unknownId;
     private readonly long _clsId;
     private readonly long _sepId;
     private readonly long _padId;
 
-    private BertWordPieceTokenizer(IReadOnlyDictionary<string, long> vocabulary)
+    private BertWordPieceTokenizer(Dictionary<string, long> vocabulary)
     {
         _vocabulary = vocabulary;
         _unknownId = RequiredToken(vocabulary, UnknownToken);
@@ -674,78 +674,56 @@ public sealed class BertWordPieceTokenizer
             throw new ArgumentOutOfRangeException(nameof(maxSequenceLength), maxSequenceLength, "Max sequence length must be greater than 2.");
         }
 
-        var wordPieces = new List<long>();
-        foreach (var token in BasicTokenize(text))
+        var ids = new long[maxSequenceLength];
+        ids[0] = _clsId;
+        var count = 1;
+        var limit = maxSequenceLength - 1;
+        var lookup = _vocabulary.GetAlternateLookup<ReadOnlySpan<char>>();
+        Span<char> word = stackalloc char[MaxInputCharsPerWord];
+        var length = 0;
+
+        // 中文和标点独立查词。填满有效位置后停止，给末尾的 [SEP] 留一个位置。
+        for (var i = 0; i <= text.Length && count < limit; i++)
         {
-            wordPieces.AddRange(WordPieceTokenize(token));
-        }
-
-        var available = maxSequenceLength - 2;
-        if (wordPieces.Count > available)
-        {
-            wordPieces.RemoveRange(available, wordPieces.Count - available);
-        }
-
-        var inputIds = new List<long>(maxSequenceLength) { _clsId };
-        inputIds.AddRange(wordPieces);
-        inputIds.Add(_sepId);
-
-        var attentionMask = Enumerable.Repeat(1L, inputIds.Count).ToList();
-        var tokenTypeIds = Enumerable.Repeat(0L, inputIds.Count).ToList();
-        while (inputIds.Count < maxSequenceLength)
-        {
-            inputIds.Add(_padId);
-            attentionMask.Add(0);
-            tokenTypeIds.Add(0);
-        }
-
-        return new BertTokenizedInput(inputIds, attentionMask, tokenTypeIds);
-    }
-
-    private IEnumerable<string> BasicTokenize(string text)
-    {
-        var current = new List<char>();
-        foreach (var raw in text)
-        {
-            var value = char.ToLowerInvariant(raw);
-            if (char.IsWhiteSpace(value) || char.IsControl(value))
+            var value = i < text.Length ? char.ToLowerInvariant(text[i]) : '\0';
+            var skip = char.IsWhiteSpace(value) || char.IsControl(value);
+            if (!skip && !IsCjk(value) && !IsPunctuation(value))
             {
-                foreach (var token in FlushCurrent(current))
-                {
-                    yield return token;
-                }
-
+                if (length < word.Length) word[length] = value;
+                length++;
                 continue;
             }
 
-            if (IsCjk(value) || IsPunctuation(value))
+            if (length > word.Length)
             {
-                foreach (var token in FlushCurrent(current))
-                {
-                    yield return token;
-                }
-
-                yield return value.ToString();
-                continue;
+                ids[count++] = _unknownId;
             }
-
-            current.Add(value);
+            else if (length != 0)
+            {
+                if (lookup.TryGetValue(word[..length], out var id)) ids[count++] = id;
+                else
+                {
+                    foreach (var piece in WordPieceTokenize(new string(word[..length])))
+                    {
+                        ids[count++] = piece;
+                        if (count == limit) break;
+                    }
+                }
+            }
+            length = 0;
+            if (!skip && count < limit)
+                ids[count++] = lookup.TryGetValue(new ReadOnlySpan<char>(in value), out var token) ? token : _unknownId;
         }
 
-        foreach (var token in FlushCurrent(current))
-        {
-            yield return token;
-        }
+        ids[count++] = _sepId;
+        ids.AsSpan(count).Fill(_padId);
+        var mask = new long[maxSequenceLength];
+        mask.AsSpan(0, count).Fill(1);
+        return new(ids, mask, new long[maxSequenceLength]);
     }
 
     private IEnumerable<long> WordPieceTokenize(string token)
     {
-        if (token.Length > MaxInputCharsPerWord)
-        {
-            yield return _unknownId;
-            yield break;
-        }
-
         var start = 0;
         var pieces = new List<long>();
         while (start < token.Length)
@@ -785,17 +763,6 @@ public sealed class BertWordPieceTokenizer
         }
     }
 
-    private static IEnumerable<string> FlushCurrent(List<char> current)
-    {
-        if (current.Count == 0)
-        {
-            yield break;
-        }
-
-        yield return new string(current.ToArray());
-        current.Clear();
-    }
-
     private static bool IsCjk(char value)
     {
         return value is >= '\u4E00' and <= '\u9FFF' or
@@ -830,6 +797,7 @@ internal sealed class LocalOnnxEmbeddingRunner : ILocalOnnxEmbeddingRunner, IDis
 {
     public bool SupportsDynamicSequence { get; }
     private readonly InferenceSession _session;
+    private readonly bool _clsPooling;
     private readonly LocalOnnxSessionInputNames _inputNames;
     private readonly object _sync = new();
 
@@ -837,7 +805,13 @@ internal sealed class LocalOnnxEmbeddingRunner : ILocalOnnxEmbeddingRunner, IDis
     {
         try
         {
-            _session = new InferenceSession(options.ModelPath);
+            _clsPooling = options.PoolingStrategy == BuiltinOnnxEmbeddingModel.PoolingStrategy;
+            // 多核桌面上限制内置模型的并行度，给编辑器留出余量。小型设备沿用运行库默认值。
+            using var settings = new SessionOptions();
+            const int maxThreads = 6;
+            if (_clsPooling && Environment.ProcessorCount > 2 * maxThreads)
+                settings.IntraOpNumThreads = maxThreads;
+            _session = new InferenceSession(options.ModelPath, settings);
             try
             {
                 _inputNames = LocalOnnxSessionInputNames.From(ReadSessionInputNames(_session));
@@ -888,9 +862,7 @@ internal sealed class LocalOnnxEmbeddingRunner : ILocalOnnxEmbeddingRunner, IDis
                 using var registration = cancellationToken.Register(static state => ((RunOptions)state!).Terminate = true, run);
                 using var results = _session.Run(requestItems, _session.OutputNames, run);
                 var output = ExtractOutput(results);
-                var values = ExtractFloatValues(output.Tensor);
-                var shape = ExtractTensorDimensions(output.Tensor);
-                return ValueTask.FromResult(CreateTensorOutput(output.Name, values, shape, inputs));
+                return ValueTask.FromResult(CreateTensorOutput(output.Name, output.Tensor, inputs, _clsPooling));
             }
             catch (BridgeRequestException)
             {
@@ -946,37 +918,37 @@ internal sealed class LocalOnnxEmbeddingRunner : ILocalOnnxEmbeddingRunner, IDis
             outputs[0];
     }
 
-    private static float[] ExtractFloatValues(Tensor<float> tensor)
+    internal static LocalOnnxTensorOutput CreateTensorOutput(
+        string outputName, Tensor<float> tensor, LocalOnnxTensorInputs inputs, bool clsPooling)
     {
-        return tensor.ToArray();
-    }
-
-    private static IReadOnlyList<int> ExtractTensorDimensions(Tensor<float> tensor)
-    {
-        return tensor.Dimensions.ToArray();
-    }
-
-    private static LocalOnnxTensorOutput CreateTensorOutput(
-        string outputName,
-        float[] values,
-        IReadOnlyList<int> shape,
-        LocalOnnxTensorInputs inputs)
-    {
-        if (shape.Count == 3)
+        var shape = tensor.Dimensions;
+        if (shape.Length == 3)
         {
             ValidateDimension(shape[0], inputs.BatchSize, "batch");
             ValidateDimension(shape[1], inputs.SequenceLength, "sequence");
             ValidatePositiveDimension(shape[2], "hidden");
             var hiddenSize = shape[2];
-            if (values.LongLength != (long)inputs.BatchSize * inputs.SequenceLength * hiddenSize)
+            if (tensor.Length != (long)inputs.BatchSize * inputs.SequenceLength * hiddenSize)
             {
                 throw ProviderError("ONNX last_hidden_state shape is not compatible with embedding inputs.", retryable: false);
             }
 
-            return new LocalOnnxTensorOutput(values, inputs.BatchSize, inputs.SequenceLength, hiddenSize);
+            // BGE Small 只取每条序列的 [CLS]。原生结果释放前复制首向量，避免复制整批隐藏状态。
+            if (clsPooling && tensor is DenseTensor<float> { IsReversedStride: false } dense)
+            {
+                var vectors = new float[checked(inputs.BatchSize * hiddenSize)];
+                var source = dense.Buffer.Span;
+                for (var batch = 0; batch < inputs.BatchSize; batch++)
+                    source.Slice(batch * inputs.SequenceLength * hiddenSize, hiddenSize)
+                        .CopyTo(vectors.AsSpan(batch * hiddenSize, hiddenSize));
+                return new(vectors, inputs.BatchSize, 1, hiddenSize, IsPooledOutput: true);
+            }
+
+            return new(tensor.ToArray(), inputs.BatchSize, inputs.SequenceLength, hiddenSize);
         }
 
-        if (shape.Count == 2)
+        var values = tensor.ToArray();
+        if (shape.Length == 2)
         {
             ValidateDimension(shape[0], inputs.BatchSize, "batch");
             ValidatePositiveDimension(shape[1], "hidden");
@@ -989,7 +961,7 @@ internal sealed class LocalOnnxEmbeddingRunner : ILocalOnnxEmbeddingRunner, IDis
             return new LocalOnnxTensorOutput(values, inputs.BatchSize, 1, hiddenSize, IsPooledOutput: true);
         }
 
-        if (shape.Count == 1 && inputs.BatchSize == 1)
+        if (shape.Length == 1 && inputs.BatchSize == 1)
         {
             ValidatePositiveDimension(shape[0], "hidden");
             if (values.LongLength != shape[0])

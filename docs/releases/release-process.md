@@ -14,6 +14,8 @@ bash scripts/novelist-publish.sh win-x64
 
 [发布脚本](../../scripts/novelist-publish.sh) 先在暂存目录生成文件，成功后**替换整个输出目录**。默认位置为 `build/bin/novelist/`。只把 `PUBLISH_DIR` 指向专用构建目录。交付时保留可执行文件旁的原生库和资源。
 
+Windows x64 的 Release 原生编译选项统一在[桌面项目](../../src/Novelist.App/Novelist.App.csproj)中设置。常规发布、安装程序和便携包均默认使用 `OptimizationPreference=Size`，合并相同方法体，保留异常堆栈和中文资源。
+
 | 选项 | 行为 |
 |---|---|
 | `NATIVE_AOT` | 脚本对 `win-x64` 默认设为 `1`，其他目标默认 `0`。显式启用时必须传 RID。 |
@@ -42,7 +44,7 @@ foreach ($arguments in @('--smoke-test', '--smoke-test --software')) {
 
 ### 安装包和便携包
 
-安装 Inno Setup 6，确保 Git Bash 能找到 `iscc`。安装路径、快捷方式和打包范围由[安装脚本](../../build/package/windows/setup.iss)定义。下列命令会重新发布，再生成 `build/dist/novelist-v1.2.3-windows-amd64.exe`。版本号仅作示范。
+安装 Inno Setup 6，确保 Git Bash 能找到 `iscc`。安装路径、快捷方式和打包范围由[安装脚本](../../build/package/windows/setup.iss)定义。安装程序用 LZMA2 的 `ultra` 档固实压缩。设置 `PUBLISH_DIR` 时，脚本将该目录的绝对路径传给 Inno Setup。下列命令会重新发布，再生成 `build/dist/novelist-v1.2.3-windows-amd64.exe`。版本号仅作示范。
 
 ```bash
 VERSION=1.2.3 bash scripts/novelist-package-windows.sh

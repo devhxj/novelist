@@ -162,6 +162,8 @@ internal static class NativeApi
         value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out var child) ? child : default;
     internal static string Str(this JsonElement value, string name) =>
         value.Get(name) is { ValueKind: JsonValueKind.String } text ? text.GetString() ?? "" : "";
+    internal static JsonElement FirstItem(this JsonElement value, string name) =>
+        value.Get(name) is { ValueKind: JsonValueKind.Array } array && array.GetArrayLength() > 0 ? array[0] : default;
     internal static IEnumerable<JsonElement> Items(this JsonElement value, string name) =>
         value.Get(name) is { ValueKind: JsonValueKind.Array } array ? array.EnumerateArray() : [];
 
@@ -184,7 +186,7 @@ internal static class NativeApi
         var blocks = type switch
         {
             LlmEndpoint.Messages => root.Items("content"),
-            LlmEndpoint.Gemini => root.Items("candidates").FirstOrDefault().Get("content").Items("parts"),
+            LlmEndpoint.Gemini => root.FirstItem("candidates").Get("content").Items("parts"),
             _ => root.Items("steps").Where(s => s.Str("type") == "model_output").SelectMany(s => s.Items("content"))
         };
         var text = string.Concat(blocks.Where(p => p.Get("thought").ValueKind != JsonValueKind.True).Select(p => p.Str("text")));
