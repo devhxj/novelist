@@ -12,6 +12,7 @@ namespace Novelist.Infrastructure.App;
 /// 选项与 Web 默认值一致，保证既有数据库中的 camelCase 负载可继续读写。
 /// </summary>
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, WriteIndented = false)]
+[JsonSerializable(typeof(ReviewedStoryNotes))]
 [JsonSerializable(typeof(List<SqliteReferenceAdvancedMaterialService.EvidenceRef>), TypeInfoPropertyName = "AdvancedMaterialEvidenceList")]
 [JsonSerializable(typeof(SqliteReferenceAdvancedMaterialService.EvidenceRef), TypeInfoPropertyName = "AdvancedMaterialEvidenceRef")]
 [JsonSerializable(typeof(SqliteReferenceAdvancedMaterialStrategyService.EvidenceRef), TypeInfoPropertyName = "AdvancedMaterialStrategyEvidenceRef")]

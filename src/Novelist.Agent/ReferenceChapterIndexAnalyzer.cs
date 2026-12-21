@@ -36,13 +36,7 @@ public sealed class ReferenceChapterIndexAnalyzer(
         if (!useExternal)
         {
             if (request.Mode != ReferenceChapterSplitModes.Agent) throw new ArgumentException("未知的拆章模式。");
-            var config = await settings.GetSettingsAsync(cancellationToken);
-            var parts = config.SelectedModelKey?.Split('/', 2, StringSplitOptions.TrimEntries);
-            if (parts is not [ { Length: > 0 }, { Length: > 0 } ])
-                throw new InvalidOperationException("请先选择支持工具调用的模型。");
-            provider = parts[0].ToLowerInvariant();
-            model = parts[1];
-            reasoning = config.ReasoningEffort ?? "";
+            (provider, model, reasoning) = await ReferenceToolChatClient.SelectModelAsync(settings, cancellationToken);
         }
         else if (external is null) throw new InvalidOperationException("未配置外部 agy 执行器。");
 
@@ -52,7 +46,7 @@ public sealed class ReferenceChapterIndexAnalyzer(
             report(new(request.NovelId, request.AnchorId, request.RequestId, through, book.Count, headings.Count, stage));
 
         await Progress(0, "扫描原文");
-        // Check the whole book against the budget before spending any model calls.
+        // 发起首次请求前检查全书分段数量，避免处理到一半才发现超出上限。
         var windows = new List<ChapterIndexWindow>();
         for (var start = 1; start <= book.Count;)
         {
@@ -64,7 +58,7 @@ public sealed class ReferenceChapterIndexAnalyzer(
             start = end + 1;
         }
         if (useExternal) checkpoints = null;
-        // Bump the version whenever windowing, tool constraints or heading instructions change.
+        // 分段方式、工具约束或标题识别提示变化时要更新版本，防止复用不兼容的进度。
         var saved = checkpoints is null ? null : await checkpoints.LoadAsync(
             "heading-lines-v1", provider, model, reasoning, windows.Count, cancellationToken);
         foreach (var window in windows)
@@ -89,7 +83,7 @@ public sealed class ReferenceChapterIndexAnalyzer(
             }
             else
             {
-                using var client = new ChapterIndexChatClient(completion, provider, model, reasoning);
+                using var client = new ReferenceToolChatClient(completion, provider, model, reasoning, "拆章", 2);
                 lines = await RunHarnessAsync(client, book, first, last, prompt, stage => Progress(first - 1, stage), cancellationToken);
             }
             cancellationToken.ThrowIfCancellationRequested();
@@ -112,11 +106,11 @@ public sealed class ReferenceChapterIndexAnalyzer(
         return true;
     }
 
-    private static async Task<int[]> RunHarnessAsync(ChapterIndexChatClient client, BookLines book,
+    private static async Task<int[]> RunHarnessAsync(ReferenceToolChatClient client, BookLines book,
         int first, int last, string prompt, Func<string, ValueTask> progress, CancellationToken cancellationToken)
     {
         int[]? submitted = null;
-        var read = new ChapterIndexTool("read_lines", "按绝对行号读取全书任意连续 1 至 32 行，最多 4096 字符。",
+        var read = new ReferenceTool("read_lines", "按绝对行号读取全书任意连续 1 至 32 行，最多 4096 字符。",
             ReadSchema, args =>
             {
                 if (args.Count != 2 || !ReadNumber(args, "first", out var from) || !ReadNumber(args, "last", out var to)
@@ -124,7 +118,7 @@ public sealed class ReferenceChapterIndexAnalyzer(
                     return "行号超出范围。请指定 1 至 32 行。";
                 return book.Render(from, to, 4096, 4096);
             });
-        var submit = new ChapterIndexTool("submit_headings", "提交本段的章节标题行号，无标题则提交空数组。",
+        var submit = new ReferenceTool("submit_headings", "提交本段的章节标题行号，无标题则提交空数组。",
             SubmitSchema, args =>
             {
                 if (FunctionInvokingChatClient.CurrentContext is { } context) context.Terminate = true;
@@ -195,7 +189,7 @@ public sealed class ReferenceChapterIndexAnalyzer(
             return _text.AsSpan(_starts[number - 1], end - _starts[number - 1]).Trim();
         }
 
-        // Include every non-empty line, even when it matches no known heading format.
+        // 所有非空行都参与分段，避免漏掉格式特殊的标题。
         public int WindowEnd(int first, CancellationToken cancellationToken)
         {
             var budget = 16000;

@@ -7,7 +7,7 @@ using Novelist.Infrastructure.App;
 
 namespace Novelist.IntegrationTests;
 
-public sealed partial class ReferenceMaterializationChapterSplitTests
+public sealed partial class ReferenceBookTests
 {
     private const string WindowBookTitle = "第一章 初见";
     private static string ThreeWindows() => WindowBookTitle + "\n" +
@@ -19,7 +19,7 @@ public sealed partial class ReferenceMaterializationChapterSplitTests
     [InlineData("restart", 3)]
     [InlineData("model", 3)]
     [InlineData("reasoning", 3)]
-    public async Task RestartAfterFailureReusesOnlyMatchingValidatedWindows(string scenario, int expectedCalls)
+    public async Task ResumeOnlyMatchingWindows(string scenario, int expectedCalls)
     {
         var failed = new IndexClient((_, turn) => turn switch
         {
@@ -57,7 +57,7 @@ public sealed partial class ReferenceMaterializationChapterSplitTests
     }
 
     [Fact]
-    public async Task CancelledWindowLeavesPreviousPreviewAndRejectsConcurrentIndexingAcrossServices()
+    public async Task IndexingIsExclusiveAndCancellable()
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var client = new IndexClient((_, turn) => Submit(turn is 1 or 4 ? "[1]" : turn == 2 ? "[]" : "[769]"),
@@ -94,7 +94,7 @@ public sealed partial class ReferenceMaterializationChapterSplitTests
     }
 
     [Fact]
-    public async Task HarnessIndexesAllWindowsAndPersistsOnlySourceBoundaries()
+    public async Task IndexAllWindowsFromSourceLines()
     {
         var source = "# 第一章 初见\r\n" + string.Concat(Enumerable.Repeat(new string('甲', 300) + "\r\n", 400))
             + "卷二·归来\r\n乙。";
@@ -151,7 +151,7 @@ public sealed partial class ReferenceMaterializationChapterSplitTests
     [InlineData("[4]")]
     [InlineData("[]")]
     [InlineData("[1],\"path\":\"file\"")]
-    public async Task InvalidIndexNeverBecomesPreview(string lines)
+    public async Task InvalidHeadingsBlockPreview(string lines)
     {
         var client = new IndexClient((_, _) => Submit(lines));
         var (service, input, _, _) = await SetupBookAsync("一\n正文\n二\n尾声", client);
@@ -161,7 +161,7 @@ public sealed partial class ReferenceMaterializationChapterSplitTests
     }
 
     [Fact]
-    public async Task DuplicateLinkedContentsAreExcludedAndSingleChapterCanBeConfirmed()
+    public async Task IgnoreLinkedContentsForSingleChapter()
     {
         var client = new IndexClient((_, _) => Submit("[2,3,4,6]"));
         var (service, input, _, _) = await SetupBookAsync("目录\n一 (text1.html)\n二 (text2.html)\n一\n正文\n二\n尾声", client);
@@ -176,7 +176,7 @@ public sealed partial class ReferenceMaterializationChapterSplitTests
     }
 
     [Fact]
-    public async Task CancelledOrStaleHarnessRunLeavesNoProfile()
+    public async Task CancelledOrStaleRunLeavesNoProfile()
     {
         using var cancel = new CancellationTokenSource();
         string? sourcePath = null;
@@ -194,7 +194,7 @@ public sealed partial class ReferenceMaterializationChapterSplitTests
     }
 
     [Fact]
-    public async Task ReadOnlyLoopStopsAtTheHarnessBudgetWithoutPersistingAnything()
+    public async Task ReadLoopStopsAtBudget()
     {
         var client = new IndexClient((_, turn) => new($"read-{turn}", "read_lines", """{"first":1,"last":2}"""));
         var (service, input, _, _) = await SetupBookAsync("独章\n正文", client);
@@ -204,7 +204,7 @@ public sealed partial class ReferenceMaterializationChapterSplitTests
     }
 
     [Fact]
-    public async Task ChangedAuthorizationOrExcessiveInputPreventsAnyModelRequest()
+    public async Task RejectInvalidInputBeforeModelCall()
     {
         var client = new IndexClient((_, _) => Submit("[1]"));
         var (service, input, _, _) = await SetupBookAsync("章名\n正文", client);
@@ -218,7 +218,7 @@ public sealed partial class ReferenceMaterializationChapterSplitTests
     }
 
     [Fact]
-    public async Task OnlyFullBookExecutorsCanStartIndexing()
+    public async Task OnlyFullBookExecutorsMayIndex()
     {
         Assert.Equal([ReferenceChapterSplitModes.Agent, ReferenceChapterSplitModes.Agy], ReferenceChapterSplitModes.All);
         var client = new IndexClient((_, _) => throw new InvalidOperationException());
@@ -230,7 +230,7 @@ public sealed partial class ReferenceMaterializationChapterSplitTests
     }
 
     [Fact]
-    public async Task HarnessLocatesMixedHeadingsInBomSourceWithFullWidthSpaces()
+    public async Task IndexMixedHeadingsWithBom()
     {
         const string book = "第一辑　夜雨\r\n窗外下起了雨。\r\nChapter 2 — Dawn\r\n天亮了。";
         var (service, request, _, _) = await SetupBookAsync(book, new IndexClient((_, _) => Submit("[1,3]")));
@@ -241,7 +241,7 @@ public sealed partial class ReferenceMaterializationChapterSplitTests
     }
 
     [Fact]
-    public async Task SavedIndexIncludesLateChaptersForPagedReview()
+    public async Task LateChaptersAppearInPreview()
     {
         var book = string.Concat(Enumerable.Range(1, 32).Select(i => $"章 {i}\n正文。\n"));
         var lines = "[" + string.Join(",", Enumerable.Range(0, 32).Select(i => 2 * i + 1)) + "]";
@@ -253,7 +253,7 @@ public sealed partial class ReferenceMaterializationChapterSplitTests
     }
 
     [Fact]
-    public async Task ExplicitExternalModeUsesOnlyTheSelectedExecutorAndSameValidation()
+    public async Task ExternalIndexUsesHostValidation()
     {
         var external = new External();
         var client = new IndexClient((_, _) => throw new InvalidOperationException());
@@ -267,7 +267,7 @@ public sealed partial class ReferenceMaterializationChapterSplitTests
     }
 
     [Fact]
-    public async Task AgyProcessReceivesOnlyPipedInputAndCleansUpAfterSuccessOrCancellation()
+    public async Task AgyUsesStdinAndCleansUp()
     {
         var directories = new List<string>();
         var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -309,7 +309,7 @@ public sealed partial class ReferenceMaterializationChapterSplitTests
     }
 
     [Fact]
-    public void AgyResultMustBeUniqueAndSuccessful()
+    public void RequireOneSuccessfulAgyResult()
     {
         const string ok = """{"event":"result","result":{"status":"SUCCESS","structured_output":{"lines":[1]}}}""";
         Assert.Equal("""{"lines":[1]}""", AgyChapterAgent.ParseResult("{\"event\":\"message\"}\n" + ok));
@@ -355,7 +355,8 @@ public sealed partial class ReferenceMaterializationChapterSplitTests
     }
 
     private sealed class IndexClient(Func<ChatCompletionRequest, int, ChatToolCall> respond,
-        Func<int, CancellationToken, Task>? beforeResponse = null) : IChatCompletionClient
+        Func<int, CancellationToken, Task>? beforeResponse = null,
+        Func<int, string[]>? usageFrames = null) : IChatCompletionClient
     {
         public List<ChatCompletionRequest> Requests { get; } = [];
 
@@ -367,6 +368,8 @@ public sealed partial class ReferenceMaterializationChapterSplitTests
             await Task.Yield();
             yield return new(ChatCompletionStreamEventKind.Thinking, "核对");
             yield return new(ChatCompletionStreamEventKind.ToolCall, ToolCall: respond(request, Requests.Count));
+            foreach (var frame in usageFrames?.Invoke(Requests.Count) ?? [])
+                yield return new(ChatCompletionStreamEventKind.Usage, Usage: System.Text.Json.JsonElement.Parse(frame));
         }
 
         public ValueTask<string> GenerateTextAsync(ChatCompletionRequest request, CancellationToken cancellationToken) =>

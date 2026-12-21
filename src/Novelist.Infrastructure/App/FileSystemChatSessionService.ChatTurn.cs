@@ -12,7 +12,9 @@ public sealed partial class FileSystemChatSessionService
         ChatToolExecutionContext context,
         AvailableModelPayload model,
         bool compressed,
-        SubagentRunRequest? subagent = null) : IChatTurnHandler
+        SubagentRunRequest? subagent = null,
+        AuthorWritingGuide? guide = null,
+        Func<CancellationToken, ValueTask>? checkInputs = null) : IChatTurnHandler
     {
         private readonly StringBuilder _text = new();
         private readonly StringBuilder _thinking = new();
@@ -23,19 +25,21 @@ public sealed partial class FileSystemChatSessionService
 
         public async Task<string> RunAsync(IReadOnlyList<ChatCompletionMessage> messages, CancellationToken cancellationToken)
         {
+            if (checkInputs is not null) await checkInputs(cancellationToken);
             var tools = subagent is null
                 ? owner._toolExecutor?.GetToolDefinitions(context.NovelId) ?? []
                 : owner.GetSubagentToolDefinitions(context.NovelId, subagent.AgentType);
+            var writing = subagent?.AgentType.StartsWith("author_", StringComparison.Ordinal) == true;
             var request = new ChatCompletionRequest(context.ProviderName, context.ModelId, context.ReasoningEffort,
-                messages, tools);
+                WithGuide(messages, guide), tools, MaxOutputTokens: writing ? 8192 : null);
             try
             {
                 await owner._agentRunner.RunAsync(owner._completion, request, subagent?.AgentType ?? "main",
-                    subagent is null ? MaxToolLoopCount : MaxSubagentLoopCount, this, cancellationToken);
+                    writing ? 5 : subagent is null ? MaxToolLoopCount : MaxSubagentLoopCount, this, cancellationToken);
             }
             finally
             {
-                // A later tool may be cancelled after earlier tools have already changed files.
+                // 后续调用取消时，前面已经执行的工具仍可能改过文件，必须保留执行记录。
                 if (_outputs.Count != 0) await FlushExecutedToolsAsync();
             }
             cancellationToken.ThrowIfCancellationRequested();
@@ -47,7 +51,7 @@ public sealed partial class FileSystemChatSessionService
             }
             else if (text.Length > 0 || _thinking.Length > 0)
             {
-                await owner.PersistSubagentAssistantMessageAsync(subagent, text, _thinking.ToString(), cancellationToken);
+                await owner.SaveSubagentReplyAsync(subagent, text, _thinking.ToString(), cancellationToken);
             }
             return text;
         }
@@ -80,6 +84,7 @@ public sealed partial class FileSystemChatSessionService
 
         public async ValueTask<string> InvokeToolAsync(ChatToolCall call, CancellationToken cancellationToken)
         {
+            if (checkInputs is not null) await checkInputs(cancellationToken);
             var output = await owner.ExecuteToolCallAsync(context.NovelId, context.SessionId, context.TurnId,
                 context.ProviderName, context.ModelId, context.ReasoningEffort, Sequence, call,
                 subagent is null ? null : SubagentAllowedTools(subagent.AgentType),
@@ -110,6 +115,7 @@ public sealed partial class FileSystemChatSessionService
             if (_outputs.Count == 0) throw new InvalidOperationException("本轮缺少工具执行记录。");
             await FlushExecutedToolsAsync();
             cancellationToken.ThrowIfCancellationRequested();
+            if (checkInputs is not null) await checkInputs(cancellationToken);
             if (_compressed || !ShouldAutoCompress(_usage)) return null;
             var result = subagent is null
                 ? await owner.CompressSessionContextAsync(context.SessionId, context.NovelId, context.TurnId,
@@ -117,7 +123,7 @@ public sealed partial class FileSystemChatSessionService
                 : await owner.CompressSubagentContextAsync(subagent, history, Sequence, cancellationToken);
             _compressed = true;
             Sequence = result.Seq;
-            return result.Messages;
+            return WithGuide(result.Messages, guide);
         }
     }
 }

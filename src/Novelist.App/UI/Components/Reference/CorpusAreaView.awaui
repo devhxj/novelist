@@ -14,6 +14,7 @@
             <Button Variant="@(ActiveTab == "overview" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => SwitchTab("overview"))">总览</Button>
             <Button Variant="@(ActiveTab == "workspace" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => SwitchTab("workspace"))">制作</Button>
             <Button Variant="@(ActiveTab == "browse" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => SwitchTab("browse"))">浏览</Button>
+            <Button Variant="@(ActiveTab == "authors" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => SwitchTab("authors"))">作者包</Button>
             <Button Variant="@(ActiveTab == "package" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => SwitchTab("package"))">语料包</Button>
         </div>
 
@@ -26,7 +27,7 @@
                 <IconView Document="ArcIcons.Plus" Size="13" Class="mr-1" />
                 <span>添加参考书</span>
             </Button>
-            <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Sm" OnClick="@(_ => RefreshAll())">刷新</Button>
+            <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Sm" OnClick="@(_ => { StoryProfile = null; RefreshAll(); })">刷新</Button>
         </div>
     </div>
 
@@ -90,16 +91,12 @@
                     <div class="flex items-center justify-between gap-2">
                         <div class="flex flex-col gap-0.5">
                             <span class="text-sm font-semibold text-foreground">当前制作：《@anchor.Title》</span>
-                            <span class="text-xs text-muted-foreground">统一管线：1. 切分预览与确认 → 2. 后台 L1 材料化（完成后自动衔接 L2 观察/标本/机理） → 3. 复核候选</span>
+                            <span class="text-xs text-muted-foreground">核对章节后可建立人物与作者画像。提取素材和逐句分析按需启动。</span>
                         </div>
                         <div class="flex items-center gap-1.5 shrink-0">
-                            @if (SplitProfile is { Status: ReferenceChapterSplitProfileStates.Validated })
+                            @if (SplitProfile is { Status: ReferenceChapterSplitProfileStates.Confirmed } confirmed && MatStatus?.SplitProfileId != confirmed.SplitProfileId)
                             {
-                                <Button Size="ButtonSize.Xs" Disabled="Busy" OnClick="ConfirmAndEnqueue">确认并开始材料化</Button>
-                            }
-                            else if (SplitProfile is { Status: ReferenceChapterSplitProfileStates.Confirmed } confirmed && MatStatus?.SplitProfileId != confirmed.SplitProfileId)
-                            {
-                                <Button Size="ButtonSize.Xs" Disabled="Busy" OnClick="ConfirmAndEnqueue">开始材料化</Button>
+                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="Busy" OnClick="ConfirmAndEnqueue">提取素材</Button>
                             }
                             @if (MatStatus is not null && MatStatus.Status is ReferenceMaterializationRunStates.Failed or ReferenceMaterializationRunStates.Cancelled)
                             {
@@ -107,7 +104,7 @@
                             }
                             @if (MatStatus is not null && MatStatus.Status == ReferenceMaterializationRunStates.Completed)
                             {
-                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="Busy" OnClick="TriggerL2Analysis">补充 L2 分析</Button>
+                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="Busy" OnClick="RequestSentenceAnalysis">逐句分析…</Button>
                             }
                         </div>
                     </div>
@@ -169,6 +166,32 @@
                         </div>
                     }
 
+                    @if (SplitProfile is { } selected && selected.AnchorId == anchor.AnchorId)
+                    {
+                        <div class="flex flex-col gap-2 rounded-lg border border-border p-3">
+                            <div class="flex items-center gap-2">
+                                @if (_storyCancellation is not null)
+                                {
+                                    <Button Size="ButtonSize.Sm" Variant="ButtonVariant.Outline" OnClick="@(_ => _storyCancellation?.Cancel())">取消画像</Button>
+                                    <span class="text-xs text-muted-foreground">@StoryProgress</span>
+                                }
+                                else
+                                {
+                                    <Button Size="ButtonSize.Sm" Disabled="Busy" OnClick="BuildStory">@(selected.Status == ReferenceChapterSplitProfileStates.Validated ? "确认并建立画像" : StoryProfile is null ? "建立或继续画像" : "重新分析画像")</Button>
+                                    @if (selected.Status == ReferenceChapterSplitProfileStates.Validated)
+                                    {
+                                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="Busy" OnClick="ConfirmAndEnqueue">确认并提取素材</Button>
+                                    }
+                                }
+                            </div>
+                            <span class="text-xs text-muted-foreground">当前模型会按段提取并独立审查画像，通常每段两次请求，回查历史会增加调用。发送正文、前情和证据，支持续跑。旧版未审查的画像需重建。</span>
+                            @if (StoryProfile is { } story && story.SplitProfileId == selected.SplitProfileId)
+                            {
+                                <StoryProfileView @key="story" Book="@story" Anchor="@anchor" />
+                            }
+                        </div>
+                    }
+
                     @if (MatStatus is { } ms)
                     {
                         <div class="rounded-lg bg-background border border-border p-3 flex flex-col gap-1.5 text-xs">
@@ -188,7 +211,6 @@
                     }
                 </div>
 
-                <!-- 章节进度列表（W2-04） -->
                 @if (ChapterProgressItems.Count > 0)
                 {
                     <div class="rounded-xl border border-border bg-card p-4 flex flex-col gap-2">
@@ -212,7 +234,6 @@
                     </div>
                 }
 
-                <!-- 候选复核流（含分页 W2-04） -->
                 @if (Candidates.Count > 0)
                 {
                     <div class="flex flex-col gap-2">
@@ -287,7 +308,7 @@
                 @if (AdvancedMaterials.Count == 0)
                 {
                     <div class="rounded-lg border border-border bg-card p-4 text-xs text-muted-foreground text-center">
-                        暂无 L2 观测/机理/策略素材。L1 材料化完成后会自动触发 L2 分析，或在「制作」页点击「补充 L2 分析」。
+                        暂无技法分析结果。提取素材后，可在「制作」页按需启动逐句分析。
                     </div>
                 }
                 @foreach (var adv in AdvancedMaterials)
@@ -314,6 +335,10 @@
                     </div>
                 }
             </div>
+        }
+        else if (ActiveTab == "authors")
+        {
+            <AuthorPackManager @key="_currentNovelId" NovelId="@_currentNovelId" />
         }
         else if (ActiveTab == "package")
         {
@@ -355,6 +380,9 @@
     [State] private string _liveStageNotice = string.Empty;
     [State] private ReferenceCorpusAssetTotalsPayload? _assetTotals;
     [State] private ReferenceChapterSplitProfilePayload? _splitProfile;
+    [State] private ReferenceStoryProfile? _storyProfile;
+    [State] private string _storyProgress = "";
+    private CancellationTokenSource? _storyCancellation;
     [State] private ChapterIndexResumeInfo? _resumeInfo;
     [State] private string _splitProgress = string.Empty;
     [State] private string _splitDiagnostic = string.Empty;
@@ -406,6 +434,7 @@
         _unmounted = true;
         _workspaceVersion++;
         _splitCancellation?.Cancel();
+        _storyCancellation?.Cancel();
         foreach (var sub in _subs)
         {
             sub.Dispose();
@@ -418,9 +447,11 @@
     {
         _workspaceVersion++;
         CancelSplit();
+        _storyCancellation?.Cancel();
         App.PostUi(() =>
         {
             SplitProfile = null;
+            StoryProfile = null;
             ResumeInfo = null;
             PreviewPage = 1;
             SplitDiagnostic = string.Empty;
@@ -589,11 +620,31 @@
             anchor.AnchorId == ActiveAnchor?.AnchorId;
         try
         {
-            // W2-04：重新进入制作页自动恢复最新切分方案
             var latestSplit = await App.Runtime.ReferenceMaterialization.GetLatestChapterSplitProfileAsync(
                 new GetLatestReferenceChapterSplitProfilePayload(novelId, anchor.AnchorId),
                 CancellationToken.None);
             var resume = await App.Runtime.ChapterIndex.GetResumeInfoAsync(novelId, anchor.AnchorId, CancellationToken.None);
+            var loaded = StoryProfile;
+            if (latestSplit?.Status == ReferenceChapterSplitProfileStates.Confirmed &&
+                loaded?.SplitProfileId != latestSplit.SplitProfileId && _storyCancellation is null)
+            {
+                try
+                {
+                    var profiles = App.Runtime.StoryProfiles;
+                    loaded = await Task.Run(async () => await profiles.GetStoryProfileAsync(
+                        novelId, anchor.AnchorId, latestSplit.SplitProfileId, null, CancellationToken.None));
+                }
+                catch (Exception ex)
+                {
+                    loaded = null;
+                    App.PostUi(() =>
+                    {
+                        if (Current()) ErrorMessage = ex is InvalidOperationException
+                            ? ReferencePayloadSanitizer.RedactAndBoundText(ex.Message, 260)
+                            : "无法读取画像。请检查参考书来源或重新分析。";
+                    });
+                }
+            }
             var status = await App.Runtime.ReferenceMaterialization.GetMaterializationStatusAsync(
                 new GetReferenceMaterializationStatusPayload(novelId, anchor.AnchorId),
                 CancellationToken.None);
@@ -604,6 +655,7 @@
                 {
                     if (SplitProfile?.SplitProfileId != latestSplit?.SplitProfileId) PreviewPage = 1;
                     SplitProfile = latestSplit;
+                    if (_storyCancellation is null) StoryProfile = latestSplit?.SplitProfileId == loaded?.SplitProfileId ? loaded : null;
                     ResumeInfo = resume;
                 }
                 MatStatus = status;
@@ -702,7 +754,7 @@
             $"允许本机 agy 使用其默认模型分段处理《{anchor.Title}》的带行号原文片段？内容可能发送至外部服务并产生费用。仅通过标准输入发送片段，不提供原文件路径。",
             () =>
             {
-                // Release the modal immediately so progress and cancellation stay accessible.
+                // 先关闭确认框，确保分析期间仍能查看进度和取消。
                 if (!_unmounted && _currentNovelId == novelId && ActiveAnchor?.AnchorId == anchor.AnchorId &&
                     ActiveAnchor.SourceFileHash == anchor.SourceFileHash)
                     _ = RunSplitAsync(ReferenceChapterSplitModes.Agy);
@@ -751,7 +803,7 @@
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested)
         {
-            // Leave the existing preview intact. The finally block clears the progress bar.
+            // 取消只清理进度，继续显示上次生成的预览。
             return;
         }
         catch (Exception ex)
@@ -788,8 +840,72 @@
                 _workspaceVersion++;
                 PreviewPage = 1;
                 SplitProfile = preview;
+                StoryProfile = null;
                 if (mode == ReferenceChapterSplitModes.Agent) ResumeInfo = null;
                 app.Toasts.Success($"识别到 {preview.ChapterCount} 章，请核对预览");
+            });
+        }
+    }
+
+    private async void BuildStory(PointerEvent e)
+    {
+        var anchor = ActiveAnchor;
+        if (_unmounted || Busy || anchor is null || SplitProfile is not { } profile || profile.AnchorId != anchor.AnchorId) return;
+        var app = App;
+        var novelId = _currentNovelId;
+        var cancel = new CancellationTokenSource();
+        var token = cancel.Token;
+        _storyCancellation = cancel;
+        _workspaceVersion++;
+        Busy = true;
+        StoryProgress = "正在核对章节…";
+        ErrorMessage = "";
+        SplitDiagnostic = "";
+        bool Current() => !_unmounted && !token.IsCancellationRequested && novelId == _currentNovelId &&
+            anchor.AnchorId == ActiveAnchor?.AnchorId && profile.SplitProfileId == SplitProfile?.SplitProfileId;
+        try
+        {
+            if (profile.Status != ReferenceChapterSplitProfileStates.Confirmed)
+            {
+                var confirmed = await app.Runtime.ReferenceMaterialization.ConfirmChapterSplitAsync(
+                    new(novelId, anchor.AnchorId, profile.SplitProfileId), token);
+                app.PostUi(() => { if (Current()) SplitProfile = confirmed; });
+            }
+            var profiles = app.Runtime.StoryProfiles;
+            var result = await Task.Run(async () => await profiles.BuildStoryProfileAsync(
+                novelId, anchor.AnchorId, profile.SplitProfileId, p => app.PostUi(() =>
+                {
+                    if (Current() && _storyCancellation == cancel)
+                        StoryProgress = $"{(p.Reused ? "恢复" : "已分析")}第 {p.ChapterIndex} 章 · {p.Completed}/{p.Total} 段 · 本次新增 {p.NewRequests} 次请求";
+                }), token), token);
+            app.PostUi(() =>
+            {
+                if (!Current()) return;
+                _workspaceVersion++;
+                StoryProfile = result;
+                app.Toasts.Success($"画像已更新，共 {result.ThroughChapter} 章");
+            });
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            app.PostUi(() =>
+            {
+                if (Current()) ErrorMessage = ex is InvalidOperationException
+                    ? ReferencePayloadSanitizer.RedactAndBoundText(ex.Message, 260)
+                    : "画像分析未完成。请检查模型和参考书后重试。";
+            });
+        }
+        finally
+        {
+            app.PostUi(() =>
+            {
+                _storyCancellation = null;
+                cancel.Dispose();
+                if (_unmounted) return;
+                Busy = false;
+                StoryProgress = "";
+                if (token.IsCancellationRequested && ActiveTab == "workspace") _ = LoadWorkspaceDetailsAsync();
             });
         }
     }
@@ -818,7 +934,7 @@
             {
                 if (!Current()) return;
                 MatStatus = st;
-                LiveStageNotice = "已入队后台材料化，完成后将自动衔接 L2 观察与标本分析。";
+                LiveStageNotice = "已入队后台材料化，完成后可按需启动逐句分析。";
                 App.Toasts.Success("已入队后台材料化");
             });
             if (Current()) await LoadWorkspaceDetailsAsync();
@@ -845,7 +961,20 @@
         finally { App.PostUi(() => Busy = false); }
     }
 
-    private async void TriggerL2Analysis(PointerEvent _)
+    private void RequestSentenceAnalysis(PointerEvent e)
+    {
+        if (ActiveAnchor is not { } anchor || Busy) return;
+        var novelId = _currentNovelId;
+        App.RequestConfirm("启动逐句分析", $"《{anchor.Title}》将对每个句子分别分析五类写作特征，可能产生大量模型调用和费用。是否继续？",
+            () =>
+            {
+                if (!_unmounted && novelId == _currentNovelId && anchor.AnchorId == ActiveAnchor?.AnchorId)
+                    _ = TriggerL2AnalysisAsync();
+                return Task.CompletedTask;
+            }, confirmLabel: "开始逐句分析", isDestructive: false);
+    }
+
+    private async Task TriggerL2AnalysisAsync()
     {
         var anchor = ActiveAnchor;
         if (anchor is null || Busy) return;

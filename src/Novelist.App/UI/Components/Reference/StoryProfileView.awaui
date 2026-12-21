@@ -1,0 +1,260 @@
+@using AwAUI.Shadcn
+@using Novelist.App.UI.State
+@using Novelist.Contracts.App
+@using Novelist.Core.App
+
+<div class="flex flex-col gap-2 text-xs">
+    <div class="flex items-center gap-1.5">
+        <Button Size="ButtonSize.Xs" Variant="@(Section == "people" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" OnClick="@(_ => SelectSection("people"))">人物变化</Button>
+        <Button Size="ButtonSize.Xs" Variant="@(Section == "events" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" OnClick="@(_ => SelectSection("events"))">剧情因果</Button>
+        <Button Size="ButtonSize.Xs" Variant="@(Section == "author" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" OnClick="@(_ => SelectSection("author"))">作者画像</Button>
+        <span class="text-muted-foreground">截至第</span>
+        <AwAUI.Shadcn.Input Class="w-20" Placeholder="全书" Value="@Cutoff" ValueChanged="@(v => { Cutoff = v; Page = 1; })" />
+        <span class="text-muted-foreground">章 / @Book.ThroughChapter 章</span>
+    </div>
+    @if (Section == "people")
+    {
+        <div class="flex items-center gap-1">
+            <AwAUI.Shadcn.Input Class="flex-1" Placeholder="姓名、已揭示的别名或 #编号" Value="@Person" ValueChanged="@(v => { Person = v; Page = 1; })" />
+            <Button Size="ButtonSize.Xs" Variant="@(Focus == "all" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" OnClick="@(_ => SetFocus("all"))">经历</Button>
+            <Button Size="ButtonSize.Xs" Variant="@(Focus == "knowledge" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" OnClick="@(_ => SetFocus("knowledge"))">认知记录</Button>
+            <Button Size="ButtonSize.Xs" Variant="@(Focus == "relations" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" OnClick="@(_ => SetFocus("relations"))">当前关系</Button>
+        </div>
+    }
+    @if (Section == "events")
+    {
+        <AwAUI.Shadcn.Input Placeholder="输入事件 @@ 后的数字，向前追溯起因。留空显示全部事件" Value="@EventOffset" ValueChanged="@(v => { EventOffset = v; Page = 1; })" />
+    }
+    @if (Section == "author")
+    {
+        <span class="text-muted-foreground">按有证据的章节数排序。单书观察仅适用于本书，阅读效果是模型推测。</span>
+        <div class="flex items-center gap-2">
+            <AwAUI.Shadcn.Input Class="flex-1" Placeholder="作者署名（选填，供跨书对照）" Value="@Author" ValueChanged="@(v => Author = v)" />
+            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="Saving" OnClick="SaveAuthor">保存署名</Button>
+        </div>
+        @if (!string.IsNullOrWhiteSpace(Anchor.Author) && Author.Trim() == Anchor.Author && Cutoff.Length == 0)
+        {
+            @if (MatchingBooks().Any())
+            {
+                <span class="text-muted-foreground">请核实两书出自同一作者再对照。同署名可能重名。</span>
+            }
+            @foreach (var other in MatchingBooks())
+            {
+                <div @key="other.AnchorId" class="flex items-center gap-2">
+                    <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Outline" Disabled="Saving" OnClick="@(_ => Compare(other))">对照《@other.Title》</Button>
+                </div>
+            }
+            @if (ActiveComparison() is not null)
+            {
+                <div class="flex items-center gap-2">
+                    <span class="font-medium text-foreground">与《@ComparedTitle》的共同写法</span>
+                    <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Ghost" OnClick="@(_ => { Comparison = null; Page = 1; })">退出对照</Button>
+                </div>
+            }
+        }
+        @if (!string.IsNullOrEmpty(Message))
+        {
+            <span class="text-muted-foreground">@Message</span>
+        }
+    }
+    @if (VisibleBook() is { } visible)
+    {
+        <span class="text-muted-foreground">@visible.DescribeReview()</span>
+        <span class="text-muted-foreground">@visible.DescribeUsage()</span>
+        @foreach (var row in PageRows(visible))
+        {
+            <div @key="row" class="flex flex-col gap-1 rounded-lg bg-background border border-border p-2">
+                <span class="font-medium text-foreground">@row.Title</span>
+                <span class="text-foreground">@row.Detail</span>
+                <span class="text-muted-foreground">@row.Evidence</span>
+            </div>
+        }
+        <div class="flex items-center gap-2">
+            <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" Disabled="@(Page <= 1)" OnClick="@(_ => Page--)">上一页</Button>
+            <span class="text-muted-foreground">第 @Page 页</span>
+            <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" Disabled="@(!HasNext(visible))" OnClick="@(_ => Page++)">下一页</Button>
+            <span class="text-muted-foreground truncate">@Book.Model</span>
+        </div>
+    }
+    else
+    {
+        <span class="text-muted-foreground">请输入 1 到 @Book.ThroughChapter 之间的章节序号。</span>
+    }
+</div>
+
+@code {
+    public ReferenceStoryProfile Book { get; set; } = null!;
+    public ReferenceAnchorPayload Anchor { get; set; } = null!;
+    private AppState App => Use<AppState>();
+    private const int PageSize = 5;
+    [State] private string _section = "people";
+    [State] private string _cutoff = "";
+    [State] private string _person = "";
+    [State] private string _focus = "all";
+    [State] private string _eventOffset = "";
+    [State] private string _author = "";
+    [State] private int _page = 1;
+    [State] private bool _saving;
+    [State] private string _message = "";
+    [State] private ReferenceStoryProfile? _comparison;
+    [State] private string _comparedTitle = "";
+    private bool _unmounted;
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        Author = Anchor.Author;
+    }
+
+    protected override void OnUnmount()
+    {
+        _unmounted = true;
+        base.OnUnmount();
+    }
+
+    internal void SelectSection(string section)
+    {
+        Section = section;
+        Page = 1;
+    }
+
+    private void SetFocus(string value)
+    {
+        Focus = value;
+        Page = 1;
+    }
+
+    private ReferenceStoryProfile? VisibleBook() => Cutoff.Length == 0 ? Book :
+        int.TryParse(Cutoff, out var chapter) && chapter >= 1 && chapter <= Book.ThroughChapter
+            ? Book.Through(chapter) : null;
+
+    private IEnumerable<ReferenceAnchorPayload> MatchingBooks() =>
+        App.ReferenceAnchorsCell.Value.Where(a => ReferenceStoryProfiles.CanCompare(Anchor, a));
+
+    private ReferenceStoryProfile? ActiveComparison() =>
+        Cutoff.Length == 0 && Author.Trim() == Anchor.Author && Comparison is { } compared &&
+        MatchingBooks().Any(a => a.AnchorId == compared.AnchorId) ? compared : null;
+
+    private async void SaveAuthor(PointerEvent e)
+    {
+        if (Saving) return;
+        var app = App;
+        var novelId = Math.Max(0L, app.ActiveNovelIdCell.Value);
+        Saving = true;
+        Message = "";
+        Comparison = null;
+        Page = 1;
+        try
+        {
+            var updated = await app.Runtime.ReferenceAnchors.UpdateAnchorMetadataAsync(
+                new(novelId, Anchor.AnchorId, Anchor.Title, Author.Trim()), CancellationToken.None);
+            app.PostUi(() =>
+            {
+                if (_unmounted || novelId != Math.Max(0L, app.ActiveNovelIdCell.Value)) return;
+                Author = updated.Author;
+                Message = "署名已保存。可选择署名一致、原文不同的参考书进行对照。";
+                app.BumpReferenceRefresh();
+            });
+        }
+        catch (Exception) { app.PostUi(() => { if (!_unmounted) Message = "无法保存署名，请检查参考书与署名长度。"; }); }
+        finally { app.PostUi(() => { if (!_unmounted) Saving = false; }); }
+    }
+
+    private async void Compare(ReferenceAnchorPayload other)
+    {
+        if (Saving || !ReferenceStoryProfiles.CanCompare(Anchor, other)) return;
+        var app = App;
+        var novelId = Math.Max(0L, app.ActiveNovelIdCell.Value);
+        Saving = true;
+        Message = "";
+        Page = 1;
+        Comparison = null;
+        try
+        {
+            var profiles = app.Runtime.StoryProfiles;
+            var result = await Task.Run(async () =>
+                await profiles.GetStoryProfileAsync(novelId, other.AnchorId, null, null, CancellationToken.None));
+            app.PostUi(() =>
+            {
+                if (_unmounted || novelId != Math.Max(0L, app.ActiveNovelIdCell.Value)) return;
+                if (result is null) Message = "请先给对照作品建立画像。";
+                else { Comparison = result; ComparedTitle = other.Title; }
+            });
+        }
+        catch (Exception) { app.PostUi(() => { if (!_unmounted) Message = "对照作品不可用，请检查原文是否发生变化。"; }); }
+        finally { app.PostUi(() => { if (!_unmounted) Saving = false; }); }
+    }
+
+    private sealed record DisplayRow(string Title, string Detail, string Evidence);
+
+    private bool HasNext(ReferenceStoryProfile book) => Rows(book).Skip(Page * PageSize).Any();
+
+    private IEnumerable<DisplayRow> PageRows(ReferenceStoryProfile book)
+    {
+        var rows = Rows(book).Skip((Page - 1) * PageSize).Take(PageSize).ToArray();
+        return rows.Length == 0
+            ? [new DisplayRow("当前范围内没有匹配记录", "可调整章节范围、人物姓名或对照作品。", "")]
+            : rows;
+    }
+
+    private IEnumerable<DisplayRow> Rows(ReferenceStoryProfile book)
+    {
+        if (Section == "people")
+        {
+            var index = StoryCharacterIndex.From(book.Characters);
+            if (index.Disambiguation(Person) is { } choices)
+            {
+                yield return new("请选择具体人物", choices, "输入对应的 #编号 以查看该人物的记录。");
+                yield break;
+            }
+            if (Focus != "all" && string.IsNullOrWhiteSpace(Person))
+            {
+                yield return new("请先输入姓名或已揭示的别名", "只查询截止章节内的人物记录。", "");
+                yield break;
+            }
+            var history = Focus switch
+            {
+                "knowledge" => index.Knowledge(Person),
+                "relations" => index.Relationships(Person),
+                _ => string.IsNullOrWhiteSpace(Person) ? book.Characters : index.History(Person)
+            };
+            foreach (var item in history)
+                yield return new($"第 {item.Chapter} 章 · 人物 #{index.CharacterId(item.Observation.Person, item.Observation.PersonIdentity)}",
+                    ReferenceStoryProfiles.DescribeChange(item.Observation), $"原文 @{item.Start}　{item.Observation.Quote}");
+        }
+        else if (Section == "events")
+        {
+            var events = string.IsNullOrWhiteSpace(EventOffset) ? book.Events :
+                int.TryParse(EventOffset.Trim().TrimStart('@'), out var offset) ? book.EventChain(offset) : [];
+            foreach (var item in events)
+                yield return new($"第 {item.Chapter} 章", ReferenceStoryProfiles.DescribeEvent(item.Observation),
+                    $"原文 @{item.Start}　{item.Observation.Quote}");
+        }
+        else
+        {
+            var comparison = ActiveComparison();
+            foreach (var (pattern, peer) in book.AuthorObservations(comparison))
+            {
+                var name = ReferenceStoryProfiles.DescribeFeature(pattern.Feature);
+                var count = $"本书 {pattern.ChapterCount}/{book.ThroughChapter} 章";
+                var example = pattern.Examples[0];
+                var detail = ReferenceStoryProfiles.DescribeChoice(example.Observation);
+                var evidence = string.Join("　", pattern.Examples.DistinctBy(e => e.Chapter).Take(2)
+                    .Select(e => $"第 {e.Chapter} 章 @{e.Start}　{e.Observation.Quote}"));
+                if (peer is not null)
+                {
+                    var match = peer.Examples[0];
+                    count += $" · 对照 {peer.ChapterCount}/{comparison!.ThroughChapter} 章";
+                    detail += $"　对照写法 {ReferenceStoryProfiles.DescribeChoice(match.Observation)}";
+                    evidence += $"　对照第 {match.Chapter} 章 @{match.Start}　{match.Observation.Quote}";
+                }
+                else if (book.AlternativeChoice(pattern) is { } alt)
+                {
+                    detail += $"　另一种处理 {ReferenceStoryProfiles.DescribeChoice(alt.Observation)}";
+                    evidence += $"　另一例第 {alt.Chapter} 章 @{alt.Start}　{alt.Observation.Quote}";
+                }
+                yield return new($"{name} · {count}", detail, evidence);
+            }
+        }
+    }
+}

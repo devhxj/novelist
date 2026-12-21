@@ -1336,8 +1336,10 @@ public sealed class ChatSessionServiceTests : IDisposable
         new(ChatCompletionStreamEventKind.ToolCall,
             ToolCall: new ChatToolCall(id, "search_story_memory", """{"query":"旧城"}"""));
 
-    [Fact]
-    public async Task SubagentToolDefinitionsAllowReadOnlyStructuredToolsOnly()
+    [Theory]
+    [InlineData("memory", false)]
+    [InlineData("review", true)]
+    public async Task SubagentToolDefinitionsAllowReadOnlyStructuredToolsOnly(string agentType, bool canStudyReference)
     {
         var options = CreateOptions();
         await InitializeAsync(options);
@@ -1357,7 +1359,7 @@ public sealed class ChatSessionServiceTests : IDisposable
                         ToolCall: new ChatToolCall(
                             "call_memory_1",
                             "run_subagent",
-                            """{"agent_type":"memory","instruction":"整理人物和地点"}"""))
+                            $$"""{"agent_type":"{{agentType}}","instruction":"整理人物和地点"}"""))
                 ],
                 [new ChatCompletionStreamEvent(ChatCompletionStreamEventKind.Content, "记忆报告")],
                 [new ChatCompletionStreamEvent(ChatCompletionStreamEventKind.Content, "完成")]
@@ -1374,7 +1376,9 @@ public sealed class ChatSessionServiceTests : IDisposable
             world,
             planning,
             webFetch: new StaticWebFetchService(),
-            webSearch: new StaticWebSearchService()));
+            webSearch: new StaticWebSearchService(),
+            referenceAnchors: new SqliteReferenceAnchorService(options, novelService),
+            storyProfiles: new SqliteReferenceMaterializationService(options)));
         var service = CreateService(
             options,
             novelService,
@@ -1396,6 +1400,9 @@ public sealed class ChatSessionServiceTests : IDisposable
         Assert.Contains(completion.Requests[0].Tools!, tool => tool.Name == "web_search");
 
         var subagentTools = completion.Requests[1].Tools!.Select(tool => tool.Name).ToArray();
+        Assert.Contains(completion.Requests[0].Tools!, tool => tool.Name == "get_reference_story_profile");
+        Assert.Equal(canStudyReference, subagentTools.Contains("get_reference_story_profile"));
+        Assert.DoesNotContain("get_reference_material_detail", subagentTools);
         Assert.Contains("get_chapter_list", subagentTools);
         Assert.Contains("get_preferences", subagentTools);
         Assert.Contains("get_characters", subagentTools);

@@ -8,7 +8,8 @@ using Novelist.Core.Bridge;
 
 namespace Novelist.Infrastructure.App;
 
-public sealed partial class SqliteReferenceMaterializationService : IReferenceMaterializationService, IReferenceChapterIndexService
+public sealed partial class SqliteReferenceMaterializationService : IReferenceMaterializationService, IReferenceChapterIndexService,
+    IReferenceStoryProfileService
 {
     private const long MaxSourceBytes = 20L * 1024L * 1024L;
     private const string WorkspaceCorpusVisibility = "workspace";
@@ -21,6 +22,7 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
 
     private readonly AppInitializationOptions _options;
     private readonly IReferenceChapterIndexAnalyzer? _indexAnalyzer;
+    private readonly IReferenceStoryAnalyzer? _storyAnalyzer;
     private readonly IReferenceCorpusDatabasePathResolver _databasePathResolver;
     private readonly IReferenceMaterializationModelPreflight _modelPreflight;
     private readonly SqliteReferenceMaterializationRunStore _runStore;
@@ -36,7 +38,8 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
         IReferenceMaterializationSemanticSearch? semanticSearch = null,
         Action? onWorkEnqueued = null,
         IBridgeEventSink? events = null,
-        IReferenceChapterIndexAnalyzer? indexAnalyzer = null)
+        IReferenceChapterIndexAnalyzer? indexAnalyzer = null,
+        IReferenceStoryAnalyzer? storyAnalyzer = null)
     {
         _options = options ?? new AppInitializationOptions();
         _databasePathResolver = databasePathResolver ?? new ReferenceCorpusDatabasePathResolver(_options);
@@ -55,6 +58,7 @@ public sealed partial class SqliteReferenceMaterializationService : IReferenceMa
         _onWorkEnqueued = onWorkEnqueued;
         _events = events;
         _indexAnalyzer = indexAnalyzer;
+        _storyAnalyzer = storyAnalyzer;
     }
 
     public async ValueTask<ReferenceChapterSplitProfilePayload?> GetLatestChapterSplitProfileAsync(

@@ -11,7 +11,7 @@
 | [Novelist.Contracts](../../src/Novelist.Contracts) | 跨层请求、结果、事件载荷和领域常量 |
 | [Novelist.Core](../../src/Novelist.Core) | 服务接口、审批协调器、语料领域逻辑、兼容桥接和事件接口 |
 | [Novelist.Infrastructure](../../src/Novelist.Infrastructure) | 文件、SQLite、Git、模型客户端、会话持久化、检索和后台处理 |
-| [Novelist.Agent](../../src/Novelist.Agent) | Microsoft Agent Framework 的 Harness、工具适配、章节索引分析器和审稿工作流 |
+| [Novelist.Agent](../../src/Novelist.Agent) | Microsoft Agent Framework 的 Harness、工具适配、章节索引分析、画像提取与证据审查、审稿工作流 |
 | [Novelist.App](../../src/Novelist.App) | 组合、窗口、平台对话框、界面状态、组件和事件分发 |
 
 Core 引用 Contracts。Agent 和 Infrastructure 分别依赖 Core 与 Contracts，通过接口协作。App 引用其余四个项目。桌面端直接调用服务并订阅 [InProcessAppEventBus](../../src/Novelist.App/Desktop/InProcessAppEventBus.cs)。Core 仍有兼容分发器和序列化测试，新增桌面功能不需要增加桥接方法。
@@ -19,7 +19,7 @@ Core 引用 Contracts。Agent 和 Infrastructure 分别依赖 Core 与 Contracts
 ## 对话与审稿
 
 1. [ChatPanel](../../src/Novelist.App/UI/Components/Chat/ChatPanel.awaui) 发起对话。[FileSystemChatSessionService](../../src/Novelist.Infrastructure/App/FileSystemChatSessionService.cs) 组织当前作品、会话和章节上下文，提供主代理或子任务对应的工具集合。
-2. [MafChatAgentRunner](../../src/Novelist.Agent/MafChatAgentRunner.cs) 使用 [NovelistHarness](../../src/Novelist.Agent/NovelistHarness.cs) 创建独立运行实例。主对话最多 8 轮模型请求，每个只读子任务最多 50 轮。工具由宿主提供，Harness 自带的技能发现、文件记忆、自动审批和网页搜索等功能关闭。
+2. [MafChatAgentRunner](../../src/Novelist.Agent/MafChatAgentRunner.cs) 使用 [NovelistHarness](../../src/Novelist.Agent/NovelistHarness.cs) 创建独立运行实例。主对话最多 8 轮模型请求，记忆和审稿各最多 50 轮。工具由宿主提供，Harness 自带的技能发现、文件记忆、自动审批和网页搜索等功能关闭。
 3. [ChatTurn](../../src/Novelist.Infrastructure/App/FileSystemChatSessionService.ChatTurn.cs) 处理流式正文、工具执行和用量，保存工具结果并按需压缩上下文。取消后保留已经执行的工具记录。回放历史只展示结果。
 4. `run_subagent` 可启动 `memory` 或 `review`。选择 `memory_review` 时，[MafSubagentWorkflow](../../src/Novelist.Agent/MafSubagentWorkflow.cs) 先检索记忆，再将原任务与最多 16,000 个 UTF-16 代码单元的检索报告交给审稿人。任一步出错或取消都停止，成功时只把最终报告返回主对话。
 
@@ -31,7 +31,7 @@ Core 引用 Contracts。Agent 和 Infrastructure 分别依赖 Core 与 Contracts
 
 | 步骤 | 具体行为 |
 |---|---|
-| 分段 | [ReferenceChapterIndexAnalyzer](../../src/Novelist.Agent/ReferenceChapterIndexAnalyzer.cs) 先计算全文区间。每段至多 384 个非空行，按 16,000 个 UTF-16 代码单元的行首预算分段。每行预览至多 80 个，前后各补至多 3 行。超过 512 段时在调用模型前提示按卷导入。 |
+| 分段 | [ReferenceChapterIndexAnalyzer](../../src/Novelist.Agent/ReferenceChapterIndexAnalyzer.cs) 先计算全文区间。每段至多 384 个非空行，按 16,000 个 UTF-16 代码单元的行首预算分段。每行预览至多 80 个代码单元，前后各补至多 3 行。超过 512 段时在调用模型前提示按卷导入。 |
 | 内部执行 | 每个区间有独立 Harness 会话，最多 5 轮，每轮输出上限 8,192 tokens，提供方设置可进一步限制。`read_lines` 可读取全书连续 1 至 32 行，单次至多 4,096 个字符。`submit_headings` 只接受本段内严格递增的标题行号。 |
 | 恢复 | [ChapterIndexStore](../../src/Novelist.Infrastructure/App/SqliteReferenceMaterializationService.Checkpoints.cs) 对同一本书的内部任务互斥。按来源、模型、推理配置和算法版本复用校验通过的分段。模型运行期间不持有 SQLite 写事务。中断保留已完成段，强制重跑清除分段进度。 |
 | 外部执行 | 经作者单独确认后，[AgyChapterAgent](../../src/Novelist.Infrastructure/App/AgyChapterAgent.cs) 在独立临时目录中启动本机 CLI，按段通过标准输入传入带行号的预览，要求沙箱并限制命令、文件、网页与 MCP 工具。每段 CLI 限时 120 秒，宿主限时 135 秒。取消时尝试结束进程树。外部路径不复用内部检查点。 |
@@ -39,10 +39,40 @@ Core 引用 Contracts。Agent 和 Infrastructure 分别依赖 Core 与 Contracts
 
 章节索引由桌面端启动。兼容桥接只允许确认已有方案，不提供分析启动或外部执行入口。分段遍历保证覆盖全文，语义识别仍可能漏掉标题，必须保留作者核对步骤。
 
+## 人物与作者画像
+
+[画像服务](../../src/Novelist.Infrastructure/App/SqliteReferenceMaterializationService.Story.cs) 按确认后的章节顺序处理全文。每段最多 12,000 个 UTF-16 代码单元，优先在换行处切分。每段依次完成以下操作。
+
+1. [提取](../../src/Novelist.Agent/ReferenceStoryAnalyzer.cs) 通过 `submit_story_notes` 一次提交人物、事件和写法，每类至多 8 条。[宿主](../../src/Novelist.Infrastructure/App/StoryProfileBuilder.cs) 校验字段和引文的唯一位置。前置事件只能引用此前已审查的记录。
+2. [审查](../../src/Novelist.Infrastructure/App/ReviewedStoryNotes.cs) 有候选时，由同一模型的独立 Harness 会话用 `submit_story_review` 一次提交全部判断。缺失、重复或多余的判断都会阻止该段保存。只保留通过项和其余各类的计数。
+3. [人物索引](../../src/Novelist.Core/App/StoryCharacterIndex.cs) 按可见证据分配书内编号。称呼和身份短语共同区分同名者。别名揭示后可以合并经历，原编号仍有效。按截止章重放时不读取后面的记录，关系按方向取最近变化。
+
+[前情摘要](../../src/Novelist.Infrastructure/App/StoryProfileBuilder.Memory.cs) 优先选本段提及的人物，预算 4,096 个代码单元。提取和审查各最多 3 轮。可用 `recall_story` 回查已审查的人物或事件，用 `read_story_evidence` 读取证据所在段内的原文。推测动机不加入后续事实摘要。
+
+[作者画像](../../src/Novelist.Core/App/ReferenceStoryProfiles.cs) 按特征和标签统计覆盖章节数。同署名对照只比较不同原文的共同写法。主聊天和审稿可用 [get_reference_story_profile](../../src/Novelist.Agent/NovelistMafReferenceTools.cs) 查记录，每页最多 6 条，返回章节和偏移，省略引文。记忆子代理没有此工具。
+
+## 作者包与创作代理
+
+### 从画像提炼写法
+
+[构建服务](../../src/Novelist.Infrastructure/App/AuthorPackService.Build.cs) 按来源 ID 排序，读取 1 至 16 部同署名、原文哈希不同的已发布画像。每次模型请求前重查工作区和来源版本。可复用的书跳过模型请求，见[摘要与版本](04-data-contracts-and-engineering-standards.md#作者包与选择)。
+
+[归纳代理](../../src/Novelist.Agent/AuthorPackAnalyzer.cs) 按原文顺序分页，每页最多 96 条，初次提炼约 14,000 个 UTF-16 代码单元，摘要合并约 18,000 个。每页最多提出 16 条写法，由独立会话审查非空候选。跨书合并只发送已审查写法和书序号。宿主还原证据位置，拒绝证据越界、遗漏整本书或含完整已知引文的结果。专名和手法是否适用仍需人工核对。
+
+### 从写法到正文
+
+[筛选](../../src/Novelist.Contracts/App/AuthorPackPayloads.cs) 同时检查参考来源和强度。[检索](../../src/Novelist.Infrastructure/App/AuthorPackRetrieval.cs) 在各维度内按场景相关性、证据覆盖书数排序，同一名次按强度优先。最多取前 10 条，文本预算约 3,600 个代码单元。仅本地 BGE 与 sqlite-vec 可用时计算相似度，失败时按证据和强度排序，不调用远程向量服务。
+
+普通聊天每轮重新解析选择，写法只加入本次请求。已有作者包选择时跳过常规自动语料引用，选择失效时提示用户。
+
+[整章创作](../../src/Novelist.Infrastructure/App/FileSystemChatSessionService.AuthorWriting.cs) 用四个独立 Harness 会话依次规划、起草、审查和修订。每步最多 5 轮，单次请求输出上限 8,192 tokens，阶段结果最多 32,000 个代码单元。四步共用标题、已保存正文、细纲和作品快照，这些材料与要求合计上限 48,000 个代码单元。规划与审查可调用本书只读工具，起草和修订没有工具。关闭风格审查仅在审查阶段省略写法。
+
+[会话服务](../../src/Novelist.Infrastructure/App/FileSystemChatSessionService.ChatTurn.cs) 在阶段开始、工具调用前、工具轮结束及提交前核对工作区、作者包版本与选择、章节身份、正文和细纲。最终只提交一次 `edit`，并沿用创作开始时的正文基线。
+
 ## 从参考书到可检索材料
 
 - **登记与确认**　`SqliteReferenceAnchorService` 登记来源。确认方案后的入队操作检查大模型和向量模型可用性。`SqliteReferenceMaterializationRunStore` 保存方案、运行、章节进度和候选。
-- **材料化**　`ReferenceMaterializationWorker` 处理章节，生成、判定和向量化材料。激活成功后衔接特征分析。制作页可查看进度、失败状态和需要复核的候选。
+- **材料化**　`ReferenceMaterializationWorker` 处理章节，生成、判定和向量化材料。桌面端激活材料后，由用户单独确认是否进行逐句分析。制作页可查看进度、失败状态和需要复核的候选。
 - **进一步分析**　`SqliteReferenceCorpusAnalysisScheduler` 调度，`ReferenceCorpusAnalysisWorker` 处理特征观察和技法标本。`ReferenceCorpusTechniqueVectorMaintenanceLoop` 负责相关向量维护。工作入队时通过通知唤醒后台服务。[CoordinatedAppInitializationService](../../src/Novelist.App/Desktop/CoordinatedAppInitializationService.cs) 在切换数据目录前停止这些服务，初始化完成后再启动。
 - **消费**　`ChapterCorpusCoverageService` 和聊天检索共用可用材料查询。[SqliteReferenceCorpusAnalysisService 的语料包实现](../../src/Novelist.Infrastructure/App/SqliteReferenceCorpusPackageService.cs) 处理观察与标本 JSONL。工作区可见性和当前作品范围贯穿读写。
 

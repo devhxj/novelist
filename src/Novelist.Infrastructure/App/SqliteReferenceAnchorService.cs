@@ -2675,9 +2675,9 @@ public sealed partial class SqliteReferenceAnchorService : IReferenceAnchorServi
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(input);
-        ValidateNovelId(input.NovelId);
+        ValidateNovelIdOrWorkspace(input.NovelId);
         ValidateAnchorId(input.AnchorId);
-        await EnsureNovelExistsAsync(input.NovelId, cancellationToken);
+        if (input.NovelId > 0) await EnsureNovelExistsAsync(input.NovelId, cancellationToken);
 
         var title = NormalizeRequiredText(input.Title, nameof(input.Title), maxLength: 200);
         var author = NormalizeOptionalText(input.Author, nameof(input.Author), maxLength: 200);
@@ -2701,7 +2701,7 @@ public sealed partial class SqliteReferenceAnchorService : IReferenceAnchorServi
                 ? current.SourceTrust
                 : ValidateAllowedText(input.SourceTrust, nameof(input.SourceTrust), AllowedSourceTrustLevels);
             var userTags = input.UserTags is null ? current.UserTags : NormalizeUserTags(input.UserTags);
-            if (current.OwnerScope == ReferenceAnchorOwnerScopes.WorkspaceCorpus &&
+            if ((input.NovelId == 0 || current.OwnerScope == ReferenceAnchorOwnerScopes.WorkspaceCorpus) &&
                 visibility != ReferenceCorpusVisibilities.Workspace)
             {
                 throw new ArgumentException(

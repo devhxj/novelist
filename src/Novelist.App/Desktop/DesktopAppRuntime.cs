@@ -42,6 +42,8 @@ public sealed class DesktopAppRuntime : IAsyncDisposable
     public required IReferenceAnchorService ReferenceAnchors { get; init; }
     public required IReferenceMaterializationService ReferenceMaterialization { get; init; }
     public required IReferenceChapterIndexService ChapterIndex { get; init; }
+    public required IReferenceStoryProfileService StoryProfiles { get; init; }
+    public required IAuthorPackService AuthorPacks { get; init; }
     public required IReferenceCorpusService ReferenceCorpus { get; init; }
     public required IReferenceAdvancedMaterialService ReferenceAdvancedMaterials { get; init; }
     public required IReferenceAdvancedMaterialPipelineService ReferenceAdvancedMaterialPipeline { get; init; }
@@ -199,7 +201,8 @@ public sealed class DesktopAppRuntime : IAsyncDisposable
             semanticSearch: referenceMaterializationSemanticSearch,
             onWorkEnqueued: () => referenceMaterializationWorker?.NotifyWorkAvailable(),
             events: eventBus,
-            indexAnalyzer: new ReferenceChapterIndexAnalyzer(settingsService, chatCompletionClient, new AgyChapterAgent()));
+            indexAnalyzer: new ReferenceChapterIndexAnalyzer(settingsService, chatCompletionClient, new AgyChapterAgent()),
+            storyAnalyzer: new ReferenceStoryAnalyzer(settingsService, chatCompletionClient));
         var referenceMaterializationQualifier = new ReferenceMaterializationChatCompletionQualifier(chatCompletionClient);
         referenceMaterializationWorker = new ReferenceMaterializationWorker(
             materializationDatabasePathResolver,
@@ -207,9 +210,7 @@ public sealed class DesktopAppRuntime : IAsyncDisposable
             new ReferenceMaterializationEmbeddingProcessor(embeddingService, embeddingClient),
             new ReferenceMaterializationVectorIndexer(materializationDatabasePathResolver, sqliteVecProvider),
             chapterMaterialExtractor: referenceMaterializationQualifier,
-            events: eventBus,
-            analysisScheduler: referenceCorpusAnalysisScheduler,
-            wakeAnalysisWorker: () => referenceCorpusAnalysisWorker?.NotifyWorkAvailable());
+            events: eventBus);
         var referenceCorpusService = new SqliteReferenceCorpusService(
             options,
             embeddingService,
@@ -268,7 +269,11 @@ public sealed class DesktopAppRuntime : IAsyncDisposable
             planningService,
             webFetchService,
             webSearchService,
-            referenceAnchorService));
+            referenceAnchorService,
+            storyProfiles: referenceMaterializationService));
+        var authorPacks = new AuthorPackService(materializationDatabasePathResolver, referenceAnchorService,
+            referenceMaterializationService, new AuthorPackAnalyzer(settingsService, chatCompletionClient),
+            embeddingService, embeddingClient, sqliteVecResolver);
         var chatService = new FileSystemChatSessionService(
             options,
             novelService,
@@ -283,7 +288,8 @@ public sealed class DesktopAppRuntime : IAsyncDisposable
             versionControl,
             referenceAnchors: referenceAnchorService,
             planning: planningService,
-            advancedMaterials: referenceAdvancedMaterialService);
+            advancedMaterials: referenceAdvancedMaterialService,
+            authorPacks: authorPacks);
         var chapterCorpusCoverageService = new ChapterCorpusCoverageService(
             referenceAnchorService,
             planningService,
@@ -325,6 +331,8 @@ public sealed class DesktopAppRuntime : IAsyncDisposable
             ReferenceAnchors = referenceAnchorService,
             ReferenceMaterialization = referenceMaterializationService,
             ChapterIndex = referenceMaterializationService,
+            StoryProfiles = referenceMaterializationService,
+            AuthorPacks = authorPacks,
             ReferenceCorpus = referenceCorpusService,
             ReferenceAdvancedMaterials = referenceAdvancedMaterialService,
             ReferenceAdvancedMaterialPipeline = referenceAdvancedMaterialPipeline,

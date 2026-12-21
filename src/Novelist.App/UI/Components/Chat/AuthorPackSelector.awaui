@@ -1,0 +1,189 @@
+@using AwAUI.Shadcn
+@using Novelist.App.UI.State
+@using Novelist.Contracts.App
+@using Novelist.Core.App
+
+<div class="flex flex-col gap-1 text-xs">
+    <div class="flex items-center gap-1">
+        <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Outline" Disabled="@(Busy || Saving)" OnClick="@(_ => Toggle())">@(Expanded ? "收起" : "作者包")</Button>
+        <span class="flex-1 truncate text-muted-foreground">@CurrentLabel()</span>
+        @if (Chapter.HasValue && ValidSelection())
+        {
+            <Button Size="ButtonSize.Xs" Disabled="@(Busy || Saving)" OnClick="@(_ => OnWrite?.Invoke())">按作者包创作</Button>
+        }
+    </div>
+    @if (Expanded)
+    {
+        <div class="novelist-scroll rounded-lg border border-border p-2 flex flex-col gap-2 bg-background" style="max-height: 290px;">
+            <div class="flex items-center gap-1">
+                <Button Size="ButtonSize.Xs" Variant="@(Local ? ButtonVariant.Ghost : ButtonVariant.Secondary)" OnClick="@(_ => ChooseScope(false))">作品默认</Button>
+                @if (Chapter.HasValue)
+                {
+                    <Button Size="ButtonSize.Xs" Variant="@(Local ? ButtonVariant.Secondary : ButtonVariant.Ghost)" OnClick="@(_ => ChooseScope(true))">第 @Chapter 章</Button>
+                    @if (Local)
+                    {
+                        <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Outline" Disabled="@(Busy || Saving)" OnClick="@(_ => Save(null))">恢复继承</Button>
+                    }
+                }
+            </div>
+            @if (Packs.Count == 0)
+            {
+                <span class="text-muted-foreground">到「语料 → 作者包」建立或安装写法。</span>
+            }
+            @foreach (var pack in Packs)
+            {
+                <Button @key="pack.Id" Size="ButtonSize.Xs" Disabled="@(!pack.Available)" Variant="@(Picked == pack.Id ? ButtonVariant.Secondary : ButtonVariant.Outline)" OnClick="@(_ => Pick(pack))">@(pack.Available ? $"{pack.Name} · {pack.Author} v{pack.Version}" : $"{pack.Name} · 请更新")</Button>
+            }
+            @if (Packs.FirstOrDefault(p => p.Id == Picked && p.Available) is { } selected)
+            {
+                @if (selected.Sources.Length > 1)
+                {
+                    <div class="flex items-center flex-wrap gap-1">
+                        <Button Size="ButtonSize.Xs" Variant="@(Source == null ? ButtonVariant.Secondary : ButtonVariant.Ghost)" OnClick="@(_ => Source = null)">综合</Button>
+                        @foreach (var book in selected.Sources)
+                        {
+                            <Button @key="book.AnchorId" Size="ButtonSize.Xs" Variant="@(Source == book.AnchorId ? ButtonVariant.Secondary : ButtonVariant.Ghost)" OnClick="@(_ => Source = book.AnchorId)">@book.Title</Button>
+                        }
+                    </div>
+                }
+                <span class="text-muted-foreground">参考强度 · 0 到 100，0 表示关闭该项</span>
+                <div class="flex gap-1 items-center flex-wrap">
+                    @foreach (var key in Keys)
+                    {
+                        <div @key="key" class="flex flex-col gap-1">
+                            <span class="text-foreground">@key</span>
+                            <AwAUI.Shadcn.Input Class="w-14" Value="@Levels[key]" ValueChanged="@(v => SetLevel(key, v))" />
+                        </div>
+                    }
+                </div>
+                <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Outline" OnClick="@(_ => Review = !Review)">@(Review ? "风格审查 · 已启用" : "风格审查 · 已关闭")</Button>
+            }
+            <div class="flex items-center gap-2">
+                <Button Size="ButtonSize.Xs" Disabled="@(Busy || Saving || !Packs.Any(p => p.Available && p.Id == Picked))" OnClick="@(_ => Apply())">保存选择</Button>
+                <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Ghost" Disabled="@(Busy || Saving)" OnClick="@(_ => Save(Local ? new AuthorPackBinding("", new()) : null))">@(Local ? "本章停用" : "取消默认")</Button>
+            </div>
+            <span class="text-muted-foreground">普通对话参考已选写法。专用创作会多次请求模型，按现有审批设置提交整章修改。留空按细纲创作。</span>
+        </div>
+    }
+    @if (Notice.Length != 0)
+    {
+        <span class="text-muted-foreground">@Notice</span>
+    }
+</div>
+
+@code {
+    public long NovelId { get; set; }
+    public int? Chapter { get; set; }
+    public bool Busy { get; set; }
+    public Action? OnWrite { get; set; }
+    private AppState App => Use<AppState>();
+    private static readonly string[] Keys = ["笔触", "人物", "剧情", "对白", "节奏"];
+    [State] private IReadOnlyList<AuthorPack> _packs = Array.Empty<AuthorPack>();
+    [State] private AuthorPackSelection _selection = new(null, null);
+    [State] private bool _expanded;
+    [State] private bool _local;
+    [State] private bool _saving;
+    [State] private string _notice = "";
+    [State] private string _picked = "";
+    [State] private long? _source;
+    [State] private bool _review = true;
+    [State] private Dictionary<string, string> _levels = new();
+    private readonly CancellationTokenSource _life = new();
+    private bool _gone;
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        Refresh();
+    }
+
+    protected override void OnUnmount()
+    {
+        _gone = true;
+        _life.Cancel();
+        _life.Dispose();
+        base.OnUnmount();
+    }
+
+    private AuthorPack? ActivePack() => Packs.FirstOrDefault(p => p.Id == Selection.Effective?.PackId);
+    internal string? SelectedPackId => Saving ? null : ActivePack()?.Id;
+
+    private bool ValidSelection() => ActivePack() is { Available: true } pack && Selection.Effective is { } binding &&
+        pack.Techniques.Any(binding.Allows);
+
+    private string CurrentLabel() => ActivePack() is { } p
+        ? $"{(Selection.Chapter == null ? "默认" : "本章")} · {p.Name} {(ValidSelection() ? $"v{p.Version}" : "需重新选择")}"
+        : Selection.Chapter == null ? "未启用" : "本章停用";
+
+    internal void Toggle()
+    {
+        Expanded = !Expanded;
+        if (Expanded) Refresh();
+    }
+
+    private void ChooseScope(bool local)
+    {
+        Local = local;
+        // 切到本章时先显示当前生效的设置，只有点击保存才建立覆盖。
+        var binding = local ? Selection.Effective : Selection.Default;
+        Picked = binding?.PackId ?? "";
+        Source = binding?.SourceId is long id && Packs.Any(p => p.Id == Picked && p.Sources.Any(s => s.AnchorId == id))
+            ? id : null;
+        Review = binding?.Review ?? true;
+        var s = binding?.Strength ?? new AuthorPackStrength();
+        Levels = Keys.Zip(new[] { s.Voice, s.Character, s.Plot, s.Dialogue, s.Rhythm })
+            .ToDictionary(pair => pair.First, pair => pair.Second.ToString());
+    }
+
+    private void Pick(AuthorPack pack)
+    {
+        Picked = pack.Id;
+        Source = null;
+    }
+
+    private void SetLevel(string key, string value) => Levels = new Dictionary<string, string>(Levels) { [key] = value };
+
+    private void Apply()
+    {
+        var values = Keys.Select(k => int.TryParse(Levels[k], out var n) ? n : -1).ToArray();
+        if (values.Any(n => n is < 0 or > 100))
+        {
+            Notice = "强度应为 0 到 100 的整数。";
+            return;
+        }
+        Save(new(Picked, new(values[0], values[1], values[2], values[3], values[4]), Source, Review));
+    }
+
+    private void Save(AuthorPackBinding? value)
+    {
+        if (!Busy && !Saving) Refresh(true, value);
+    }
+
+    private async void Refresh(bool save = false, AuthorPackBinding? value = null)
+    {
+        var app = App;
+        var service = app.Runtime.AuthorPacks;
+        var token = _life.Token;
+        Saving = true;
+        Notice = "";
+        try
+        {
+            if (save) await service.BindAsync(NovelId, Local ? Chapter : null, value, token);
+            var packs = await service.ListAsync(NovelId, token);
+            var choice = await service.GetSelectionAsync(NovelId, Chapter, token);
+            app.PostUi(() =>
+            {
+                if (_gone) return;
+                Packs = packs;
+                Selection = choice;
+                ChooseScope(choice.Chapter is not null);
+                if (save) Expanded = false;
+            });
+        }
+        catch (Exception ex)
+        {
+            app.PostUi(() => { if (!_gone) Notice = ReferencePayloadSanitizer.RedactAndBoundText(ex.Message, 140); });
+        }
+        finally { app.PostUi(() => { if (!_gone) Saving = false; }); }
+    }
+}

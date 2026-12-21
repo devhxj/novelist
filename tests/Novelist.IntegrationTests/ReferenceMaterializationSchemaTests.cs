@@ -9,7 +9,7 @@ public sealed class ReferenceMaterializationSchemaTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "novelist-tests", Guid.NewGuid().ToString("N"));
 
     [Fact]
-    public async Task ChapterSplitProvisioningCreatesTheAdditiveMaterializationTablesAndIndexes()
+    public async Task CreateRunTablesAndIndexes()
     {
         var options = CreateOptions();
         var anchor = await CreateAnchorAsync(options);
@@ -30,20 +30,59 @@ public sealed class ReferenceMaterializationSchemaTests : IDisposable
     }
 
     [Fact]
-    public async Task MaterializationRunSchemaAcceptsAdjustableBatchSizesAndRejectsDuplicateGenerationKeys()
+    public async Task FlexibleBatchesRequireUniqueGenerations()
     {
         var options = CreateOptions();
         var anchor = await CreateAnchorAsync(options);
         var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 5);
 
         await InsertRunAsync(options, anchor.AnchorId, profile.SplitProfileId, "run-1", "generation-1", 1);
-        // 批大小已是可调参数：schema 上的 (1, 5, 10) 白名单已移除，
-        // 7 这类值现在可以直接写入（范围由服务层守住，不靠 CHECK）。
+        // 批大小由服务层校验，数据库不再限定可选值。
         await InsertRunAsync(options, anchor.AnchorId, profile.SplitProfileId, "run-custom", "generation-custom", 7);
 
         var duplicateGeneration = await Assert.ThrowsAsync<SqliteException>(() =>
             InsertRunAsync(options, anchor.AnchorId, profile.SplitProfileId, "run-duplicate", "generation-1", 1).AsTask());
         Assert.Equal(19, duplicateGeneration.SqliteErrorCode);
+    }
+
+    [Theory]
+    [InlineData("5, 10")]
+    [InlineData("1, 5, 10")]
+    public async Task RemoveLegacyBatchCheck(string allowed)
+    {
+        var options = CreateOptions();
+        var anchor = await CreateAnchorAsync(options);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 5);
+        await using var db = await OpenConnectionAsync(options);
+        await using var command = db.CreateCommand();
+
+        // 在空表上还原两种旧约束，后续通过真实的升级入口验证备份和回填。
+        command.CommandText = "SELECT sql FROM sqlite_master WHERE name='reference_materialization_runs'";
+        var schema = Assert.IsType<string>(await command.ExecuteScalarAsync());
+        const string column = "chapter_batch_size INTEGER NOT NULL";
+        Assert.Contains(column, schema);
+        command.CommandText = "DROP TABLE reference_materialization_runs; " +
+            schema.Replace(column, $"{column} CHECK(chapter_batch_size IN ({allowed}))", StringComparison.Ordinal);
+        await command.ExecuteNonQueryAsync();
+        await InsertRunAsync(options, anchor.AnchorId, profile.SplitProfileId, "old", "g1", 5);
+
+        await ReferenceCorpusSchemaProvisioner.EnsureCoreTablesAsync(db, default);
+        await ReferenceCorpusSchemaProvisioner.EnsureCoreTablesAsync(db, default);
+        await InsertRunAsync(options, anchor.AnchorId, profile.SplitProfileId, "new", "g2", 4);
+
+        var tables = await ReadNamesAsync(options, "table");
+        var backup = Assert.Single(tables, table => table.StartsWith("reference_materialization_runs_legacy_", StringComparison.Ordinal));
+        foreach (var table in new[] { backup, "reference_materialization_runs" })
+        {
+            command.CommandText = $"SELECT chapter_batch_size FROM {table} WHERE run_id='old'";
+            Assert.Equal(5L, await command.ExecuteScalarAsync());
+        }
+
+        var directory = Path.GetDirectoryName(db.DataSource)!;
+        var manifest = Assert.Single(Directory.GetFiles(directory, "reference-schema-runs-rebuild-*.json"));
+        using var json = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(manifest));
+        Assert.Equal(backup, json.RootElement.GetProperty("BackupTable").GetString());
+        Assert.Contains("Removed the legacy chapter_batch_size CHECK", json.RootElement.GetProperty("Reason").GetString());
     }
 
     public void Dispose()

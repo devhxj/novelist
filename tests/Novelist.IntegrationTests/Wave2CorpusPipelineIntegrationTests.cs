@@ -55,6 +55,13 @@ public sealed class Wave2CorpusPipelineIntegrationTests : IDisposable
         Assert.Equal(ReferenceCorpusVisibilities.Workspace, anchor.Visibility);
         Assert.Equal(0, anchor.NovelId);
 
+        var signed = await runtime.ReferenceAnchors.UpdateAnchorMetadataAsync(
+            new(0, anchor.AnchorId, anchor.Title, "林间"), default);
+        Assert.Equal("林间", signed.Author);
+        Assert.Equal(ReferenceCorpusVisibilities.Workspace, signed.Visibility);
+        await Assert.ThrowsAsync<ArgumentException>(() => runtime.ReferenceAnchors.UpdateAnchorMetadataAsync(
+            new(0, anchor.AnchorId, anchor.Title, "林间", Visibility: ReferenceCorpusVisibilities.Private), default).AsTask());
+
         var listed = await runtime.ReferenceAnchors.GetAnchorsAsync(0, CancellationToken.None);
         Assert.Contains(listed, a => a.AnchorId == anchor.AnchorId && a.Title == "全局雨夜范本");
 
@@ -346,6 +353,55 @@ public sealed class Wave2CorpusPipelineIntegrationTests : IDisposable
         using var shot = host.CaptureSnapshot(1.0f);
         Assert.NotNull(shot);
         Assert.Equal(1080, shot.Width);
+    }
+
+    [Fact]
+    public async Task StoryProfileViewRendersDistinctCharacterEventAndAuthorPages()
+    {
+        NovelistAwApplication.EnsureLibrariesRegistered();
+        var options = CreateOptions();
+        await using var runtime = DesktopAppRuntime.Create(options);
+        await runtime.Initialization.InitializeAsync(options.DefaultDataDirectory, default);
+        var state = HeadlessAppState.Create(runtime);
+        const string quote = "阿七收起信，没回答。";
+        var file = CreateSourceFile("author-profile.txt", "第一章 雨\n" + quote);
+        var anchor = await runtime.ReferenceAnchors.RegisterMaterializationSourceAsync(
+            new(0, "渡口", "林间", file, "text", "user_provided"), default);
+        state.ReferenceAnchorsCell.Value = [anchor];
+        var panel = new StoryProfileView
+        {
+            Anchor = anchor,
+            Book = new(anchor.AnchorId, "profile", "offline/test", 1,
+                [new(1, 6, new("阿七", "", "守信", "没有回答", "", "", "", "有所顾忌", quote))],
+                [new(1, 6, new("被问起信的来历", "收起信", "话题中断", quote))],
+                [new(1, 6, new("subtext", "withheld_answer", "用收信的动作代替回答", "留下疑问", quote, "被追问时"))])
+                { Reviews = [new(1, 1, 1, 0)], Usage = [new(1, 2, 2, 1234)] }
+        };
+        using var builder = AwAppBuilder.Create().UsePlatform(new HeadlessPlatform())
+            .UseSoftwareRenderer().UseDefaultTextEngine().UseTableLayout().UseInlineFormatting()
+            .UseWindowOptions(new WindowOptions { Title = "Story profiles", Size = new Size(820, 420) });
+        var layout = new Div
+        {
+            Style = "display: flex; flex-direction: column; width: 100%; height: 100%; padding: 18px;",
+            Children = { panel }
+        };
+        using var host = builder.CreateHost(Context.Provide(runtime, Context.Provide(state, layout)));
+        ArcTheme.Attach(host.Root);
+        NovelistTheme.Apply(host.Root, isDark: false);
+        host.RunFrame();
+        var checksums = new HashSet<string>();
+        foreach (var section in new[] { "people", "events", "author" })
+        {
+            panel.SelectSection(section);
+            host.RunFrame();
+            host.RunFrame();
+            using var frame = host.CaptureSnapshot(1.0f);
+            Assert.NotNull(frame);
+            var rgba = frame.ToRgbaUnpremultiplied();
+            Assert.True(checksums.Add(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(rgba))));
+            if (Environment.GetEnvironmentVariable("NOVELIST_SNAPSHOT_DIR") is { Length: > 0 } directory)
+                File.WriteAllBytes(Path.Combine(directory, $"story-{section}.rgba"), rgba);
+        }
     }
 
     private AppInitializationOptions CreateOptions() => new()

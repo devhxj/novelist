@@ -15,6 +15,7 @@ public sealed record ChatInputPayload(
     int? ChapterNumber = null)
 {
     [JsonIgnore] public Guid RequestId { get; init; }
+    [JsonIgnore] public bool AuthorWriting { get; init; }
 }
 
 public sealed record ChatCorpusUsageItemPayload(

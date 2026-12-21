@@ -32,6 +32,7 @@ public sealed partial class NovelistMafToolRegistry
     private readonly IWebFetchService? _webFetch;
     private readonly IWebSearchService? _webSearch;
     private readonly IReferenceAnchorService? _referenceAnchors;
+    private readonly IReferenceStoryProfileService? _storyProfiles;
     private readonly JsonSerializerOptions _serializerOptions;
 
     public NovelistMafToolRegistry(
@@ -67,7 +68,8 @@ public sealed partial class NovelistMafToolRegistry
         IWebSearchService? webSearch = null,
         IReferenceAnchorService? referenceAnchors = null,
         JsonSerializerOptions? serializerOptions = null,
-        IReferenceStyleProfileService? referenceStyleProfiles = null)
+        IReferenceStyleProfileService? referenceStyleProfiles = null,
+        IReferenceStoryProfileService? storyProfiles = null)
     {
         _storyMemory = storyMemory ?? throw new ArgumentNullException(nameof(storyMemory));
         _chapterContent = chapterContent;
@@ -80,6 +82,7 @@ public sealed partial class NovelistMafToolRegistry
         _webFetch = webFetch;
         _webSearch = webSearch;
         _referenceAnchors = referenceAnchors;
+        _storyProfiles = storyProfiles;
         _ = referenceStyleProfiles;
         _serializerOptions = EnsureTypeInfoResolver(serializerOptions ?? DefaultSerializerOptions);
     }
@@ -413,6 +416,8 @@ public sealed partial class NovelistMafToolRegistry
 
             var changeType = NormalizeChangeType(change_type);
             var current = await _chapterContent.GetContentAsync(_context.NovelId, normalizedPath, cancellationToken);
+            if (_context.EditBaseline is { } baseline && ChapterContentBaselineHash.Compute(current) != baseline)
+                throw new InvalidOperationException("生成期间章节已修改，未覆盖当前正文。");
             var proposed = ApplyChange(
                 changeType,
                 current,
@@ -476,7 +481,7 @@ public sealed partial class NovelistMafToolRegistry
             }
 
             await _chapterContent.SaveContentAsync(
-                new SaveContentPayload(_context.NovelId, normalizedPath, proposed),
+                new SaveContentPayload(_context.NovelId, normalizedPath, proposed, ChapterContentBaselineHash.Compute(current)),
                 cancellationToken);
 
             if (!string.IsNullOrWhiteSpace(title) && IsChapterPath(normalizedPath))

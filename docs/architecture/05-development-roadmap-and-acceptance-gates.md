@@ -1,4 +1,4 @@
-# 05 验收与后续验证
+# 05 验收要求
 
 [文档导航](README.md) · [开发环境](../build-setup.md) · [语料性能测试](../corpus-driven-writing/development-plan.md) · [发布流程](../releases/release-process.md)
 
@@ -20,21 +20,17 @@
 | 改动范围 | 重点回归 |
 |---|---|
 | 主对话与子代理 | [ChatSessionServiceTests](../../tests/Novelist.IntegrationTests/ChatSessionServiceTests.cs) 检查多工具顺序、轮次上限、取消、会话隔离、子任务事件和审稿交接。[ApprovalCoordinatorTests](../../tests/Novelist.Tests/ApprovalCoordinatorTests.cs) 检查过期审批与并发请求。 |
-| 全书拆章 | [代理测试](../../tests/Novelist.IntegrationTests/ReferenceMaterializationChapterSplitTests.Agent.cs) 覆盖跨段混合标题、单章、目录、非法行号、取消、同书互斥、配置失效和续跑。[存储测试](../../tests/Novelist.IntegrationTests/ReferenceMaterializationChapterSplitTests.cs) 验证来源变化及两种旧库结构的备份、回滚和重试。 |
-| 材料化与分析 | [运行存储测试](../../tests/Novelist.IntegrationTests/ReferenceMaterializationRunStoreTests.cs) 检查已有方案与任务、逐章进度的关联。[语料集成测试](../../tests/Novelist.IntegrationTests/Wave2CorpusPipelineIntegrationTests.cs) 覆盖全局参考书、预览恢复、后台处理、进度和外部确认界面。 |
+| 全书拆章 | [代理测试](../../tests/Novelist.IntegrationTests/ReferenceBookTests.Agent.cs) 覆盖跨段混合标题、单章、目录、非法行号、取消、同书互斥、配置失效和续跑。[存储测试](../../tests/Novelist.IntegrationTests/ReferenceBookTests.cs) 验证来源变化及两种旧库结构的备份、回滚和重试。 |
+| 人物与作者画像 | [画像测试](../../tests/Novelist.IntegrationTests/ReferenceBookTests.Story.cs) 检查原文证据、截止章、作品隔离和同署名对照。[记忆测试](../../tests/Novelist.IntegrationTests/ReferenceBookTests.Memory.cs) 检查改名、审查排除、历史回查和事件承接。[界面测试](../../tests/Novelist.IntegrationTests/Wave2CorpusPipelineIntegrationTests.cs) 通过无头渲染核对人物、事件和作者页。 |
+| 画像续跑与发布 | [恢复测试](../../tests/Novelist.IntegrationTests/ReferenceBookTests.Recovery.cs) 检查同名候选、编号查询、用量统计、旧版读取、损坏分段重算和发布失败时保留原结果。可单独运行 [128 章离线回归](../corpus-driven-writing/evaluations/README.md#画像离线回归)。 |
+| 作者包与创作 | [归纳与存储测试](../../tests/Novelist.IntegrationTests/ReferenceBookTests.AuthorPacks.cs) 核对跨书证据、单书复用、缓存损坏重算、取消后续跑、权限、导入导出和选择继承。[筛选测试](../../tests/Novelist.Tests/AuthorPackBindingTests.cs) 核对单书证据、强度与停用。[创作测试](../../tests/Novelist.IntegrationTests/AuthorPackWritingTests.cs) 覆盖普通聊天、四阶段创作、审批、变更冲突、取消和作者包界面。 |
+| 材料化与分析 | [迁移测试](../../tests/Novelist.IntegrationTests/ReferenceMaterializationSchemaTests.cs) 验证两种旧批大小约束的移除、数据保留和清单。[运行存储测试](../../tests/Novelist.IntegrationTests/ReferenceMaterializationRunStoreTests.cs) 检查已有方案与任务、逐章进度的关联。[语料集成测试](../../tests/Novelist.IntegrationTests/Wave2CorpusPipelineIntegrationTests.cs) 覆盖全局参考书、预览恢复、后台处理、进度和外部确认界面。 |
 | 向量检索 | [EmbeddingSettingsServiceTests](../../tests/Novelist.IntegrationTests/EmbeddingSettingsServiceTests.cs) 和 [RagIndexServiceTests](../../tests/Novelist.IntegrationTests/RagIndexServiceTests.cs) 检查配置、分段、模型切换、取消和 SQLite 事务失败。使用实际权重的验证见[原生自检](../releases/release-process.md)。 |
 | 工作区、审批、Git | [无头测试](../../tests/Novelist.IntegrationTests/AwAuiHeadlessUiTests.cs)、[写作流程](../../tests/Novelist.IntegrationTests/Wave1WritingLoopIntegrationTests.cs)、[设定与导航](../../tests/Novelist.IntegrationTests/Wave3UxAndWorldIntegrationTests.cs)、[迁移和历史](../../tests/Novelist.IntegrationTests/Wave4PolishAndReleaseIntegrationTests.cs) |
 | 依赖、序列化和分发 | 重新发布 Windows x64 NativeAOT，检查 IL 告警、依赖文件和临时工作区冒烟。涉及分包时验证核心包、完整包和组合包。 |
 
-## 最近一次本地验收
+## 验证范围
 
-2026-12-20，Windows x64，.NET 11。构建无警告、无错误。单元测试 233 项、集成测试 857 项，全部通过。1,000 项微基准与[调度性能测试](../corpus-driven-writing/evidence/README.md)通过。全书拆章和审稿的模型交互使用模拟客户端。
-
-NativeAOT 发布通过默认渲染和软件渲染自检。已验证便携核心包独立启动和组合包文件一致性。本次便携核心包为 17.28 MiB，包含 Small 和 ONNX 运行库的完整包为 36.48 MiB。安装程序已编译。此记录只描述本次验证，后续改动按实际输出刷新。
-
-## 仍需单独验证
-
-- 在干净的 Windows 环境实际安装、升级及卸载，核对现有工作区。
-- 在有合法授权的运行环境验证 agy 登录、外部模型响应和权限。当前测试覆盖模拟进程和用户确认。
-- 在相应系统验证 Linux 和 macOS 的发布产物。Windows 自检不能证明其他平台已通过。
-- 用有权处理的标注数据评测覆盖度和召回质量。模拟任务吞吐、离线模型样例及报告格式测试各有自己的验证范围。
+- [语料调度报告](../corpus-driven-writing/evidence/README.md) 记录合成任务的吞吐、延迟和完整性。画像和创作回归使用模拟模型，真实文风、因果识别和检索质量需[独立评测](../corpus-driven-writing/evaluations/README.md)。
+- [原生自检](../releases/release-process.md#自检) 在临时工作区验证发布产物。Windows 安装、升级、卸载以及 Linux 和 macOS 的运行情况需分别在目标环境验证。
+- 外部 agy 回归使用模拟进程。真实登录、模型调用和权限验证需另行授权。

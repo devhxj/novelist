@@ -1,0 +1,56 @@
+{
+  "schema_version": "corpus-m2-full-scale-metrics-v1",
+  "generated_at": "2026-12-21T03:30:06.5340314+00:00",
+  "result": {
+    "pipeline": "scheduler_snapshot_builder_worker_fake_analyzer",
+    "fixture": "build/tmp/corpus-driven-writing/scale-50k.jsonl",
+    "characters": 50015,
+    "anchors": 16,
+    "libraries": 4,
+    "session_id": "scale-full-session",
+    "session_library_bindings": 4,
+    "jobs": 32,
+    "work_items": 13385,
+    "processed_work_items": 13385,
+    "succeeded_work_items": 13385,
+    "completed_jobs": 32,
+    "completion_rows": 13385,
+    "observation_rows": 1909,
+    "duplicate_outputs": 0,
+    "fake_analyzer_calls": 13385,
+    "elapsed_ms": 508580.074,
+    "throughput_work_items_per_second": 26.31837282716664,
+    "claim_ms": {
+      "count": 32,
+      "p50": 13.3636,
+      "p95": 32.9918,
+      "max": 55.0069
+    },
+    "task_list_ms": {
+      "count": 32,
+      "p50": 49.556,
+      "p95": 62.822,
+      "max": 65.9871
+    },
+    "job_progress_ms": {
+      "count": 32,
+      "p50": 9.1127,
+      "p95": 10.9426,
+      "max": 11.0635
+    },
+    "tokens": {
+      "spent": 133850,
+      "reserved": 0,
+      "persisted_budget_penetration": 0
+    },
+    "storage": {
+      "database_bytes_before_worker": 29749248,
+      "database_bytes_after": 47722496,
+      "managed_bytes_before_worker": 10337072,
+      "managed_bytes_after": 1702704,
+      "analysis_work_item_rows": 13385,
+      "active_leases": 0
+    },
+    "passed": true
+  }
+}

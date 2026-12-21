@@ -368,6 +368,11 @@
 
     <!-- 底部输入与控制区 -->
     <div class="shrink-0 border-t border-border p-2.5 bg-sidebar flex flex-col gap-2">
+        @if (App.ActiveNovelIdCell.Value > 0)
+        {
+            <AuthorPackSelector @key="@($"{App.ActiveNovelIdCell.Value}-{App.ActiveChapterNumber}-{App.ReferenceRefreshKeyCell.Value}")"
+                NovelId="@App.ActiveNovelIdCell.Value" Chapter="@App.ActiveChapterNumber" Busy="@IsStreaming" OnWrite="@WriteWithPack" />
+        }
         <AwAUI.Shadcn.Textarea
             Placeholder="输入创作指令，输入 / 调用技能..."
             Value="@DraftInput"
@@ -880,7 +885,20 @@
         }
     }
 
-    private async Task SendMessageTextAsync(string text)
+    private void WriteWithPack()
+    {
+        if (IsStreaming || App.ActiveChapterNumber is null) return;
+        if (App.ActiveTab?.IsDirty == true)
+        {
+            App.Toasts.Warning("请先保存当前章，创作将以已保存的正文为准。");
+            return;
+        }
+        var text = DraftInput.Trim();
+        DraftInput = "";
+        _ = SendMessageTextAsync(text.Length == 0 ? "按本章细纲和前文完成本章正文。" : text, authorWriting: true);
+    }
+
+    private async Task SendMessageTextAsync(string text, bool authorWriting = false)
     {
         var novelId = App.ActiveNovelIdCell.Peek();
         if (string.IsNullOrWhiteSpace(text) || IsStreaming)
@@ -946,7 +964,7 @@
                     ProviderName: providerName,
                     ModelId: modelId,
                     ReasoningEffort: ReasoningEffort,
-                    ChapterNumber: App.ActiveChapterNumber) { RequestId = requestId },
+                    ChapterNumber: App.ActiveChapterNumber) { RequestId = requestId, AuthorWriting = authorWriting },
                 requestCts.Token);
 
             app.PostUi(() =>

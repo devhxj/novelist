@@ -1,17 +1,6 @@
 # 语料验证脚本
 
-从仓库根目录在 PowerShell 7 中运行。常规必跑项及阈值见[语料性能验收](../../docs/corpus-driven-writing/development-plan.md)。所有工作文件按默认配置写入 `build/tmp/corpus-driven-writing/` 或系统临时目录。
-
-## 常规检查
-
-```powershell
-dotnet restore Novelist.slnx
-dotnet restore scripts/corpus-driven-writing/CorpusHarnessHost/CorpusHarnessHost.csproj
-./scripts/corpus-driven-writing/test-scale-harness.ps1 -Configuration Release -BenchmarkWorkItems 1000
-./scripts/corpus-driven-writing/run-scale-harness.ps1 -Configuration Release
-```
-
-`test-scale-harness.ps1` 运行隔离冒烟与存储微基准。`run-scale-harness.ps1` 默认使用 `FullPipeline` 和 50,000 个合成字符，覆盖调度、快照构建、工作线程和模拟分析器。查看 `scale-50k-progress.json` 和最终的 `scale-50k-metrics.json`。仅测存储时才选 `-Mode JobStore`，并用 `-Output` 另存指标。
+从仓库根目录在 PowerShell 7 中运行。先按[常规检查](../../docs/corpus-driven-writing/development-plan.md#必跑项)还原测试宿主，运行存储微基准和调度测试。默认输出到 `build/tmp/corpus-driven-writing/` 或系统临时目录。
 
 ## 追加检查
 

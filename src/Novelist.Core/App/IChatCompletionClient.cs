@@ -50,7 +50,8 @@ public sealed record ChatToolExecutionContext(
     string ProviderName = "",
     string ModelId = "",
     string ReasoningEffort = "",
-    int CurrentSequence = 0);
+    int CurrentSequence = 0,
+    string? EditBaseline = null);
 
 public sealed record ChatToolExecutionResult(
     bool Success,

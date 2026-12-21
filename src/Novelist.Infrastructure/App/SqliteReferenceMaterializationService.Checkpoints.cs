@@ -27,27 +27,27 @@ public sealed partial class SqliteReferenceMaterializationService
             ? new(reader.GetInt32(0), reader.GetInt32(1), reader.GetString(2)) : null;
     }
 
+    private static FileStream AcquireBookLease(string path, long anchorId)
+    {
+        try
+        {
+            return new FileStream($"{path}.split-{anchorId}.lock", FileMode.OpenOrCreate,
+                FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
+        }
+        catch (IOException ex)
+        {
+            throw new InvalidOperationException("无法锁定参考书，请检查是否已有拆章任务或画像分析正在运行。", ex);
+        }
+    }
+
     private sealed class ChapterIndexStore(string database, ReferenceChapterIndexRequest request)
         : IChapterIndexCheckpoints, IDisposable
     {
-        // The OS releases the file handle on process exit. Never hold a database write lock across model calls.
-        private readonly FileStream _lease = AcquireLease(database, request.AnchorId);
+        // 用文件句柄互斥同书任务。进程退出后系统自动释放，等待模型时无需占用数据库写锁。
+        private readonly FileStream _lease = AcquireBookLease(database, request.AnchorId);
         private string _key = "";
         private string _model = "";
         private int _total;
-
-        private static FileStream AcquireLease(string path, long anchorId)
-        {
-            try
-            {
-                return new FileStream($"{path}.split-{anchorId}.lock", FileMode.OpenOrCreate,
-                    FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
-            }
-            catch (IOException ex)
-            {
-                throw new InvalidOperationException("无法锁定参考书，请检查是否已有拆章任务正在运行。", ex);
-            }
-        }
 
         public void Dispose() => _lease.Dispose();
 

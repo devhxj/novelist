@@ -96,6 +96,21 @@ public sealed class AwAuiFileDialogHost :
         return RunOpenSingleAsync("导入语料包", CorpusPackageOpenFilters, cancellationToken);
     }
 
+    public ValueTask<string?> PickAuthorPackOpenFileAsync(CancellationToken cancellationToken) =>
+        RunOpenSingleAsync("安装作者包", [new("作者包 (*.authorpack)", ["*.authorpack"])], cancellationToken);
+
+    public ValueTask<string?> PickAuthorPackSaveFileAsync(CancellationToken cancellationToken)
+    {
+        var options = new FilePickerOptions
+        {
+            Title = "导出作者包", SuggestedFileName = "写作风格.authorpack", DefaultExtension = "authorpack"
+        };
+        var type = new FilePickerFileType("作者包 (*.authorpack)");
+        type.Patterns.Add("*.authorpack");
+        options.FileTypes.Add(type);
+        return RunSaveAsync(options, cancellationToken);
+    }
+
     public ValueTask<string?> PickImageFileAsync(string title, CancellationToken cancellationToken)
     {
         return RunOpenSingleAsync(title, ImageFilters, cancellationToken);

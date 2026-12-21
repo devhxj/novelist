@@ -42,7 +42,8 @@ public sealed class NovelistMafChatToolExecutor : IChatToolExecutor
             context.ModelId,
             context.ReasoningEffort,
             context.CurrentSequence,
-            call.ArgumentsJson));
+            call.ArgumentsJson,
+            context.EditBaseline));
         var function = tools.SingleOrDefault(item => string.Equals(item.Name, call.Name, StringComparison.Ordinal));
         if (function is null)
         {

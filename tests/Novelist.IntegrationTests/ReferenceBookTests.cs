@@ -6,12 +6,12 @@ using Novelist.Infrastructure.App;
 
 namespace Novelist.IntegrationTests;
 
-public sealed partial class ReferenceMaterializationChapterSplitTests : IDisposable
+public sealed partial class ReferenceBookTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "novelist-tests", Guid.NewGuid().ToString("N"));
 
     [Fact]
-    public async Task RegisterMaterializationSourceSkipsLegacyExtractionAndIsReadyForChapterSplit()
+    public async Task RegisterBookForIndexing()
     {
         var options = CreateOptions();
         await InitializeAsync(options);
@@ -36,7 +36,7 @@ public sealed partial class ReferenceMaterializationChapterSplitTests : IDisposa
     }
 
     [Fact]
-    public async Task RegisterMaterializationSourceFromContentWritesAppDataFileAndRegisters()
+    public async Task RegisterBookFromText()
     {
         var options = CreateOptions();
         await InitializeAsync(options);
@@ -58,7 +58,7 @@ public sealed partial class ReferenceMaterializationChapterSplitTests : IDisposa
     }
 
     [Fact]
-    public async Task RegisterMaterializationSourceFromContentRejectsUnsupportedExtensions()
+    public async Task RejectUnsupportedSourceFormat()
     {
         var options = CreateOptions();
         await InitializeAsync(options);
@@ -76,7 +76,7 @@ public sealed partial class ReferenceMaterializationChapterSplitTests : IDisposa
     }
 
     [Fact]
-    public async Task ConfirmChapterSplitMarksTheProfileStaleWhenTheSourceHashChanged()
+    public async Task ChangedSourceInvalidatesPreview()
     {
         var options = CreateOptions();
         await InitializeAsync(options);
@@ -107,7 +107,7 @@ public sealed partial class ReferenceMaterializationChapterSplitTests : IDisposa
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public async Task UpgradePreservesSavedBoundariesAndCanRetryAfterRollback(bool olderSchema, bool injectFailure)
+    public async Task SchemaUpgradeCanRetryAfterRollback(bool olderSchema, bool injectFailure)
     {
         const string book = "# 初见\n雨。\n# 归途\n雪。";
         var (service, request, _, _) = await SetupBookAsync(book, new IndexClient((_, _) => Submit("[1,3]")));

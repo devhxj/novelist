@@ -5,12 +5,25 @@ using Novelist.Core.App;
 
 namespace Novelist.Agent;
 
-/// <summary>Adapts the configured provider to a tool-only, single-call-per-turn Harness session.</summary>
-internal sealed class ChapterIndexChatClient(
-    IChatCompletionClient completion, string provider, string model, string reasoningEffort) : IChatClient
+/// <summary>将模型响应交给 Harness，每轮只接受一次已注册的工具调用。</summary>
+internal sealed class ReferenceToolChatClient(
+    IChatCompletionClient completion, string provider, string model, string reasoningEffort,
+    string task, int toolCount, Func<CancellationToken, ValueTask>? ensureCurrent = null,
+    Action<long?>? recordUsage = null) : IChatClient
 {
+    // 拆章、画像和写法归纳使用同一套模型键解析规则，模型名本身可以含斜杠。
+    internal static async ValueTask<StoryAnalysisModel> SelectModelAsync(
+        IAppSettingsService settings, CancellationToken cancellationToken)
+    {
+        var config = await settings.GetSettingsAsync(cancellationToken);
+        var parts = config.SelectedModelKey?.Split('/', 2, StringSplitOptions.TrimEntries);
+        if (parts is not [{ Length: > 0 }, { Length: > 0 }])
+            throw new InvalidOperationException("请先选择支持工具调用的模型。");
+        return new(parts[0].ToLowerInvariant(), parts[1], config.ReasoningEffort ?? "");
+    }
+
     public object? GetService(Type serviceType, object? serviceKey = null) => null;
-    public void Dispose() { } // The desktop runtime owns the underlying client.
+    public void Dispose() { } // 底层客户端由桌面运行时统一释放。
 
     public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
         CancellationToken cancellationToken = default) =>
@@ -20,10 +33,10 @@ internal sealed class ChapterIndexChatClient(
         IEnumerable<ChatMessage> messages, ChatOptions? options = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var tools = options?.Tools?.OfType<ChapterIndexTool>()
+        var tools = options?.Tools?.OfType<ReferenceTool>()
             .Select(t => new ChatToolDefinition(t.Name, t.Description, t.JsonSchema, Strict: true)).ToArray();
-        if (tools is not { Length: 2 })
-            throw new InvalidOperationException("拆章工具未完整注册。");
+        if (tools is null || tools.Length != toolCount)
+            throw new InvalidOperationException($"{task}工具未完整注册。");
 
         var history = new List<ChatCompletionMessage>();
         if (!string.IsNullOrWhiteSpace(options?.Instructions))
@@ -38,7 +51,7 @@ internal sealed class ChapterIndexChatClient(
             }
 
             var calls = message.Contents.OfType<FunctionCallContent>()
-                .Select(f => f.RawRepresentation as ChatToolCall ?? throw new InvalidOperationException("拆章工具历史不完整。"))
+                .Select(f => f.RawRepresentation as ChatToolCall ?? throw new InvalidOperationException($"{task}工具历史不完整。"))
                 .ToArray();
             var thinking = string.Concat(message.Contents.OfType<TextReasoningContent>().Select(t => t.Text));
             history.Add(new(message.Role.Value, message.Text, thinking, calls.Length == 0 ? null : calls));
@@ -48,15 +61,21 @@ internal sealed class ChapterIndexChatClient(
             MaxOutputTokens: options!.MaxOutputTokens, TemperatureOverride: 0, RequireToolCall: true,
             AllowParallelToolCalls: false);
         ChatToolCall? call = null;
+        long? tokens = null;
         var size = 0;
+        if (ensureCurrent is not null) await ensureCurrent(cancellationToken);
         await foreach (var item in completion.StreamChatAsync(request, cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
             size += item.Data.Length + (item.ToolCall?.ArgumentsJson.Length ?? 0);
-            if (size > 65536)
-                throw new InvalidOperationException("拆章响应超出长度限制。");
+            if (size > 65_536)
+                throw new InvalidOperationException($"{task}响应超出长度限制。");
             switch (item.Kind)
             {
+                case ChatCompletionStreamEventKind.Usage when item.Usage is { ValueKind: JsonValueKind.Object } usage:
+                    // 流式用量按请求累计，重复的末帧只统计一次。
+                    if (TotalTokens(usage) is long total) tokens = Math.Max(tokens ?? 0, total);
+                    break;
                 case ChatCompletionStreamEventKind.Thinking:
                     yield return new ChatResponseUpdate(ChatRole.Assistant, [new TextReasoningContent(item.Data)]);
                     break;
@@ -66,24 +85,33 @@ internal sealed class ChapterIndexChatClient(
                 case ChatCompletionStreamEventKind.ToolCall:
                     if (call is not null || item.ToolCall is not { } next ||
                         !tools.Any(t => t.Name == next.Name) || string.IsNullOrWhiteSpace(next.Id))
-                        throw new InvalidOperationException("每轮必须且只能调用一个拆章工具。");
+                        throw new InvalidOperationException($"每轮必须且只能调用一个{task}工具。");
                     call = next;
                     break;
             }
         }
 
-        // Wait for the complete response before executing anything, including a terminal submission.
-        if (call is null) throw new InvalidOperationException("模型未调用拆章工具，请检查所选模型是否支持工具调用。");
+        // 等响应结束再交给 Harness，防止执行首个调用后才发现模型又提交了第二个。
+        if (call is null) throw new InvalidOperationException($"模型未调用{task}工具，请检查所选模型是否支持工具调用。");
         var arguments = NovelistHarness.ParseArguments(call.ArgumentsJson);
+        recordUsage?.Invoke(tokens);
         yield return new ChatResponseUpdate(ChatRole.Assistant,
             [new FunctionCallContent(call.Id, call.Name, arguments) { RawRepresentation = call }])
         {
             FinishReason = ChatFinishReason.ToolCalls
         };
     }
+
+    private static long? TotalTokens(JsonElement usage)
+    {
+        long? Read(string key) => usage.TryGetProperty(key, out var item) &&
+            item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out var value) && value >= 0 ? value : null;
+        return Read("total_tokens") ?? (Read("input_tokens") + Read("output_tokens")) ??
+            (Read("prompt_tokens") + Read("completion_tokens"));
+    }
 }
 
-internal sealed class ChapterIndexTool(string name, string description, string schema,
+internal sealed class ReferenceTool(string name, string description, string schema,
     Func<AIFunctionArguments, string> invoke) : AIFunction
 {
     public override string Name => name;

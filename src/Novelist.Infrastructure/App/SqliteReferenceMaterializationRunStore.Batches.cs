@@ -7,8 +7,7 @@ namespace Novelist.Infrastructure.App;
 
 internal sealed partial class SqliteReferenceMaterializationRunStore
 {
-    // 批大小已成为可调参数（schema 上的 (1, 5, 10) 白名单已移除）。
-    // 界面滑块给到 5；这里留出余量到 10 以兼容历史值（旧库回填过 10）。
+    // 上限保留为 10，兼容旧库中的批大小。
     private const int MaxChapterBatchSize = 10;
 
     public async ValueTask<string?> ReadNextRunnableRunIdAsync(CancellationToken cancellationToken)
@@ -329,15 +328,8 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
     }
 
     /// <summary>
-    /// 重新分组尚未开始的章节。
-    ///
-    /// 批大小在建 run 时冻结进 chapter_progress.batch_index，于是 M1 之前创建的
-    /// run（值为 1）永远跑不了并发——只剩"重跑整本"或"一直串行"两条路。
-    /// 这里只重排 status = pending 的章节：已完成的保留原批号，因此无需重跑任何一章。
-    ///
-    /// 新批号从当前最大批号 +1 起算，避免与已完成章节的批号撞车。
-    /// 批推进（FindFirstIncompleteBatchIndexAsync）是按数据查第一个有未完成章节的批，
-    /// 不依赖批号连续，所以重排后推进依然正确。
+    /// 只重排待处理章节，已开始的章节保留原批号。
+    /// 新批号接在最大批号之后，推进时按未完成状态查询，允许批号不连续。
     /// </summary>
     public async ValueTask<ReferenceMaterializationRebatchResult> RebatchPendingChaptersAsync(
         string runId,
@@ -345,9 +337,6 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
         CancellationToken cancellationToken)
     {
         var normalizedRunId = NormalizeRunId(runId);
-        // 批大小已是可调参数：schema 上的 (1, 5, 10) 白名单已移除，
-        // 这里守住"必须为正、且不能大到把一批撑成整本书"的边界即可。
-        // 上界留到 10 以兼容历史值（旧库回填过 10）。
         if (chapterBatchSize < ReferenceMaterializationBatchSizes.ChapterWise || chapterBatchSize > MaxChapterBatchSize)
         {
             throw new ArgumentOutOfRangeException(

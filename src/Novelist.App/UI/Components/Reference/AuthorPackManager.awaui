@@ -1,0 +1,258 @@
+@using AwAUI.Shadcn
+@using Novelist.App.UI.State
+@using Novelist.Contracts.App
+@using Novelist.Core.App
+
+<div class="flex flex-col gap-3 text-xs">
+    <div class="flex items-center justify-between gap-2">
+        <span class="text-base font-semibold text-foreground">@(NovelId == 0 ? "工作区作者包" : "作品作者包")</span>
+        <div class="flex items-center gap-2">
+            <Button Size="ButtonSize.Xs" Disabled="@Busy" Variant="ButtonVariant.Outline" OnClick="@(_ => Install())">安装作者包</Button>
+            <Button Size="ButtonSize.Xs" Disabled="@Busy" Variant="ButtonVariant.Outline" OnClick="@(_ => Reload())">刷新</Button>
+        </div>
+    </div>
+    <div class="rounded-xl border border-border bg-card p-4 flex flex-col gap-2">
+        <span class="font-semibold text-foreground">@(Editing is null ? "从已审查的画像提炼写法" : $"更新《{Editing.Name}》 · v{Editing.Version}")</span>
+        <span class="text-muted-foreground">先在「制作 → 作者画像」保存署名。选 1 至 16 部确为同一作者且有权使用的作品。默认复用已审查的单书写法。新分析会向当前模型发送画像和引文，可能产生费用。</span>
+        <AwAUI.Shadcn.Input Placeholder="作者包名称" Value="@PackName" ValueChanged="@(v => PackName = v)" />
+        @foreach (var book in App.ReferenceAnchorsCell.Value)
+        {
+            <div @key="book.AnchorId" class="flex items-center gap-2">
+                <Button Size="ButtonSize.Xs" Disabled="@(Busy || !CanSelect(book))" Variant="@(Selected.Contains(book.AnchorId) ? ButtonVariant.Secondary : ButtonVariant.Outline)" OnClick="@(_ => Toggle(book.AnchorId))">@(Selected.Contains(book.AnchorId) ? "已选" : "选择")</Button>
+                <span class="text-foreground truncate">《@book.Title》　@(string.IsNullOrWhiteSpace(book.Author) ? "待保存署名" : book.Author)</span>
+            </div>
+        }
+        @if (App.ReferenceAnchorsCell.Value.Count == 0)
+        {
+            <span class="text-muted-foreground">添加参考书并建立画像，或安装已有的 .authorpack 文件。</span>
+        }
+        <div class="flex items-center gap-2 flex-wrap">
+            <Button Size="ButtonSize.Sm" Disabled="@(Busy || Selected.Count == 0 || string.IsNullOrWhiteSpace(PackName))" OnClick="@(_ => BuildPack())">@(Rebuild ? "全量归纳" : Editing is null ? "建立作者包" : "增量更新")</Button>
+            <Button Size="ButtonSize.Xs" Disabled="@Busy" Variant="ButtonVariant.Outline" OnClick="@(_ => Rebuild = !Rebuild)">@(Rebuild ? "跳过缓存 · 重新分析全部来源" : "复用单书写法 · 已开启")</Button>
+            @if (Editing is not null)
+            {
+                <Button Size="ButtonSize.Xs" Disabled="@Busy" Variant="ButtonVariant.Ghost" OnClick="@(_ => Edit(null))">取消编辑</Button>
+            }
+            @if (Busy)
+            {
+                <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Outline" OnClick="@(_ => _operation?.Cancel())">停止</Button>
+            }
+            <span class="text-muted-foreground">@Message</span>
+        </div>
+    </div>
+    <span class="font-medium text-foreground">已安装 · @Packs.Count　到写作助手选择默认作者包或单章覆盖</span>
+    @foreach (var pack in Packs)
+    {
+        <div @key="pack.Id" class="rounded-xl border border-border bg-card p-4 flex flex-col gap-2">
+            <span class="text-sm font-semibold text-foreground">@($"{pack.Name}　·　{pack.Author}　v{pack.Version}")</span>
+            <span class="text-muted-foreground">@(pack.NovelId == 0 ? "工作区共享" : "当前作品") · @(pack.Imported ? "外部导入" : "本地提炼") · @(pack.Available ? $"{pack.Sources.Length} 部 · {pack.Techniques.Length} 条写法" : "来源或画像已变化，请更新")</span>
+            <div class="flex items-center gap-2 flex-wrap">
+                @if (pack.Available)
+                {
+                    <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Outline" OnClick="@(_ => Detail = Detail == pack.Id ? "" : pack.Id)">@(Detail == pack.Id ? "收起" : "查看写法")</Button>
+                    <Button Size="ButtonSize.Xs" Disabled="@Busy" Variant="ButtonVariant.Outline" OnClick="@(_ => Export(pack))">导出</Button>
+                }
+                @if (pack.NovelId == NovelId)
+                {
+                    @if (!pack.Imported)
+                    {
+                        <Button Size="ButtonSize.Xs" Disabled="@Busy" Variant="ButtonVariant.Outline" OnClick="@(_ => Edit(pack))">编辑来源</Button>
+                    }
+                    <Button Size="ButtonSize.Xs" Disabled="@Busy" Variant="ButtonVariant.Ghost" OnClick="@(_ => Remove(pack))">移除</Button>
+                }
+            </div>
+            @if (Detail == pack.Id && pack.Available)
+            {
+                @foreach (var item in pack.Techniques)
+                {
+                    <div @key="item" class="border-t border-border pt-2 flex flex-col gap-1">
+                        <span class="font-medium text-foreground">@item.Label · @item.Situation</span>
+                        <span class="text-foreground">@item.Method</span>
+                        <span class="text-muted-foreground">@Evidence(pack, item)</span>
+                    </div>
+                }
+            }
+        </div>
+    }
+</div>
+
+@code {
+    public long NovelId { get; set; }
+    private AppState App => Use<AppState>();
+    [State] private IReadOnlyList<AuthorPack> _packs = Array.Empty<AuthorPack>();
+    [State] private AuthorPack? _editing;
+    [State] private HashSet<long> _selected = [];
+    [State] private string _packName = "";
+    [State] private string _detail = "";
+    [State] private string _message = "";
+    [State] private bool _busy;
+    [State] private bool _rebuild;
+    private CancellationTokenSource? _operation;
+    private bool _gone;
+    internal int LoadedCount => Busy ? -1 : Packs.Count;
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        Reload();
+    }
+
+    protected override void OnUnmount()
+    {
+        _gone = true;
+        _operation?.Cancel();
+        base.OnUnmount();
+    }
+
+    private static string Evidence(AuthorPack pack, AuthorTechnique technique)
+    {
+        var shared = technique.Evidence.Select(e => e.AnchorId).Distinct().Count() > 1;
+        return (shared ? "跨书共性" : "单书观察") + "　" + string.Join(" · ", technique.Evidence.Select(e =>
+            $"{pack.Sources.First(s => s.AnchorId == e.AnchorId).Title} 第{e.Chapter}章 @{e.Offset}"));
+    }
+
+    private bool CanSelect(ReferenceAnchorPayload book)
+    {
+        if (Selected.Contains(book.AnchorId)) return true;
+        var chosen = App.ReferenceAnchorsCell.Value.Where(a => Selected.Contains(a.AnchorId));
+        return Selected.Count < 16 && !string.IsNullOrWhiteSpace(book.Author) &&
+            (Editing is null || Editing.Author == book.Author) &&
+            chosen.All(a => a.Author == book.Author && a.SourceFileHash != book.SourceFileHash);
+    }
+
+    private void Toggle(long id)
+    {
+        var ids = new HashSet<long>(Selected);
+        if (!ids.Remove(id)) ids.Add(id);
+        Selected = ids;
+    }
+
+    private void Edit(AuthorPack? pack)
+    {
+        Editing = pack;
+        Rebuild = false;
+        PackName = pack?.Name ?? "";
+        Selected = pack?.Sources.Select(s => s.AnchorId).Where(id =>
+            App.ReferenceAnchorsCell.Value.Any(a => a.AnchorId == id && a.Author == pack.Author)).ToHashSet() ?? [];
+        Message = "";
+    }
+
+    private void Reload() => Run(_ => Task.FromResult(""), false);
+
+    private void BuildPack()
+    {
+        var request = new BuildAuthorPack(NovelId, PackName, Selected.ToArray(), Editing?.Id, Editing?.Version, Rebuild);
+        var app = App;
+        Run(async ct =>
+        {
+            var reused = 0;
+            var result = await Task.Run(async () => await app.Runtime.AuthorPacks.BuildAsync(request, p =>
+            {
+                reused = p.ReusedBooks;
+                app.PostUi(() =>
+                {
+                    if (!_gone && _operation?.Token == ct) Message = $"{p.Stage} · {p.Completed}/{p.Total}";
+                });
+            }, ct), ct);
+            return $"已保存《{result.Name}》v{result.Version} · 复用 {reused}/{result.Sources.Length} 部";
+        });
+    }
+
+    private void Export(AuthorPack pack)
+    {
+        var app = App;
+        Run(async ct =>
+        {
+            var path = await app.Runtime.FileDialogs.PickAuthorPackSaveFileAsync(ct);
+            if (path is null) return "";
+            if (!path.EndsWith(".authorpack", StringComparison.OrdinalIgnoreCase)) path += ".authorpack";
+            var bytes = await app.Runtime.AuthorPacks.ExportAsync(NovelId, pack.Id, ct);
+            await SaveExportAsync(path, bytes, ct);
+            return "作者包已导出，包含包名、署名、抽象写法和匿名证据位置。";
+        }, false);
+    }
+
+    internal static async Task SaveExportAsync(string path, byte[] bytes, CancellationToken token)
+    {
+        // 先写同目录临时文件，成功后再改名。目标已存在时保留原文件。
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
+        {
+            await using (file) await file.WriteAsync(bytes, token);
+            token.ThrowIfCancellationRequested();
+            File.Move(temporary, path);
+        }
+        catch
+        {
+            File.Delete(temporary);
+            throw;
+        }
+    }
+
+    private void Install()
+    {
+        var app = App;
+        Run(async ct =>
+        {
+            var path = await app.Runtime.FileDialogs.PickAuthorPackOpenFileAsync(ct);
+            if (path is null) return "";
+            await using var file = File.OpenRead(path);
+            if (file.Length > 1_048_576) throw new InvalidOperationException("作者包不能超过 1 MiB。");
+            var bytes = new byte[(int)file.Length];
+            await file.ReadExactlyAsync(bytes, ct);
+            var pack = await app.Runtime.AuthorPacks.ImportAsync(NovelId, bytes, ct);
+            return $"已安装《{pack.Name}》，请核对内容后再启用。";
+        });
+    }
+
+    private void Remove(AuthorPack pack)
+    {
+        var app = App;
+        app.RequestConfirm("移除作者包", $"移除《{pack.Name}》并停用相关选择？原书和画像将保留。", () =>
+        {
+            if (!_gone) Run(async ct =>
+            {
+                await app.Runtime.AuthorPacks.DeleteAsync(NovelId, pack.Id, ct);
+                return "已移除作者包。";
+            });
+            return Task.CompletedTask;
+        });
+    }
+
+    private async void Run(Func<CancellationToken, Task<string>> action, bool changed = true)
+    {
+        if (Busy || _gone) return;
+        var app = App;
+        var op = new CancellationTokenSource();
+        _operation = op;
+        Busy = true;
+        Message = "正在处理…";
+        try
+        {
+            var result = await action(op.Token);
+            var packs = await app.Runtime.AuthorPacks.ListAsync(NovelId, op.Token);
+            app.PostUi(() =>
+            {
+                if (_gone) return;
+                Packs = packs;
+                if (changed && result.Length > 0) { Edit(null); app.BumpReferenceRefresh(); }
+                Message = result;
+            });
+        }
+        catch (Exception ex)
+        {
+            var error = ex switch
+            {
+                OperationCanceledException => "已停止",
+                IOException => "文件无法读取或目标已存在，请检查路径或换一个文件名。",
+                _ => ReferencePayloadSanitizer.RedactAndBoundText(ex.Message, 240)
+            };
+            app.PostUi(() => { if (!_gone) Message = error; });
+        }
+        finally
+        {
+            app.PostUi(() => { _operation = null; op.Dispose(); if (!_gone) Busy = false; });
+        }
+    }
+}

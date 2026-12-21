@@ -9,4 +9,5 @@ public sealed record NovelistMafToolContext(
     string ModelId = "",
     string ReasoningEffort = "",
     int CurrentSequence = 0,
-    string RawArgumentsJson = "");
+    string RawArgumentsJson = "",
+    string? EditBaseline = null);

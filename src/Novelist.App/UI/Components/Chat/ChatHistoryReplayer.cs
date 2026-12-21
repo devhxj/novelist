@@ -57,6 +57,10 @@ public sealed class ChatSubagentItem
     {
         "memory" => "记忆检索员",
         "review" => "章节审稿人",
+        "author_plan" => "场景规划",
+        "author_draft" => "正文起草",
+        "author_review" => "一致性审查",
+        "author_revision" => "正文修订",
         _ => $"子任务 ({SubTaskId})"
     };
 

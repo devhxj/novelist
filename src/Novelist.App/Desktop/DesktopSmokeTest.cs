@@ -168,7 +168,7 @@ internal static class DesktopSmokeTest
             throw new InvalidOperationException($"读取工具自检失败。{read.Error}");
         }
 
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var rejected = false;
         using var subscription = runtime.Events.Subscribe<AgentEventPayload>("agent:1", ev =>
         {
@@ -195,6 +195,25 @@ internal static class DesktopSmokeTest
         if (!index.HeadingLines.SequenceEqual([1, 3]))
             throw new InvalidOperationException("MAF 拆章工具自检失败。");
 
+        var sourcePath = Path.Combine(options.DefaultDataDirectory, "smoke-story.txt");
+        await File.WriteAllTextAsync(sourcePath, "启航\n船夫阿七把信压在杯底。\n归航\n药师阿七沉默着取出信。", timeout.Token);
+        var anchor = await runtime.ReferenceAnchors.RegisterMaterializationSourceAsync(
+            new(novel.Id, "离线范本", "甲", sourcePath, "text", "user_provided"), timeout.Token);
+        var split = await runtime.ChapterIndex.AnalyzeBookAsync(new(novel.Id, anchor.AnchorId, Guid.NewGuid(),
+            ReferenceChapterSplitModes.Agent, anchor.SourceFileHash), timeout.Token);
+        await runtime.ReferenceMaterialization.ConfirmChapterSplitAsync(
+            new(novel.Id, anchor.AnchorId, split.SplitProfileId), timeout.Token);
+        await runtime.StoryProfiles.BuildStoryProfileAsync(novel.Id, anchor.AnchorId, split.SplitProfileId, null, timeout.Token);
+        var profile = await runtime.StoryProfiles.GetStoryProfileAsync(novel.Id, anchor.AnchorId, split.SplitProfileId, null, timeout.Token);
+        if (profile is null || profile.Usage.Sum(item => item.Requests) != 4 ||
+            profile.Usage.Sum(item => item.ReportedTokens) != 20 || profile.CharacterHistory("阿七").Any() ||
+            profile.CharacterHistory("#2").SingleOrDefault()?.Observation.PersonIdentity != "药师")
+            throw new InvalidOperationException("画像用量或同名人物回读自检失败。");
+        var style = await runtime.ChatTools.ExecuteAsync(new(novel.Id, "smoke", 1), new("style", "get_reference_story_profile",
+            $$"""{"anchor_id":{{anchor.AnchorId}},"section":"author","through_chapter":1}"""), timeout.Token);
+        if (!style.Success || style.Data?.GetString()?.Contains("动作代替回答") != true)
+            throw new InvalidOperationException("画像提取或只读查询自检失败。");
+
         var provider = new ProviderViewPayload("offline", "离线测试", "https://offline.invalid/v1",
             "chat_completions", "", "offline", "", "", 0, "custom", [],
             [new ModelInfoPayload("smoke", "自检", 32000, 4096, false, [], false)]);
@@ -207,6 +226,31 @@ internal static class DesktopSmokeTest
         var result = await runtime.Chat.ChatAsync(new("", novel.Id, "先查跨章记忆，再审稿", "offline", "smoke", ""), timeout.Token);
         if (result.FinalText != "已审阅" || !completed.SequenceEqual(["memory", "review"]))
             throw new InvalidOperationException("MAF 检索与审稿工作流自检失败。");
+        var pack = await runtime.AuthorPacks.BuildAsync(new(novel.Id, "留白", [anchor.AnchorId]), null, timeout.Token);
+        var reused = 0;
+        pack = await runtime.AuthorPacks.BuildAsync(new(novel.Id, "留白", [anchor.AnchorId], pack.Id, pack.Version),
+            p => reused = p.ReusedBooks, timeout.Token);
+        if (reused != 1 || pack.Version != 2)
+            throw new InvalidOperationException("作者包增量更新自检失败。");
+        var portable = await runtime.AuthorPacks.ExportAsync(novel.Id, pack.Id, timeout.Token);
+        var copy = await runtime.AuthorPacks.ImportAsync(novel.Id, portable, timeout.Token);
+        await runtime.AuthorPacks.BindAsync(novel.Id, null, new(copy.Id, new()), timeout.Token);
+        var guide = await runtime.AuthorPacks.ResolveAsync(novel.Id, chapter.ChapterNumber, "对话", timeout.Token);
+        if (guide is null || !guide.Guidance.Contains("动作传达言外之意") || guide.Guidance.Contains("阿七") ||
+            (hasSmall && !hasM3 && !guide.RankedByScene))
+            throw new InvalidOperationException("作者包安装与检索自检失败。");
+        completed.Clear();
+        using var write = runtime.Events.Subscribe<AgentEventPayload>("agent:1", ev =>
+        {
+            if (ev.Phase == "awaiting_approval" && ev.ToolId?.StartsWith("writing-", StringComparison.Ordinal) == true)
+                runtime.Approvals.CompleteAsync(new(ev.ToolId, true, ""), timeout.Token).GetAwaiter().GetResult();
+        });
+        var written = await runtime.Chat.ChatAsync(new("", novel.Id, "描写远航", "offline", "smoke", "", chapter.ChapterNumber)
+            { AuthorWriting = true }, timeout.Token);
+        if (!written.FinalText.Contains("已保存") ||
+            !completed.SequenceEqual(["author_plan", "author_draft", "author_review", "author_revision"]) ||
+            await runtime.Chapters.GetContentAsync(novel.Id, chapter.FilePath, timeout.Token) != "夜色沉入海面。灯塔远了。")
+            throw new InvalidOperationException("作者包创作与审批自检失败。");
         return novel.Id;
     }
 
@@ -220,6 +264,53 @@ internal static class DesktopSmokeTest
         {
             await Task.Yield();
             cancellationToken.ThrowIfCancellationRequested();
+            if (request.Tools?.Any(tool => tool.Name == "submit_headings") == true)
+            {
+                yield return new(ChatCompletionStreamEventKind.ToolCall, ToolCall:
+                    new("split", "submit_headings", """{"lines":[1,3]}"""));
+                yield break;
+            }
+            if (request.Tools?.Any(tool => tool.Name == "submit_story_review") == true)
+            {
+                yield return new(ChatCompletionStreamEventKind.ToolCall, ToolCall:
+                    new("review", "submit_story_review", """{"verdicts":[{"id":"c0","status":"supported"},{"id":"a0","status":"supported"}]}"""));
+                yield break;
+            }
+            if (request.Tools?.Any(tool => tool.Name == "submit_story_notes") == true)
+            {
+                var second = request.Messages.Last().Content.Contains("药师阿七沉默着取出信。");
+                var quote = second ? "药师阿七沉默着取出信。" : "船夫阿七把信压在杯底。";
+                yield return new(ChatCompletionStreamEventKind.Usage, "", System.Text.Json.JsonElement.Parse("""{"total_tokens":10}"""));
+                yield return new(ChatCompletionStreamEventKind.ToolCall, ToolCall:
+                    new("notes", "submit_story_notes", $$$"""
+                    {"notes":{"characters":[{"person":"阿七","personIdentity":"{{{(second ? "药师" : "船夫")}}}",
+                    "alias":"","goal":"","action":"{{{(second ? "取信" : "藏信")}}}","knowledge":"","target":"",
+                    "targetIdentity":"","relationship":"","inference":"","quote":"{{{quote}}}"}],
+                    "events":[],"craft":[{"feature":"subtext","label":"withheld_answer",
+                    "situation":"信件出现时","method":"动作代替回答","effect":"留下悬念","quote":"{{{quote}}}"}]}}
+                    """));
+                yield break;
+            }
+            if (request.Tools?.Any(t => t.Name == "submit_author_techniques") == true)
+            {
+                yield return new(ChatCompletionStreamEventKind.ToolCall, ToolCall: new("a", "submit_author_techniques",
+                    """
+                    {"items":[{"dimension":"dialogue","situation":"试探","method":"用动作传达言外之意","refs":[1]},
+                    {"dimension":"rhythm","situation":"停顿","method":"在对话中插入短句","refs":[2]}]}
+                    """));
+                yield break;
+            }
+            if (request.Tools?.Any(t => t.Name == "review_author_techniques") == true)
+            {
+                yield return new(ChatCompletionStreamEventKind.ToolCall, ToolCall:
+                    new("r", "review_author_techniques", """{"accepted":[1,2]}"""));
+                yield break;
+            }
+            if (request.Messages.Any(m => m.Content.Contains("用动作传达言外之意")))
+            {
+                yield return new(ChatCompletionStreamEventKind.Content, "夜色沉入海面。灯塔远了。");
+                yield break;
+            }
             yield return ++_turn switch
             {
                 1 => new(ChatCompletionStreamEventKind.ToolCall, ToolCall: new("task", "run_subagent",
