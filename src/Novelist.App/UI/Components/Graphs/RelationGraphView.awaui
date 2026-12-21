@@ -184,7 +184,7 @@
     protected override void OnMount()
     {
         base.OnMount();
-        _themeSub = App.IsDarkCell.Subscribe(_ => App.PostUi(() => PaintVersion++));
+        _themeSub = App.PaletteCell.Subscribe(_ => App.PostUi(() => PaintVersion++));
         if (!string.IsNullOrWhiteSpace(FocusNodeId))
         {
             SelectedId = FocusNodeId;
@@ -306,9 +306,9 @@
         }
 
         var dc = ctx.DrawingContext;
-        var isDark = App.IsDarkCell.Peek();
-        var primaryColor = isDark ? Color.Parse("#60a5fa") : Color.Parse("#2563eb");
-        var secondaryColor = isDark ? Color.Parse("#64748b") : Color.Parse("#94a3b8");
+        var theme = App.PaletteCell.Peek();
+        var primaryColor = Color.Parse(theme.Accent);
+        var secondaryColor = Color.Parse(theme.Muted);
         var primaryStroke = new Stroke(2f);
         var secondaryStroke = new Stroke(1.4f);
 

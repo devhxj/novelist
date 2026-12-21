@@ -9,42 +9,41 @@
   background: var(--background);
 }
 
-/* ── 浅色主题（暖纸羊皮 + 橄榄绿主色，还原原 index.css 视觉系统）── */
+/* 主界面色由 NovelistTheme 在根节点统一设置。此处保留挂载前的浅色默认值和明暗状态色。 */
 
 :root,
 [data-theme="light"] {
-  --background: #f5efd7;
-  --foreground: #2e2920;
-  --card: #faf6e8;
-  --card-foreground: #2b261e;
-  --popover: #fcf9ef;
-  --popover-foreground: #2b261e;
-  --primary: #556b2f;
-  --primary-foreground: #faf7ec;
-  --secondary: #eae2c6;
-  --secondary-foreground: #3a3428;
-  --muted: #e9e1c7;
-  --muted-foreground: #6c6453;
-  --accent: #e1d7b5;
-  --accent-foreground: #322d22;
-  --destructive: #c93b2b;
-  --destructive-foreground: #faf7ec;
-  --border: #d0c6a8;
-  --input: #d9d0b4;
-  --ring: #6d8540;
-  --chart-1: #627d37;
-  --chart-2: #3d7e9e;
-  --chart-3: #b0882e;
-  --chart-4: #b54e3c;
-  --chart-5: #7254a8;
-  --sidebar: #e9e3cb;
-  --sidebar-foreground: #2b261e;
-  --sidebar-primary: #4e632a;
-  --sidebar-primary-foreground: #faf7ec;
-  --sidebar-accent: #ddd5b8;
-  --sidebar-accent-foreground: #322d22;
-  --sidebar-border: #c8bfa1;
-  --sidebar-ring: #6d8540;
+  --background: #fdfcf8;
+  --foreground: #192e2a;
+  --card: #ffffff;
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --primary: #126751;
+  --primary-foreground: #ffffff;
+  --sidebar: #edf3f1;
+  --secondary: var(--sidebar);
+  --secondary-foreground: var(--foreground);
+  --muted: var(--sidebar);
+  --muted-foreground: #526b65;
+  --accent: #d5e9e1;
+  --accent-foreground: var(--foreground);
+  --destructive: #b6322d;
+  --destructive-foreground: #ffffff;
+  --border: #d1dfda;
+  --input: var(--border);
+  --ring: var(--primary);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--primary);
+  --bubble-user: var(--accent);
+  --bubble-user-foreground: var(--foreground);
+  --action-save: var(--primary);
+  --action-save-foreground: var(--primary-foreground);
   --tag-blue: #e4eef7;
   --tag-blue-foreground: #2c649e;
   --tag-green: #e0ecd8;
@@ -65,50 +64,16 @@
   --tool-red-border: #c94635;
   --danger-bg: #f6e4e2;
   --danger-border: #dfb3ad;
-  --bubble-user: #556b2f;
-  --bubble-user-foreground: #faf7ec;
   --action-extract: #9f7426;
   --action-extract-foreground: #faf7ec;
-  --action-save: #4d672b;
-  --action-save-foreground: #faf7ec;
 }
 
-/* ── 深色主题（深灰蓝 + 翠绿主色）──────────────────────────── */
+/* 深色状态色 */
 
 .dark,
 [data-theme="dark"] {
-  --background: #141821;
-  --foreground: #dfe3eb;
-  --card: #1b202b;
-  --card-foreground: #dfe3eb;
-  --popover: #212735;
-  --popover-foreground: #dfe3eb;
-  --primary: #52b77a;
-  --primary-foreground: #101720;
-  --secondary: #252b38;
-  --secondary-foreground: #eef1f6;
-  --muted: #252b38;
-  --muted-foreground: #949dad;
-  --accent: #282f3e;
-  --accent-foreground: #eef1f6;
   --destructive: #c4493d;
   --destructive-foreground: #f8fafc;
-  --border: #384050;
-  --input: #303746;
-  --ring: #52b77a;
-  --chart-1: #4cb174;
-  --chart-2: #3a9fa6;
-  --chart-3: #c79a38;
-  --chart-4: #c65d3f;
-  --chart-5: #9c62b5;
-  --sidebar: #171c26;
-  --sidebar-foreground: #e6eaf0;
-  --sidebar-primary: #52b77a;
-  --sidebar-primary-foreground: #101720;
-  --sidebar-accent: #222836;
-  --sidebar-accent-foreground: #e6eaf0;
-  --sidebar-border: #2e3545;
-  --sidebar-ring: #52b77a;
   --tag-blue: rgba(82, 134, 219, 0.18);
   --tag-blue-foreground: #7cb0ff;
   --tag-green: rgba(74, 179, 113, 0.18);
@@ -129,12 +94,8 @@
   --tool-red-border: #c4493d;
   --danger-bg: rgba(185, 65, 55, 0.15);
   --danger-border: rgba(196, 73, 61, 0.35);
-  --bubble-user: #244734;
-  --bubble-user-foreground: #ecf8f0;
   --action-extract: #7f5f22;
   --action-extract-foreground: #f8f4e8;
-  --action-save: #2d5d44;
-  --action-save-foreground: #ecf8f1;
 }
 
 @theme inline {
@@ -203,6 +164,35 @@
   overflow: hidden;
 }
 
+/* 为有同名工具类的控件指定工作区底色。 */
+.novelist-root .bg-muted,
+.novelist-root .bg-secondary {
+  background-color: var(--muted);
+}
+
+.novelist-root .text-secondary-foreground {
+  color: var(--secondary-foreground);
+}
+
+.novelist-root .bg-accent {
+  background-color: var(--accent);
+}
+
+.novelist-root .novelist-selected {
+  background-color: var(--card);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.novelist-root .novelist-option {
+  color: var(--muted-foreground);
+}
+
+.novelist-root .novelist-option:hover {
+  color: var(--foreground);
+  background-color: var(--accent);
+}
+
 .novelist-scroll {
   overflow-y: auto;
   overflow-x: hidden;
@@ -252,4 +242,85 @@
 .novelist-win-close:hover {
   background: var(--destructive);
   color: var(--destructive-foreground);
+}
+
+/* 目录、正文与助手共享同一条水平基线。 */
+.work-bar {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 52px;
+  border-bottom: 1px solid var(--border);
+}
+
+.work-tab {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  font-size: 15px;
+  border-bottom: 2px solid transparent;
+}
+
+.work-tab:hover,
+.work-tab-current {
+  color: var(--primary);
+  border-bottom-color: var(--primary);
+  font-weight: 600;
+}
+
+.work-tool {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px;
+  font-size: 13px;
+  color: var(--muted-foreground);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.work-tool:hover {
+  color: var(--foreground);
+  background-color: var(--accent);
+}
+
+.book-type {
+  font-family: Georgia, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', SimSun, serif;
+}
+
+.manuscript {
+  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', SimSun, 'Noto Serif CJK SC', serif;
+  background-color: var(--background);
+  color: var(--foreground);
+  border: none;
+  padding: 0;
+  outline: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chapter-heading {
+  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', SimSun, 'Noto Serif CJK SC', serif;
+  font-weight: 700;
+}
+
+.novelist-root .manuscript:focus,
+.novelist-root .manuscript:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.novelist-root .composer textarea,
+.novelist-root .composer textarea:focus,
+.novelist-root .composer textarea:focus-visible {
+  background-color: transparent;
+  outline: none;
+  box-shadow: none;
+}
+
+.composer:focus-within {
+  border-color: var(--primary);
 }

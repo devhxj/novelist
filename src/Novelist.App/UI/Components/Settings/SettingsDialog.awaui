@@ -9,7 +9,7 @@
 @if (App.ShowSettingsCell.Value)
 {
     <div class="fixed inset-0 flex items-center justify-center p-6" style="background: rgba(0, 0, 0, 0.48); z-index: 65;">
-        <div class="w-full max-w-3xl rounded-xl border border-border bg-card flex flex-col overflow-hidden" style="height: 620px;">
+        <div class="w-full max-w-3xl rounded-xl border border-border bg-card flex flex-col overflow-hidden" style="height: 620px; max-height: 100%;">
             <!-- 顶栏 -->
             <div class="px-5 py-3.5 border-b border-border flex items-center justify-between shrink-0">
                 <div class="flex items-center gap-2">
@@ -24,13 +24,14 @@
             <div class="flex-1 min-h-0 flex overflow-hidden">
                 <!-- 左侧设置导航 -->
                 <div class="w-40 shrink-0 border-r border-border bg-sidebar p-2 flex flex-col gap-1">
-                    <div class="@NavBtnClass("general")" @onclick="@(_ => ActiveTab = "general")">通用与数据</div>
-                    <div class="@NavBtnClass("llm")" @onclick="@(_ => ActiveTab = "llm")">大模型服务商</div>
-                    <div class="@NavBtnClass("embedding")" @onclick="@(_ => ActiveTab = "embedding")">向量 Embedding</div>
+                    <div class="@NavBtnClass("general")" @onclick="@(_ => SelectTab("general"))">通用与数据</div>
+                    <div class="@NavBtnClass("appearance")" @onclick="@(_ => SelectTab("appearance"))">外观主题</div>
+                    <div class="@NavBtnClass("llm")" @onclick="@(_ => SelectTab("llm"))">大模型服务商</div>
+                    <div class="@NavBtnClass("embedding")" @onclick="@(_ => SelectTab("embedding"))">向量检索</div>
                 </div>
 
                 <!-- 右侧设置表单 -->
-                <div class="flex-1 min-w-0 novelist-scroll p-5 flex flex-col gap-4">
+                <div class="flex-1 min-w-0 min-h-0 novelist-scroll p-6 flex flex-col gap-4">
                     @if (!string.IsNullOrWhiteSpace(ErrorMessage))
                     {
                         <ErrorCallout Title="设置操作失败" Message="@ErrorMessage" OnClose="@(() => ErrorMessage = string.Empty)" />
@@ -38,18 +39,19 @@
 
                     @if (ActiveTab == "general")
                     {
+                        <span class="text-base font-semibold text-foreground">通用与数据</span>
                         <div class="flex flex-col gap-2">
-                            <span class="text-xs font-semibold text-foreground">创作数据目录（Copy-First 安全迁移）</span>
+                            <span class="text-sm font-medium text-foreground">创作数据目录</span>
                             <div class="flex gap-2">
                                 <AwAUI.Shadcn.Input Class="flex-1" Value="@DataDir" ValueChanged="@(v => DataDir = v)" />
                                 <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" OnClick="BrowseDataDir">浏览</Button>
                                 <Button Size="ButtonSize.Sm" Disabled="Busy" OnClick="MigrateDataDir">迁移目录</Button>
                             </div>
-                            <span class="text-xs text-muted-foreground">迁移会先完整复制到目标目录并写 manifest，不删除原目录数据，迁移后自动重载工作区与后台任务。</span>
+                            <span class="text-xs text-muted-foreground">迁移会保留原目录和迁移清单，完成后自动重新打开工作区。</span>
                         </div>
 
                         <div class="border-t border-border pt-4 flex flex-col gap-2">
-                            <span class="text-xs font-semibold text-foreground">Git 提交作者</span>
+                            <span class="text-sm font-medium text-foreground">Git 提交作者</span>
                             <div class="grid grid-cols-2 gap-2">
                                 <AwAUI.Shadcn.Input Placeholder="作者姓名" Value="@GitAuthorName" ValueChanged="@(v => GitAuthorName = v)" />
                                 <AwAUI.Shadcn.Input Placeholder="作者邮箱" Value="@GitAuthorEmail" ValueChanged="@(v => GitAuthorEmail = v)" />
@@ -60,8 +62,8 @@
                         </div>
 
                         <div class="border-t border-border pt-4 flex flex-col gap-2">
-                            <span class="text-xs font-semibold text-foreground">更新检查</span>
-                            <AwAUI.Shadcn.Input Placeholder="Release Endpoint URL（留空则不自动检查）" Value="@UpdateEndpoint" ValueChanged="@(v => UpdateEndpoint = v)" />
+                            <span class="text-sm font-medium text-foreground">更新检查</span>
+                            <AwAUI.Shadcn.Input Placeholder="更新地址（留空则不自动检查）" Value="@UpdateEndpoint" ValueChanged="@(v => UpdateEndpoint = v)" />
                             @if (!string.IsNullOrWhiteSpace(UpdateDismissedVersion))
                             {
                                 <div class="flex items-center justify-between text-xs text-muted-foreground">
@@ -84,7 +86,7 @@
                         {
                             <div class="border-t border-border pt-4 flex items-center justify-between">
                                 <div class="flex flex-col gap-0.5">
-                                    <span class="text-xs font-semibold text-foreground">重建当前作品检索索引</span>
+                                    <span class="text-sm font-medium text-foreground">重建当前作品检索索引</span>
                                     <span class="text-xs text-muted-foreground">@IndexSummary</span>
                                 </div>
                                 @if (Rebuilding)
@@ -98,10 +100,26 @@
                             </div>
                         }
                     }
+                    else if (ActiveTab == "appearance")
+                    {
+                        <div class="flex flex-col gap-1.5 shrink-0">
+                            <span class="text-base font-semibold text-foreground">外观主题</span>
+                            <span class="text-xs text-muted-foreground">选择后立即生效。标题栏的日月按钮可切换上次使用的浅色和深色主题。</span>
+                        </div>
+                        <ThemePicker />
+                        <div class="shrink-0 flex flex-col gap-3 mt-1">
+                            <span class="text-sm font-semibold text-foreground">正文预览</span>
+                            <div class="rounded-lg border border-border bg-background px-5 py-4 flex flex-col gap-3">
+                                <span class="text-xs font-medium text-primary">第一章　渡口</span>
+                                <span class="text-base text-foreground">船靠岸时，雾还没有散。她站在石阶上，手里攥着一张旧船票。</span>
+                                <span class="text-base text-foreground">「这回还走吗？」摆渡人问。</span>
+                            </div>
+                        </div>
+                    }
                     else if (ActiveTab == "llm")
                     {
                         <div class="flex items-center justify-between gap-2">
-                            <span class="text-xs text-muted-foreground">配置大模型服务商、温度与接口模式，支持一键拉取远端模型与自定义服务商：</span>
+                            <span class="text-base font-semibold text-foreground">大模型服务商</span>
                             <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" OnClick="@(_ => ShowAddProvider = !ShowAddProvider)">
                                 @(ShowAddProvider ? "收起新增" : "新增服务商")
                             </Button>
@@ -240,35 +258,28 @@
                     }
                     else if (ActiveTab == "embedding")
                     {
-                        @if (SqliteVecStatus is { } vec)
-                        {
-                            <div class="rounded-lg border border-border bg-background p-3 text-xs flex items-center justify-between">
-                                <span>@(vec.Available ? "sqlite-vec 扩展可用" : "未找到 sqlite-vec 扩展，请检查安装文件")</span>
-                                <span class="text-muted-foreground">@vec.RuntimeIdentifier</span>
-                            </div>
-                        }
-
-                        <div class="flex items-center gap-2">
-                            <Button Variant="@(EmbProviderType == "onnx" ? ButtonVariant.Default : ButtonVariant.Outline)" Size="ButtonSize.Sm" Disabled="Busy" OnClick="@(_ => EmbProviderType = "onnx")">本地 ONNX</Button>
-                            <Button Variant="@(EmbProviderType != "onnx" ? ButtonVariant.Default : ButtonVariant.Outline)" Size="ButtonSize.Sm" Disabled="Busy" OnClick="@(_ => EmbProviderType = "api")">在线向量服务</Button>
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-base font-semibold text-foreground">向量检索</span>
+                            @if (SqliteVecStatus is { } vec)
+                            {
+                                <span class="text-xs text-muted-foreground">@(vec.Available ? "sqlite-vec 可用" : "未找到 sqlite-vec，请检查安装文件")</span>
+                            }
+                        </div>
+                        <div class="flex gap-1 p-1 rounded-lg bg-sidebar self-start">
+                            <Button Class="@SourceClass(true)" Variant="ButtonVariant.Ghost" Size="ButtonSize.Sm"
+                                Disabled="Busy" OnClick="@(_ => EmbProviderType = "onnx")">本地 ONNX</Button>
+                            <Button Class="@SourceClass(false)" Variant="ButtonVariant.Ghost" Size="ButtonSize.Sm"
+                                Disabled="Busy" OnClick="@(_ => EmbProviderType = "api")">在线向量服务</Button>
                         </div>
 
                         @if (EmbProviderType == "onnx")
                         {
-                            <div class="flex items-center gap-2">
-                                <Button Variant="@(!EmbM3 ? ButtonVariant.Default : ButtonVariant.Outline)" Size="ButtonSize.Sm" Disabled="Busy" OnClick="@(_ => SelectOnnx(false))">BGE Small 中文 · 512 维</Button>
-                                <Button Variant="@(EmbM3 ? ButtonVariant.Default : ButtonVariant.Outline)" Size="ButtonSize.Sm" Disabled="Busy" OnClick="@(_ => SelectOnnx(true))">BGE-M3 · 1024 维</Button>
+                            <div class="flex flex-col gap-1.5">
+                                <span class="text-sm font-medium text-foreground">BGE Small 中文 · 512 维</span>
+                                <span class="text-xs text-muted-foreground">完整包已内置模型和词表，使用默认文件时两项均可留空。</span>
                             </div>
-                            @if (EmbM3)
-                            {
-                                <span class="text-xs text-muted-foreground">将 model.onnx、外部权重和 tokenizer.json 放在同一目录。切换模型后需重建向量索引。</span>
-                            }
-                            else
-                            {
-                                <span class="text-xs text-muted-foreground">使用完整包内置的中文模型时，两项路径均可留空。</span>
-                            }
-                            <AwAUI.Shadcn.Input Placeholder="模型文件 model.onnx（留空自动查找）" Value="@EmbOnnxModelPath" ValueChanged="@(v => EmbOnnxModelPath = v)" />
-                            <AwAUI.Shadcn.Input Placeholder="@(EmbM3 ? "分词器 tokenizer.json（留空使用模型同目录）" : "词表路径 vocab.txt")" Value="@EmbOnnxVocabPath" ValueChanged="@(v => EmbOnnxVocabPath = v)" />
+                            <AwAUI.Shadcn.Input Placeholder="模型路径 model.onnx" Value="@EmbOnnxModelPath" ValueChanged="@(v => EmbOnnxModelPath = v)" />
+                            <AwAUI.Shadcn.Input Placeholder="词表路径 vocab.txt" Value="@EmbOnnxVocabPath" ValueChanged="@(v => EmbOnnxVocabPath = v)" />
                         }
                         else
                         {
@@ -334,11 +345,10 @@
 
     [State] private SqliteVecStatusPayload? _sqliteVecStatus;
     [State] private string _embProviderKey = "openai";
-    [State] private string _embProviderType = "api";
+    [State] private string _embProviderType = "onnx";
     [State] private string _embEndpointUrl = string.Empty;
     [State] private string _embApiKey = string.Empty;
     [State] private string _embModelId = string.Empty;
-    [State] private bool _embM3;
     [State] private string _embOnnxModelPath = string.Empty;
     [State] private string _embOnnxVocabPath = string.Empty;
     [State] private string _indexSummary = "尚未建立索引";
@@ -392,10 +402,12 @@
         base.OnUnmount();
     }
 
+    internal void SelectTab(string tab) => ActiveTab = tab;
+
     private string NavBtnClass(string tab)
         => ActiveTab == tab
-            ? "w-full px-3 py-2 rounded-md bg-sidebar-accent text-sidebar-primary font-medium text-xs text-left cursor-pointer"
-            : "w-full px-3 py-2 rounded-md text-muted-foreground hover:bg-sidebar-accent text-xs text-left cursor-pointer";
+            ? "w-full px-3 py-2 rounded-md bg-sidebar-accent text-sidebar-primary font-medium text-sm text-left cursor-pointer"
+            : "w-full px-3 py-2 rounded-md text-muted-foreground hover:bg-sidebar-accent text-sm text-left cursor-pointer";
 
     private async Task LoadSettingsAsync()
     {
@@ -427,10 +439,9 @@
                 TemperatureDrafts = drafts;
                 SqliteVecStatus = vec;
                 EmbProviderKey = emb.ProviderKey;
-                EmbProviderType = string.IsNullOrWhiteSpace(emb.ProviderType) ? "api" : emb.ProviderType;
+                EmbProviderType = string.IsNullOrWhiteSpace(emb.ProviderType) ? "onnx" : emb.ProviderType;
                 EmbEndpointUrl = emb.EndpointUrl;
                 EmbApiKey = emb.ApiKey;
-                EmbM3 = emb.ProviderType == "onnx" && BuiltinOnnxEmbeddingModel.IsM3(emb.ModelId);
                 EmbModelId = emb.ProviderType == "onnx" ? "" : emb.ModelId;
                 EmbOnnxModelPath = emb.OnnxModelPath;
                 EmbOnnxVocabPath = emb.OnnxVocabPath;
@@ -537,7 +548,6 @@
     private static string IndexModelName(RagIndexStatePayload state) => (state.ProviderKey, state.ModelId) switch
     {
         ("onnx", BuiltinOnnxEmbeddingModel.ModelId) => "BGE Small 中文",
-        ("onnx", BuiltinOnnxEmbeddingModel.M3ModelId) => "BGE-M3",
         _ => state.ModelId
     };
 
@@ -547,7 +557,7 @@
         if (novelId <= 0 || Busy) return;
         if (_savedEmbeddingDraft is null || BuildEmbeddingPayload() != _savedEmbeddingDraft)
         {
-            ErrorMessage = "请先在「向量 Embedding」保存模型配置，再重建索引。";
+            ErrorMessage = "请先在「向量检索」保存模型配置，再重建索引。";
             return;
         }
         var app = App;
@@ -790,18 +800,14 @@
         finally { App.PostUi(() => Busy = false); }
     }
 
-    private void SelectOnnx(bool m3)
-    {
-        if (EmbM3 == m3) return;
-        EmbM3 = m3;
-        EmbOnnxModelPath = EmbOnnxVocabPath = "";
-    }
+    private string SourceClass(bool local) => (EmbProviderType == "onnx") == local
+        ? "novelist-selected" : "novelist-option";
 
     private EmbeddingConfigPayload BuildEmbeddingPayload() => new(
         ProviderKey: EmbProviderType == "onnx" ? "onnx" : (string.IsNullOrWhiteSpace(EmbProviderKey) || EmbProviderKey == "onnx" ? "openai" : EmbProviderKey),
         EndpointUrl: EmbEndpointUrl.Trim(),
         ApiKey: EmbApiKey.Trim(),
-        ModelId: EmbProviderType == "onnx" ? (EmbM3 ? BuiltinOnnxEmbeddingModel.M3ModelId : BuiltinOnnxEmbeddingModel.ModelId) : EmbModelId.Trim(),
+        ModelId: EmbProviderType == "onnx" ? BuiltinOnnxEmbeddingModel.ModelId : EmbModelId.Trim(),
         Dimensions: null,
         User: string.Empty,
         ProviderType: EmbProviderType == "onnx" ? "onnx" : "api",
@@ -815,7 +821,7 @@
         try
         {
             await App.Runtime.Embedding.TestConnectionAsync(BuildEmbeddingPayload(), CancellationToken.None);
-            App.PostUi(() => App.Toasts.Success("Embedding 连接测试成功"));
+            App.PostUi(() => App.Toasts.Success("向量模型测试成功"));
         }
         catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
         finally { App.PostUi(() => Busy = false); }
@@ -832,7 +838,7 @@
             App.PostUi(() =>
             {
                 _savedEmbeddingDraft = draft;
-                App.Toasts.Success("Embedding 配置已保存");
+                App.Toasts.Success("向量配置已保存");
                 _ = LoadIndexSummaryAsync();
             });
         }

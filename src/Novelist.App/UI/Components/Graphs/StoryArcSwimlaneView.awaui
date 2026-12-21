@@ -119,7 +119,7 @@
     protected override void OnMount()
     {
         base.OnMount();
-        _themeSub = App.IsDarkCell.Subscribe(_ => App.PostUi(() => PaintVersion++));
+        _themeSub = App.PaletteCell.Subscribe(_ => App.PostUi(() => PaintVersion++));
     }
 
     protected override void OnUnmount()
@@ -156,10 +156,10 @@
         if (Arcs.Count == 0) return;
 
         var dc = ctx.DrawingContext;
-        var isDark = App.IsDarkCell.Peek();
-        var laneLine = isDark ? Color.Parse("#cbd5e138") : Color.Parse("#47556933");
-        var tickLine = isDark ? Color.Parse("#cbd5e11e") : Color.Parse("#4755691c");
-        var curveColor = isDark ? Color.Parse("#86efac") : Color.Parse("#556b2f");
+        var theme = App.PaletteCell.Peek();
+        var laneLine = Color.Parse(theme.Border);
+        var tickLine = Color.Parse(theme.Muted + "30");
+        var curveColor = Color.Parse(theme.Accent);
         var strokeThin = new Stroke(1f);
         var strokeCurve = new Stroke(2f);
 

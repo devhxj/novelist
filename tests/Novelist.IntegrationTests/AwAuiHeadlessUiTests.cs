@@ -6,6 +6,10 @@ using AwAUI.Platform;
 using AwAUI.UI;
 using Microsoft.Data.Sqlite;
 using Novelist.App.Desktop;
+using Novelist.App.UI.Components.Chat;
+using Novelist.App.UI.Components.Content;
+using Novelist.App.UI.Components.Help;
+using Novelist.App.UI.Components.Settings;
 using Novelist.App.UI.State;
 using Novelist.App.UI.Theme;
 using Novelist.App.UI.Views;
@@ -58,6 +62,7 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
 
         using var snapshot = host.CaptureSnapshot(1.0f);
         Assert.NotNull(snapshot);
+        SaveSnapshot(snapshot, "welcome");
         Assert.Equal(1280, snapshot.Width);
         Assert.Equal(800, snapshot.Height);
         Assert.True(HasNonUniformPixels(snapshot));
@@ -126,11 +131,25 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
         var novel = await runtime.Novels.CreateNovelAsync(
             new CreateNovelPayload("雾港夜话", "一部用于 AwAUI 无头渲染验收的悬疑小说。", "悬疑"),
             CancellationToken.None);
+        foreach (var title in new[] { "回港", "旧船票", "无人应答" })
+            await runtime.Chapters.CreateChapterAsync(new CreateChapterPayload(novel.Id, title), CancellationToken.None);
         var chapter = await runtime.Chapters.CreateChapterAsync(
-            new CreateChapterPayload(novel.Id, "第一章 雨落码头"),
-            CancellationToken.None);
+            new CreateChapterPayload(novel.Id, "第四章 雨落码头"), CancellationToken.None);
+        foreach (var title in new[] { "灯塔来信", "暗流", "退潮" })
+            await runtime.Chapters.CreateChapterAsync(new CreateChapterPayload(novel.Id, title), CancellationToken.None);
+        const string manuscript = """
+            # 第四章 雨落码头
+
+            　　雨落在码头上，像一把旧梳子，慢慢梳开了海面的雾。
+            　　林深下船时，岸上只剩一家卖馄饨的小摊。摊主背对着他，正把洗净的白瓷碗一只只倒扣在木板上。
+            　　「今天还有船吗？」他问。
+            　　老人没回头，伸出两根手指，朝海上指了指。
+            　　林深顺着望过去。雾里亮着两盏灯，一盏在高处，隔几秒就闪一下。另一盏贴着水面，正慢慢向岸边靠近。
+            　　他摸了摸口袋里的船票。薄薄的一张纸，早被雨水泡软了，唯独背面那行铅笔字还清清楚楚。
+            　　别上第二条船。
+            """;
         await runtime.Chapters.SaveContentAsync(
-            new SaveContentPayload(novel.Id, chapter.FilePath, "# 第一章 雨落码头\n\n雨丝在灯塔下织成细密的帘幕。"),
+            new SaveContentPayload(novel.Id, chapter.FilePath, manuscript),
             CancellationToken.None);
 
         var c1 = await runtime.World.CreateCharacterAsync(
@@ -159,26 +178,100 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
         await state.OpenFileTabAsync(chapter.FilePath, $"第{chapter.ChapterNumber}章 {chapter.Title}");
 
         using var builder = CreateHeadlessBuilder(1366, 860);
-        var root = Context.Provide(runtime, Context.Provide(state, new WorkspaceView()));
+        var root = Context.Provide(runtime, Context.Provide(state, new NovelistRootView()));
         using var host = builder.CreateHost(root);
         ArcTheme.Attach(host.Root);
         NovelistTheme.Apply(host.Root, isDark: false);
 
         // 1. 浅色正文编辑与聊天双栏
         host.RunFrame();
+        var tree = host.Root.RootElement!;
+        Element Find(string id) => Assert.Single(Descendants(tree), e => e.Id == id);
+        PumpUntil(host, () => Descendants(tree).Count(e => e.HasClass("chapter-label")) == 7);
+        var chat = Assert.IsType<ChatPanel>(Find("chat-panel").Owner);
+        chat.ApplyHistory(new("review", novel.Id, "悬念", "model", "", 1, 1, null, "", ""),
+        [
+            new ChatUiMessage { Role = "user", Content = "这里的悬念够吗？" },
+            new ChatUiMessage { Role = "assistant", Content = "够了。读者刚想知道那盏灯是什么，就看到了船票上的警告。\n\n如果想让人猜船上坐着谁，可以给老人加一个动作。\n\n> 老人看了看水面，又把刚扣好的碗翻过来一只，摆在林深对面。" }
+        ]);
+        host.RunFrame();
+        host.RunFrame();
+        host.RunFrame();
+        var input = Assert.IsType<InputElement>(Find("manuscript"));
+        Assert.DoesNotContain("# 第四章", input.Value);
+        Assert.True(input.BoundingRect.Width is > 580 and <= 660);
         using var lightShot = host.CaptureSnapshot(1.0f);
         Assert.NotNull(lightShot);
+        SaveSnapshot(lightShot, "work-light");
         var lightChecksum = ComputePixelSampleChecksum(lightShot);
         Assert.True(HasNonUniformPixels(lightShot));
 
         // 2. 切换深色主题，验证整棵视觉树真实重绘变色
         NovelistTheme.Apply(host.Root, isDark: true);
-        state.IsDarkCell.Value = true;
+        state.SetDark(true);
+        host.RunFrame();
         host.RunFrame();
         using var darkShot = host.CaptureSnapshot(1.0f);
         Assert.NotNull(darkShot);
+        SaveSnapshot(darkShot, "work-dark");
         var darkChecksum = ComputePixelSampleChecksum(darkShot);
         Assert.NotEqual(lightChecksum, darkChecksum);
+
+        state.SetTheme(NovelistTheme.Find("paper", false));
+        NovelistTheme.Apply(host.Root, state.PaletteCell.Peek());
+        input.Focus();
+        input.SetSelectionRange(6, 10);
+        host.Root.Input.DispatchClick(Find("enter-focus"));
+        Assert.True(state.FocusModeCell.Peek());
+        host.RunFrame();
+        host.RunFrame();
+        Assert.Equal(manuscript, state.ActiveTab!.Content);
+        Assert.False(state.ActiveTab.IsDirty);
+        Assert.Same(input, Find("manuscript"));
+        Assert.Equal(6, input.SelectionStart);
+        Assert.Equal(10, input.SelectionEnd);
+        Assert.Same(chat, Find("chat-panel").Owner);
+        Assert.InRange(input.BoundingRect.X, 350, 360);
+        input.SetSelectionRange(input.Value.Length, input.Value.Length);
+        input.Focus();
+        host.RunFrame();
+        using var writing = host.CaptureSnapshot(1f);
+        Assert.NotNull(writing);
+        SaveSnapshot(writing, "work-focus");
+        host.Root.Input.DispatchKey(new RawKeyEvent(RawKeyEventType.Down, PhysicalKey.Escape, default, false, 0, TimeSpan.Zero), "Escape");
+        host.RunFrame();
+        Assert.False(state.FocusModeCell.Peek());
+        Assert.Same(input, Find("manuscript"));
+        host.Root.Input.DispatchClick(Find("toggle-assistant"));
+        host.Root.Input.DispatchClick(Find("enter-focus"));
+        host.RunFrame();
+        state.RevealAssistant();
+        host.RunFrame();
+        Assert.False(state.FocusModeCell.Peek());
+        Assert.False(state.ChatHiddenCell.Peek());
+        Assert.Same(chat, Find("chat-panel").Owner);
+        host.Root.Input.DispatchClick(Find("type-settings"));
+        host.RunFrame();
+        host.Root.Input.DispatchClick(Find("larger-type"));
+        host.RunFrame();
+        Assert.Equal(21, state.TextSizeCell.Peek());
+        Assert.Same(input, Find("manuscript"));
+
+        host.Root.Input.DispatchClick(Find("edit-options"));
+        host.RunFrame();
+        host.Root.Input.DispatchClick(Find("toggle-source"));
+        host.RunFrame();
+        Assert.Equal("source", state.ActiveTab.ViewMode);
+        Assert.Equal(manuscript, state.ActiveTab.Content);
+        host.Root.Input.DispatchClick(Find("edit-options"));
+        host.RunFrame();
+        host.Root.Input.DispatchClick(Find("toggle-source"));
+        host.RunFrame();
+        Assert.Equal("content", state.ActiveTab.ViewMode);
+        Assert.Equal(manuscript, state.ActiveTab.Content);
+        Assert.False(state.ActiveTab.IsDirty);
+        state.SetDark(true);
+        NovelistTheme.Apply(host.Root, state.PaletteCell.Peek());
 
         // 3. 依次切换全套核心业务面板 + 全局弹窗，确保零渲染/布局异常
         string[] panels =
@@ -222,6 +315,223 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
         using var helpFrame = host.CaptureSnapshot(1.0f);
         Assert.NotNull(helpFrame);
         Assert.True(HasNonUniformPixels(helpFrame));
+    }
+
+    [Fact]
+    public async Task CompactWorkspaceEditsTheRightChapterAndKeepsSearchAndDraft()
+    {
+        NovelistAwApplication.EnsureLibrariesRegistered();
+        var options = CreateOptions();
+        await using var runtime = DesktopAppRuntime.Create(options);
+        await runtime.Initialization.InitializeAsync(options.DefaultDataDirectory, CancellationToken.None);
+        var novel = await runtime.Novels.CreateNovelAsync(new("潮汐", "", "悬疑"), CancellationToken.None);
+        var chapter = await runtime.Chapters.CreateChapterAsync(new(novel.Id, "旧船票"), CancellationToken.None);
+        var second = await runtime.Chapters.CreateChapterAsync(new(novel.Id, "第二章 回港"), CancellationToken.None);
+        const string text = "# 旧船票\r\n\r\n　　雾🌊\r\n　　码头边";
+        await runtime.Chapters.SaveContentAsync(new(novel.Id, chapter.FilePath, text), CancellationToken.None);
+        var state = HeadlessAppState.Create(runtime);
+        state.NovelsCell.Value = [novel];
+        state.ActiveNovelIdCell.Value = novel.Id;
+        state.ViewModeCell.Value = RootViewMode.Workspace;
+        state.ActivePanelCell.Value = "chapters";
+        state.ChatPanelWidthCell.Value = 680;
+        state.SidebarWidthCell.Value = 460;
+        await state.OpenFileTabAsync(second.FilePath, second.Title);
+        await state.OpenFileTabAsync(chapter.FilePath, chapter.Title);
+        using var builder = CreateHeadlessBuilder(960, 640);
+        using var host = builder.CreateHost(Context.Provide(runtime, Context.Provide(state, new NovelistRootView())));
+        ArcTheme.Attach(host.Root);
+        NovelistTheme.Apply(host.Root, false);
+        host.RunFrame();
+        var root = host.Root.RootElement!;
+        Element Find(string id) => Assert.Single(Descendants(root), e => e.Id == id);
+        PumpUntil(host, () => Descendants(root).Count(e => e.HasClass("chapter-label")) == 2);
+        host.RunFrame();
+        var input = Assert.IsType<InputElement>(Find("manuscript"));
+        Assert.True(input.BoundingRect.Width >= 390, input.BoundingRect.ToString());
+        Assert.True(Find("chat-panel").BoundingRect.X >= input.BoundingRect.X + input.BoundingRect.Width);
+        Assert.Equal(680, state.ChatPanelWidthCell.Peek());
+
+        var draft = Assert.Single(Descendants(Find("chat-panel")).OfType<InputElement>(), e => e.IsMultiline);
+        draft.Focus();
+        host.Root.Input.DispatchTextInput("检查这一段");
+        host.RunFrame();
+        host.Root.Input.DispatchClick(Find("toggle-assistant"));
+        host.RunFrame();
+        Assert.True(state.ChatHiddenCell.Peek());
+        host.Root.Input.DispatchClick(Find("toggle-assistant"));
+        host.RunFrame();
+        Assert.Equal("检查这一段", draft.Value);
+        Assert.Contains(draft, Descendants(Find("chat-panel")));
+        using var narrow = host.CaptureSnapshot(1f);
+        Assert.NotNull(narrow);
+        SaveSnapshot(narrow, "work-narrow");
+
+        state.PendingHighlightCell.Value = new(chapter.FilePath, text[..text.IndexOf("码头", StringComparison.Ordinal)].EnumerateRunes().Count(), 2);
+        host.RunFrame();
+        host.RunFrame();
+        Assert.Equal("码头", input.SelectedText);
+        host.Root.Input.DispatchTextInput("海港");
+        host.RunFrame();
+        var expected = text.Replace("码头", "海港");
+        Assert.Equal(expected, state.ActiveTab!.Content);
+        state.ActiveTabIdCell.Value = state.EditorTabsCell.Peek()[0].Id;
+        host.RunFrame();
+        var next = Assert.IsType<InputElement>(Find("manuscript"));
+        Assert.Empty(next.Value);
+        next.Focus();
+        host.Root.Input.DispatchTextInput("第二章");
+        host.RunFrame();
+        Assert.Equal("第二章", state.ActiveTab!.Content);
+        host.Root.Input.DispatchClick(Find("chapter-history"));
+        host.RunFrame();
+        Assert.Equal("git-history", state.ActivePanelCell.Peek());
+        PumpUntil(host, () => state.EditorTabsCell.Peek().All(t => !t.IsDirty));
+        state.ActivePanelCell.Value = "chapters";
+        host.RunFrame();
+        Assert.Same(next, Find("manuscript"));
+        var longText = string.Join("\n", Enumerable.Range(1, 78).Select(i => $"　　第{i}段，潮汐如约而至。"));
+        state.UpdateTab(state.ActiveTab!.Id, tab => tab with { Content = longText });
+        host.RunFrame();
+        next.Focus();
+        next.SetSelectionRange(0, 0);
+        host.RunFrame();
+        host.Root.Input.DispatchPointer(new RawPointerEvent(RawPointerEventType.Wheel, PointerType.Mouse, 1,
+            new Point(380, 400), default, default, default, TimeSpan.Zero, wheelDeltaY: -360, preciseWheel: true));
+        host.RunFrame();
+        host.RunFrame();
+        var scroll = Find("page-scroll").ScrollController!;
+        Assert.InRange(scroll.OffsetY, 100, 600);
+        Assert.NotNull(host.Root.Input.TextInputMethod?.Client);
+        next.SetSelectionRange(longText.Length, longText.Length);
+        host.RunFrame();
+        host.RunFrame();
+        Assert.InRange(scroll.OffsetY, scroll.MaxOffset.Y - 3, scroll.MaxOffset.Y + 3);
+        Assert.Equal(expected, await runtime.Chapters.GetContentAsync(novel.Id, chapter.FilePath, CancellationToken.None));
+        Assert.Equal("第二章", await runtime.Chapters.GetContentAsync(novel.Id, second.FilePath, CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData("# 第四章 雨落码头\r\n\r\n正文", "# 第四章 雨落码头\r\n\r\n")]
+    [InlineData("# 雨落码头\n正文", "# 雨落码头\n")]
+    [InlineData("# 另一段独立的文字\n正文", "")]
+    [InlineData("# 雨落码头", "")]
+    [InlineData("　　海风吹过。\n\n正文", "")]
+    public void OnlyMatchingChapterHeadingsAreFolded(string text, string expected)
+    {
+        Assert.Equal(expected, Manuscript.HeadingPrefix(text, "第4章 雨落码头", 4));
+    }
+
+    [Fact]
+    public async Task ThemesRememberBothModes()
+    {
+        var options = CreateOptions();
+        await using var runtime = DesktopAppRuntime.Create(options);
+        var state = HeadlessAppState.Create(runtime);
+        state.SetTheme(NovelistTheme.Find("mist", false));
+        state.SetTextSize(22);
+        state.SetTheme(NovelistTheme.Find("iris", true));
+
+        var restored = HeadlessAppState.Create(runtime);
+        Assert.Equal(22, restored.TextSizeCell.Peek());
+        Assert.Equal("iris", restored.PaletteCell.Peek().Id);
+        restored.ToggleTheme();
+        Assert.Equal("mist", restored.PaletteCell.Peek().Id);
+        restored.ToggleTheme();
+        Assert.Equal("iris", restored.PaletteCell.Peek().Id);
+        Assert.Equal(6, NovelistTheme.All.DistinctBy(t => t.Id).Count());
+    }
+
+    [Fact]
+    public async Task GuideAndSettingsLayout()
+    {
+        NovelistAwApplication.EnsureLibrariesRegistered();
+        var options = CreateOptions();
+        await using var runtime = DesktopAppRuntime.Create(options);
+        await runtime.Initialization.InitializeAsync(options.DefaultDataDirectory, default);
+        var state = HeadlessAppState.Create(runtime);
+        var settings = new SettingsDialog();
+        var container = new Div { Class = "novelist-root", Children = { settings, new HelpDialog() } };
+        using var builder = CreateHeadlessBuilder(960, 640);
+        using var host = builder.CreateHost(Context.Provide(runtime, Context.Provide(state, container)));
+        ArcTheme.Attach(host.Root);
+        var root = host.Root.RootElement!;
+        ulong Capture(string name)
+        {
+            host.RunFrame();
+            host.RunFrame();
+            using var snapshot = host.CaptureSnapshot(1f);
+            Assert.NotNull(snapshot);
+            SaveSnapshot(snapshot, name);
+            return ComputePixelSampleChecksum(snapshot);
+        }
+
+        state.ShowHelpCell.Value = true;
+        NovelistTheme.Apply(host.Root, state.PaletteCell.Peek());
+        Capture("guide");
+        var rows = Descendants(root).Where(e => e.HasClass("help-step") || e.HasClass("help-key")).ToArray();
+        Assert.Equal(7, rows.Length);
+        for (var i = 1; i < rows.Length; i++)
+        {
+            var last = rows[i - 1].BoundingRect;
+            Assert.True(last.Height > 12 && last.Y + last.Height <= rows[i].BoundingRect.Y);
+        }
+
+        var footer = Assert.Single(Descendants(root), e => e.HasClass("help-footer"));
+        Assert.True(rows[^1].BoundingRect.Y + rows[^1].BoundingRect.Height < footer.BoundingRect.Y);
+        NovelistTheme.Apply(host.Root, true);
+        Capture("guide-dark");
+        state.ShowHelpCell.Value = false;
+        state.ShowSettingsCell.Value = true;
+        settings.SelectTab("appearance");
+        var previews = new HashSet<ulong>();
+        foreach (var palette in NovelistTheme.All)
+        {
+            state.SetTheme(palette);
+            NovelistTheme.Apply(host.Root, palette);
+            Assert.True(previews.Add(Capture("theme-" + palette.Id)));
+            Assert.Equal(palette.Accent, root.GetStyleOverride("--primary"));
+        }
+        settings.SelectTab("embedding");
+        Capture("embedding");
+        Assert.DoesNotContain(Descendants(root), e => e.TextContent?.Contains("1024 维") == true);
+        Assert.Contains(Descendants(root), e => e.TextContent == "在线向量服务");
+        Assert.Contains(Descendants(root), e => e.TextContent?.Contains("512 维") == true);
+
+        settings.SelectTab("general");
+        Capture("general");
+
+    }
+
+    private static IEnumerable<Element> Descendants(Element element)
+    {
+        foreach (var child in element.Children)
+        {
+            yield return child;
+            foreach (var nested in Descendants(child)) yield return nested;
+        }
+    }
+
+    private static void PumpUntil(UIHost host, Func<bool> ready)
+    {
+        var dispatcher = host.Dispatcher!;
+        var drain = dispatcher.GetType().GetMethod("Drain")!.CreateDelegate<Action>(dispatcher);
+        var wait = dispatcher.GetType().GetMethod("WaitForWork")!.CreateDelegate<Action<TimeSpan>>(dispatcher);
+        for (var i = 0; i < 200 && !ready(); i++)
+        {
+            wait(TimeSpan.FromMilliseconds(10));
+            drain();
+            host.RunFrame();
+        }
+        Assert.True(ready(), "等待工作区异步数据超时");
+    }
+
+    private static void SaveSnapshot(AwAUI.Graphics.Bitmap snapshot, string name)
+    {
+        var directory = Environment.GetEnvironmentVariable("NOVELIST_SNAPSHOT_DIR");
+        if (string.IsNullOrEmpty(directory)) return;
+        Directory.CreateDirectory(directory);
+        File.WriteAllBytes(Path.Combine(directory, name + ".rgba"), snapshot.ToRgbaUnpremultiplied());
     }
 
     public void Dispose()

@@ -4,7 +4,7 @@
 
 ## 写作与使用
 
-[导入与导出](03-ux-information-architecture-and-workflows.md#导入与导出) · [审稿与审批](03-ux-information-architecture-and-workflows.md#写作与审阅) · [向量检索](03-ux-information-architecture-and-workflows.md#配置向量检索) · [参考书画像](03-ux-information-architecture-and-workflows.md#参考书画像) · [作者包](03-ux-information-architecture-and-workflows.md#用作者包创作) · [中断与更新](03-ux-information-architecture-and-workflows.md#中断与更新)
+[导入与导出](03-ux-information-architecture-and-workflows.md#导入与导出) · [审稿与审批](03-ux-information-architecture-and-workflows.md#写作与审阅) · [外观与帮助](03-ux-information-architecture-and-workflows.md#外观与帮助) · [向量检索](03-ux-information-architecture-and-workflows.md#配置向量检索) · [参考书画像](03-ux-information-architecture-and-workflows.md#参考书画像) · [作者包](03-ux-information-architecture-and-workflows.md#用作者包创作) · [中断与更新](03-ux-information-architecture-and-workflows.md#中断与更新)
 
 ## 开发与验证
 

@@ -80,6 +80,6 @@ Core 引用 Contracts。Agent 和 Infrastructure 分别依赖 Core 与 Contracts
 
 设置、检索和索引共用 `HybridEmbeddingClient`。[SqliteRagIndexService](../../src/Novelist.Infrastructure/App/SqliteRagIndexService.cs) 管理作品文本片段和 sqlite-vec 向量，同时服务于全书搜索与故事记忆。模型、维度、路径或服务端点变化时需要重建。索引发布将正文片段、向量、配置摘要和就绪状态放在同一事务中，失败时回滚。参考书材料化有独立的运行与向量索引。
 
-[LocalOnnxEmbeddingClient](../../src/Novelist.Infrastructure/App/LocalOnnxEmbeddingClient.cs) 为 BGE Small 使用 WordPiece，为 BGE-M3 读取 XLM-R 的 `tokenizer.json`。只使用稠密向量。桌面关闭时先停止后台工作，再释放共享模型资源。
+[LocalOnnxEmbeddingClient](../../src/Novelist.Infrastructure/App/LocalOnnxEmbeddingClient.cs) 使用 WordPiece 和 `vocab.txt` 为 BGE Small 生成 512 维稠密向量。桌面关闭时先停止后台工作，再释放共享模型资源。
 
 `GitVersionControlService` 使用 LibGit2Sharp 管理每部作品的本地历史。`GitHistoryView` 和文件审批共用差异显示组件。前者提供只读浏览，后者与审批协调器交互。

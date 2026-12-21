@@ -25,7 +25,7 @@
                 }
                 @if (!string.IsNullOrWhiteSpace(result.ReleaseNotes))
                 {
-                    <ArcMarkdown Text="@result.ReleaseNotes" FontSize="13" LineHeight="1.65" />
+                    <ArcMarkdown Text="@result.ReleaseNotes" FontSize="13" LineHeight="22" />
                 }
             </div>
             <div class="px-5 py-3 border-t border-border flex items-center justify-end gap-2 shrink-0">

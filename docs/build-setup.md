@@ -31,16 +31,15 @@ dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop
 bash scripts/novelist-bge-small.sh build/tmp/dev-models
 ```
 
-这会把校验过的 `model.onnx`、`vocab.txt` 和许可文件放入 `build/tmp/dev-models/`。在「设置 → 向量 Embedding」选「本地 ONNX」和 BGE Small，填入两个文件的绝对路径。也可让本地客户端从 `build/runtime/models/` 查找缓存和词表。切换后先保存配置，再重建当前作品的索引。
+这会把校验过的 `model.onnx`、`vocab.txt` 和许可文件放入 `build/tmp/dev-models/`。在「设置 → 向量检索」选「本地 ONNX」，填入两个文件的绝对路径。也可让本地客户端从 `build/runtime/models/` 查找缓存和词表。切换后先保存配置，再重建当前作品的索引。
 
 | 设置 | 用途 |
 |---|---|
 | `NOVELIST_BGE_SMALL_CACHE` | 准备脚本使用的模型文件缓存，默认 `build/runtime/models/model.onnx` |
 | `HF_ENDPOINT` | 准备脚本下载 Small 的 HTTPS 源。下载的模型与仓库词表都需要通过固定 SHA-256 校验。 |
 | `NOVELIST_ONNX_MODEL_PATH`、`NOVELIST_ONNX_VOCAB_PATH`、`NOVELIST_ONNX_MODELS_DIR` | 本地 Small 模型文件、词表和搜索目录。显式配置优先。 |
-| `NOVELIST_BGE_M3_DIR` | 指向单独准备的 M3 目录。包含 `model.onnx`、导出图引用的外部权重和 `tokenizer.json`。自检检测到此变量时也会验证 M3。 |
 
-使用 M3 时需要在设置里选择相应模型，Small 的词表不适用于 M3。不要将用户配置、密钥、模型权重或书稿提交到仓库。
+不要将用户配置、密钥、模型权重或书稿提交到仓库。
 
 ## 测试与诊断
 

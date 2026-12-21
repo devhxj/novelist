@@ -133,19 +133,28 @@ public sealed class EmbeddingSettingsServiceTests : IDisposable
         Assert.Equal(moved, (await service.GetActiveEmbeddingOptionsAsync(default))!.OnnxModelPath);
     }
 
-    [Fact]
-    public async Task M3UsesLocal1024DimensionalProfileAndDynamicPadding()
+    [Theory]
+    [InlineData("bge-m3")]
+    [InlineData("BAAI/bge-m3")]
+    [InlineData("tiansz/bge-m3-onnx")]
+    public async Task RetiredLocalModelUsesSmallDefaults(string modelId)
     {
         var options = CreateOptions();
         await InitializeAsync(options);
         var settings = new FileSystemEmbeddingSettingsService(options);
-        await settings.SaveConfigAsync(new("onnx", "ignored", "ignored", "tiansz/bge-m3-onnx", 512, "", "onnx"), default);
+        await settings.SaveConfigAsync(new("onnx", "", "", modelId, 1024, "", "onnx",
+            Path.Combine(_root, "old.onnx"), Path.Combine(_root, "tokenizer.json")), default);
         var active = await settings.GetActiveEmbeddingOptionsAsync(default);
         Assert.NotNull(active);
-        Assert.Equal("bge-m3", active.ModelId);
-        Assert.Equal(1024, active.Dimensions);
-        Assert.Empty(active.ApiKey);
-        Assert.Empty(active.EndpointUrl);
+        Assert.Equal(BuiltinOnnxEmbeddingModel.ModelId, active.ModelId);
+        Assert.Equal(512, active.Dimensions);
+        Assert.Empty(active.OnnxModelPath);
+        Assert.Empty(active.OnnxVocabPath);
+    }
+
+    [Fact]
+    public void TensorPaddingPreservesMask()
+    {
         var padded = LocalOnnxTensorInputs.From([
             new([0, 52, 2], [1, 1, 1], [0, 0, 0]),
             new([0, 6, 21, 2], [1, 1, 1, 1], [0, 0, 0, 0])], padId: 1);

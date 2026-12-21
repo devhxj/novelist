@@ -1,3 +1,5 @@
+@using ArcIcons = AwA.Arc.ArcIcons
+@using Novelist.App.UI.Components.Common
 @using AwAUI.Shadcn
 @using Novelist.App.UI.State
 @using Novelist.Contracts.App
@@ -5,8 +7,12 @@
 
 <div class="flex flex-col gap-1 text-xs">
     <div class="flex items-center gap-1">
-        <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Outline" Disabled="@(Busy || Saving)" OnClick="@(_ => Toggle())">@(Expanded ? "收起" : "作者包")</Button>
-        <span class="flex-1 truncate text-muted-foreground">@CurrentLabel()</span>
+        <div class="work-tool min-w-0" @onclick="@(_ => ToggleIfReady())">
+            <IconView Document="ArcIcons.PenLine" Size="16" Class="text-primary" />
+            <span class="shrink-0">作者包</span>
+            <span class="truncate text-primary font-medium">@CurrentLabel()</span>
+            <IconView Document="@(Expanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="13" />
+        </div>
         @if (Chapter.HasValue && ValidSelection())
         {
             <Button Size="ButtonSize.Xs" Disabled="@(Busy || Saving)" OnClick="@(_ => OnWrite?.Invoke())">按作者包创作</Button>
@@ -114,6 +120,11 @@
     private string CurrentLabel() => ActivePack() is { } p
         ? $"{(Selection.Chapter == null ? "默认" : "本章")} · {p.Name} {(ValidSelection() ? $"v{p.Version}" : "需重新选择")}"
         : Selection.Chapter == null ? "未启用" : "本章停用";
+
+    private void ToggleIfReady()
+    {
+        if (!Busy && !Saving) Toggle();
+    }
 
     internal void Toggle()
     {

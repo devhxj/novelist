@@ -13,12 +13,24 @@ public sealed class IconView : Component
     public int Size { get; set; } = 16;
     public string? Class { get; set; }
 
+    protected override void AdoptProps(Component other)
+    {
+        base.AdoptProps(other);
+        if (other is IconView next)
+        {
+            Document = next.Document;
+            Class = next.Class;
+            Size = next.Size;
+        }
+    }
+
     protected override Node Build()
     {
         var doc = Document ?? ArcIcons.Circle;
         var cls = string.IsNullOrWhiteSpace(Class) ? "shrink-0" : $"shrink-0 {Class}";
         return new Icon(doc)
         {
+            Key = doc,
             Size = $"{Size}px",
             Class = cls
         };

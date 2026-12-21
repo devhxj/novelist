@@ -2,78 +2,20 @@
 @using Novelist.App.UI.Components.Common
 @using Novelist.App.UI.State
 
-<div class="h-7 shrink-0 border-t border-border bg-sidebar px-3 flex items-center justify-between text-xs text-muted-foreground">
-    <div class="flex items-center gap-3">
-        @if (App.ActiveNovel is { } novel)
-        {
-            <span class="text-foreground font-medium">@novel.Title</span>
-        }
-        @if (App.ActiveTab is { } tab)
-        {
-            <span>@tab.Title</span>
-            @if (App.IsDirtyCell.Value)
-            {
-                <span class="text-tag-amber-foreground">● 未保存</span>
-            }
-            else
-            {
-                <span class="text-tag-green-foreground">已保存</span>
-            }
-        }
+@if (App.MaterializationActiveCountCell.Value > 0)
+{
+    <div class="work-tool shrink-0" @onclick="OpenReference">
+        <IconView Document="ArcIcons.LoaderCircle" Size="14" />
+        <span>素材提取中 (@App.MaterializationActiveCountCell.Value)</span>
     </div>
-
-    <div class="flex items-center gap-4">
-        @if (App.MaterializationActiveCountCell.Value > 0)
-        {
-            <div
-                class="flex items-center gap-1 text-tag-amber-foreground cursor-pointer"
-                @onclick="OpenReference">
-                <IconView Document="ArcIcons.LoaderCircle" Size="12" />
-                <span>素材材料化进行中 (@App.MaterializationActiveCountCell.Value)</span>
-            </div>
-        }
-        <span>字数 @WordCount</span>
-        <span>行 @LineCount</span>
-        <span>段 @ParagraphCount</span>
-        <span>AwAUI · .NET 11</span>
-    </div>
-</div>
+}
 
 @code {
     private AppState App => Use<AppState>();
-
-    private int WordCount => CountNonWhitespaceChars(App.ActiveContentCell.Value);
-    private int LineCount => string.IsNullOrEmpty(App.ActiveContentCell.Value)
-        ? 0
-        : App.ActiveContentCell.Value.Split('\n').Length;
-    private int ParagraphCount => string.IsNullOrWhiteSpace(App.ActiveContentCell.Value)
-        ? 0
-        : App.ActiveContentCell.Value
-            .Split('\n')
-            .Count(line => !string.IsNullOrWhiteSpace(line));
 
     private void OpenReference(PointerEvent _)
     {
         App.SidebarPanelCell.Value = null;
         App.ActivePanelCell.Value = "reference";
-    }
-
-    private static int CountNonWhitespaceChars(string text)
-    {
-        if (string.IsNullOrEmpty(text))
-        {
-            return 0;
-        }
-
-        var count = 0;
-        foreach (var ch in text)
-        {
-            if (!char.IsWhiteSpace(ch))
-            {
-                count++;
-            }
-        }
-
-        return count;
     }
 }

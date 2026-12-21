@@ -34,7 +34,7 @@
         @if (SemanticDegraded)
         {
             <div class="rounded-lg border border-tool-amber-border bg-tool-amber px-3 py-2 text-xs text-tag-amber-foreground">
-                当前仅展示关键词结果。请在「设置 → 向量 Embedding」检查模型和索引状态，必要时重建索引。
+                当前仅展示关键词结果。请在「设置 → 向量检索」检查模型和索引状态，必要时重建索引。
             </div>
         }
 

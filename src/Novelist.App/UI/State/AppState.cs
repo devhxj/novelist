@@ -25,7 +25,7 @@ public sealed record EditorTabState(
     string Content,
     bool IsDirty,
     string? SavedHash = null,
-    string ViewMode = "content", // "content" | "outline" | "preview" | "edit"
+    string ViewMode = "content", // "content" | "source" | "outline" | "preview" | "edit"
     bool ReadOnly = false,
     string? OutlineContent = null,
     string? OutlineSavedHash = null,
@@ -127,7 +127,17 @@ public sealed class AppState
         ThemePrefPath = Path.Combine(
             localSettingsDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Novelist"),
             "ui-theme.json");
-        LoadLocalThemePreference();
+        LoadTheme();
+        ActiveTabIdCell.Changed += id =>
+        {
+            FocusModeCell.Value = false;
+            if (id is null) SidebarHiddenCell.Value = false;
+        };
+        ActivePanelCell.Changed += panel =>
+        {
+            FocusModeCell.Value = false;
+            if (panel == "chapters" && ActiveTabIdCell.Peek() is null) SidebarHiddenCell.Value = false;
+        };
         _corpusProgressSub = _runtime.Events.Subscribe("corpus:materialization_progress", HandleCorpusProgressEvent);
     }
 
@@ -154,6 +164,8 @@ public sealed class AppState
 
     public AppSignal<RootViewMode> ViewModeCell { get; } = new(RootViewMode.Loading);
     public AppSignal<StartupErrorInfo?> StartupErrorCell { get; } = new((StartupErrorInfo?)null);
+    private ThemePreference _theme = new(false);
+    internal AppSignal<Palette> PaletteCell { get; } = new(NovelistTheme.Find(null, false));
     public AppSignal<bool> IsDarkCell { get; } = new(false);
     public AppSignal<bool> IsMaximizedCell { get; } = new(false);
     public AppSignal<bool> FromInitCell { get; } = new(false);
@@ -165,6 +177,25 @@ public sealed class AppState
     public AppSignal<string?> SidebarPanelCell { get; } = new((string?)null);
     public AppSignal<int> SidebarWidthCell { get; } = new(248);
     public AppSignal<int> ChatPanelWidthCell { get; } = new(380);
+
+    public AppSignal<bool> FocusModeCell { get; } = new(false);
+    public AppSignal<bool> SidebarHiddenCell { get; } = new(false);
+    public AppSignal<bool> ChatHiddenCell { get; } = new(false);
+    public AppSignal<int> TextSizeCell { get; } = new(20);
+
+    public void SetTextSize(int size)
+    {
+        TextSizeCell.Value = Math.Clamp(size, 14, 30);
+        _theme = _theme with { TextSize = TextSizeCell.Value };
+        SaveTheme();
+    }
+
+    // 审批需要作者立即处理，收起面板时也要能看到请求。
+    public void RevealAssistant()
+    {
+        FocusModeCell.Value = false;
+        ChatHiddenCell.Value = false;
+    }
 
     // 编辑器多标签与状态栏同步
     public AppSignal<IReadOnlyList<EditorTabState>> EditorTabsCell { get; } = new(Array.Empty<EditorTabState>());
@@ -247,7 +278,7 @@ public sealed class AppState
         _host = host;
         IsMaximizedCell.Value = window.IsMaximized;
         window.StateChanged += _ => PostUi(() => IsMaximizedCell.Value = window.IsMaximized);
-        NovelistTheme.Apply(host.Root, IsDarkCell.Value);
+        NovelistTheme.Apply(host.Root, PaletteCell.Value);
     }
 
     public void PostUi(Action action)
@@ -263,11 +294,19 @@ public sealed class AppState
         }
     }
 
-    public void SetDark(bool isDark)
+    // 明暗各记住一套配色，标题栏切换时恢复上次选择。
+    public void SetDark(bool isDark) =>
+        SetTheme(NovelistTheme.Find(isDark ? _theme.DarkId : _theme.LightId, isDark));
+
+    internal void SetTheme(Palette palette)
     {
-        IsDarkCell.Value = isDark;
-        NovelistTheme.Apply(_host?.Root, isDark);
-        SaveLocalThemePreference(isDark);
+        _theme = palette.Dark
+            ? _theme with { Dark = true, DarkId = palette.Id }
+            : _theme with { Dark = false, LightId = palette.Id };
+        IsDarkCell.Value = palette.Dark;
+        PaletteCell.Value = palette;
+        NovelistTheme.Apply(_host?.Root, palette);
+        SaveTheme();
     }
 
     public void ToggleTheme() => SetDark(!IsDarkCell.Value);
@@ -435,6 +474,12 @@ public sealed class AppState
     {
         PostUi(() =>
         {
+            if (ActiveNovelIdCell.Peek() == novelId)
+            {
+                ActivePanelCell.Value = "chapters";
+                SidebarPanelCell.Value = null;
+                return;
+            }
             ActiveNovelIdCell.Value = novelId;
             ReferenceAnchorsCell.Value = Array.Empty<ReferenceAnchorPayload>();
             ActiveReferenceAnchorIdCell.Value = null;
@@ -507,12 +552,17 @@ public sealed class AppState
 
         PostUi(() =>
         {
+            if (ActiveNovelIdCell.Peek() != novelId) return;
             var next = EditorTabsCell.Value.ToList();
-            next.Add(tab);
-            EditorTabsCell.Value = next;
+            var current = next.FirstOrDefault(t => t.Id == tab.Id);
+            if (current is null)
+            {
+                next.Add(tab);
+                EditorTabsCell.Value = next;
+            }
             ActiveTabIdCell.Value = tab.Id;
-            ActiveContentCell.Value = content;
-            IsDirtyCell.Value = false;
+            ActiveContentCell.Value = current?.Content ?? content;
+            IsDirtyCell.Value = current?.IsDirty ?? false;
             if (ActivePanelCell.Value != "chapters" && ActivePanelCell.Value != "skills")
             {
                 ActivePanelCell.Value = "chapters";
@@ -747,7 +797,7 @@ public sealed class AppState
                 ChapterListRefreshVersionCell.Value++;
                 Toasts.Success($"已撤销删除，恢复章节「{recreated.Title}」");
             });
-            await OpenFileTabAsync(recreated.FilePath, $"第{recreated.ChapterNumber}章 {recreated.Title}");
+            await OpenFileTabAsync(recreated.FilePath, recreated.Title);
         }
         catch (Exception ex)
         {
@@ -779,17 +829,18 @@ public sealed class AppState
 
     private string ThemePrefPath { get; }
 
-    private void LoadLocalThemePreference()
+    private void LoadTheme()
     {
         try
         {
             if (File.Exists(ThemePrefPath))
             {
-                using var doc = JsonDocument.Parse(File.ReadAllText(ThemePrefPath));
-                if (doc.RootElement.TryGetProperty("dark", out var prop))
-                {
-                    IsDarkCell.Value = prop.GetBoolean();
-                }
+                var saved = JsonSerializer.Deserialize(File.ReadAllText(ThemePrefPath), DesktopJsonContext.Default.ThemePreference);
+                if (saved is null) return;
+                _theme = saved;
+                TextSizeCell.Value = saved.TextSize is >= 14 and <= 30 ? saved.TextSize : 20;
+                IsDarkCell.Value = saved.Dark;
+                PaletteCell.Value = NovelistTheme.Find(saved.Dark ? saved.DarkId : saved.LightId, saved.Dark);
             }
         }
         catch
@@ -798,7 +849,7 @@ public sealed class AppState
         }
     }
 
-    private void SaveLocalThemePreference(bool isDark)
+    private void SaveTheme()
     {
         try
         {
@@ -808,7 +859,7 @@ public sealed class AppState
                 Directory.CreateDirectory(dir);
             }
 
-            File.WriteAllText(ThemePrefPath, JsonSerializer.Serialize(new ThemePreference(isDark), DesktopJsonContext.Default.ThemePreference));
+            File.WriteAllText(ThemePrefPath, JsonSerializer.Serialize(_theme, DesktopJsonContext.Default.ThemePreference));
         }
         catch (Exception ex)
         {

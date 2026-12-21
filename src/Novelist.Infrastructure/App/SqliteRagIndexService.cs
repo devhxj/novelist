@@ -228,15 +228,10 @@ public sealed class SqliteRagIndexService : IRagIndexService, IRagSemanticSearch
         var vocabulary = options.OnnxVocabPath;
         if (local && string.IsNullOrWhiteSpace(model))
         {
-            if (BuiltinOnnxEmbeddingModel.IsM3(options.ModelId))
-                model = Environment.GetEnvironmentVariable("NOVELIST_BGE_M3_DIR") ?? "";
-            else
-            {
-                model = Environment.GetEnvironmentVariable("NOVELIST_ONNX_MODEL_PATH") ??
-                    Environment.GetEnvironmentVariable("NOVELIST_ONNX_MODELS_DIR") ?? "";
-                if (string.IsNullOrWhiteSpace(vocabulary))
-                    vocabulary = Environment.GetEnvironmentVariable("NOVELIST_ONNX_VOCAB_PATH") ?? "";
-            }
+            model = Environment.GetEnvironmentVariable("NOVELIST_ONNX_MODEL_PATH") ??
+                Environment.GetEnvironmentVariable("NOVELIST_ONNX_MODELS_DIR") ?? "";
+            if (string.IsNullOrWhiteSpace(vocabulary))
+                vocabulary = Environment.GetEnvironmentVariable("NOVELIST_ONNX_VOCAB_PATH") ?? "";
         }
         return HashContent(string.Join("\n", options.ProviderType, options.ProviderKey.ToLowerInvariant(),
             HashContent(options.EndpointUrl), HashContent(options.ModelId), HashContent(model), HashContent(vocabulary),

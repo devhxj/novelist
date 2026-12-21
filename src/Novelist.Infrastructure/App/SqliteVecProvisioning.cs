@@ -67,7 +67,7 @@ public sealed record SqliteVecSearchRecord(
 
     internal static bool IsLocalBge(EmbeddingRequestOptions options) =>
         (options.ProviderType == "onnx" || (options.ProviderType == "" && options.ProviderKey == "onnx")) &&
-        (options.ModelId == BuiltinOnnxEmbeddingModel.ModelId || BuiltinOnnxEmbeddingModel.IsM3(options.ModelId));
+        options.ModelId == BuiltinOnnxEmbeddingModel.ModelId;
 }
 
 public sealed class SqliteVecTableProvisioner : ISqliteVecTableProvisioner, ISqliteVecQueryProvider

@@ -1,13 +1,12 @@
 @using ArcIcons = AwA.Arc.ArcIcons
 @using AwAUI.Shadcn
-@using ArcMarkdown = AwA.Arc.Markdown
 @using Novelist.App.UI.Components.Common
 @using Novelist.App.UI.State
 
 @if (App.ShowHelpCell.Value)
 {
-    <div class="fixed inset-0 flex items-center justify-center p-6" style="background: rgba(0, 0, 0, 0.45); z-index: 65;">
-        <div class="w-full max-w-2xl rounded-xl border border-border bg-card flex flex-col overflow-hidden" style="max-height: 540px;">
+    <div class="fixed inset-0 flex items-center justify-center p-6" style="background: rgba(0, 0, 0, 0.48); z-index: 65;">
+        <div class="w-full max-w-2xl rounded-xl border border-border bg-card flex flex-col overflow-hidden" style="height: 540px; max-height: 100%;">
             <div class="px-5 py-3.5 border-b border-border flex items-center justify-between shrink-0">
                 <div class="flex items-center gap-2">
                     <IconView Document="ArcIcons.CircleHelp" Size="16" Class="text-primary" />
@@ -17,10 +16,39 @@
                     <IconView Document="ArcIcons.X" Size="15" />
                 </div>
             </div>
-            <div class="flex-1 novelist-scroll p-5">
-                <ArcMarkdown Text="@HelpGuideMarkdown" FontSize="13.5" LineHeight="1.7" />
+            <div class="flex-1 min-h-0 novelist-scroll px-6 py-5 flex flex-col gap-4">
+                <div class="flex flex-col gap-3 shrink-0">
+                    <span class="text-base font-semibold text-foreground">开始写作</span>
+                    @foreach (var step in Steps)
+                    {
+                        <div @key="step.Title" class="help-step flex items-start gap-3 shrink-0">
+                            <div class="w-7 h-7 shrink-0 rounded-lg bg-sidebar-accent flex items-center justify-center">
+                                <span class="text-sm font-semibold text-primary">@step.Number</span>
+                            </div>
+                            <div class="flex-1 min-w-0 flex flex-col gap-1">
+                                <span class="text-sm font-semibold text-foreground">@step.Title</span>
+                                <span class="text-sm text-muted-foreground">@step.Body</span>
+                            </div>
+                        </div>
+                    }
+                </div>
+                <div class="flex flex-col gap-2.5 pt-4 border-t border-border shrink-0">
+                    <span class="text-sm font-semibold text-foreground">常用快捷键</span>
+                    <div class="help-key flex items-center justify-between gap-2">
+                        <span class="text-sm text-muted-foreground">保存正文或本章细纲</span>
+                        <span class="rounded-md bg-sidebar px-2 py-1 text-xs font-medium text-foreground">@($"{Modifier} + S")</span>
+                    </div>
+                    <div class="help-key flex items-center justify-between gap-2">
+                        <span class="text-sm text-muted-foreground">切换编辑与预览</span>
+                        <span class="rounded-md bg-sidebar px-2 py-1 text-xs font-medium text-foreground">@($"{Modifier} + Shift + V")</span>
+                    </div>
+                    <div class="help-key flex items-center justify-between gap-2">
+                        <span class="text-sm text-muted-foreground">退出专注写作</span>
+                        <span class="rounded-md bg-sidebar px-2 py-1 text-xs font-medium text-foreground">Esc</span>
+                    </div>
+                </div>
             </div>
-            <div class="px-5 py-3 border-t border-border flex justify-end shrink-0">
+            <div class="help-footer px-5 py-3 border-t border-border flex justify-end shrink-0">
                 <Button Size="ButtonSize.Sm" OnClick="@(_ => App.ShowHelpCell.Value = false)">知道了</Button>
             </div>
         </div>
@@ -29,24 +57,13 @@
 
 @code {
     private AppState App => Use<AppState>();
+    private static string Modifier => OperatingSystem.IsMacOS() ? "⌘" : "Ctrl";
 
-    private const string HelpGuideMarkdown = """
-        ## 快速上手（三主区导航）
-
-        左侧活动栏收敛为 **书籍 / 语料 / 设置** 三个主区：
-
-        1. **设置**：点击左下角「设置 → 大模型服务商」，填写 DeepSeek / GLM / OpenAI 兼容接口的 API Key 并测试连接。
-        2. **书籍**：在书架新建作品或导入 `.epub` / `.txt` / `.md` 文件。打开作品后，左侧上下文栏提供 **章节 / 计划 / 设定（角色·地点·弧线·读者·偏好·技能）/ 搜索 / 历史** 五组功能；侧栏与聊天栏边界均支持拖拽调宽。
-        3. **语料**　确认拆章后可建立画像，按需提取素材和逐句分析。在「作者包」选择同一作者的已审查作品提炼写法，也能安装已导出的作者包。JSONL 语料包单独保存观察和标本。
-           - 在写作助手的「作者包」中选择作品默认或单章覆盖。保存正文后点「按作者包创作」，模型将多次调用以规划、起草、审查和修订。写入遵循当前审批设置。
-        4. **对话写作与审批边界**：
-           - 仅在书籍工作区内展示右侧 AI 写作助手，支持访谈选项卡片与细纲 Beat 覆盖度提示。
-           - 每次文件写入均由审批边界保护（手动模式内联 Diff 对比确认；删除记录在任何模式下均强制人工确认）。
-
-        ## 常用快捷键
-
-        - `Ctrl + S`：立即保存当前正文或章节细纲
-        - `Ctrl + Shift + V`：切换预览 / 编辑模式
-        - `F12`（开启 `--devtools` 时）：打开 AwAUI 内置开发者工具
-        """;
+    private static readonly (string Number, string Title, string Body)[] Steps =
+    [
+        ("1", "创建作品", "在「书籍」中新建或导入小说。打开章节，点「Aa」调字号，点「专注」隐藏两侧面板。"),
+        ("2", "连接写作助手", "在「设置 → 大模型服务商」测试并保存模型，再到作品右侧选择模型。"),
+        ("3", "制作作者包", "到「语料」添加参考书，确认拆章并建立画像。保存署名后即可制作作者包。"),
+        ("4", "生成与审阅", "选好作者包，保存当前章后点「按作者包创作」。手动审批可在写入前核对差异。")
+    ];
 }

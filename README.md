@@ -42,7 +42,7 @@ dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop
 
 ### 2026-12-21
 
-作者包支持增量更新、单章覆盖和五项参考强度。画像支持按截止章追溯人物经历、区分同名人物并查看已保存的模型用量。[查看更新记录](docs/releases/release-notes.md)
+写作区支持[专注写作、正文字号和六套配色](docs/architecture/03-ux-information-architecture-and-workflows.md#外观与帮助)。作者包支持增量更新和单章覆盖。本地向量检索统一使用 512 维 BGE Small。[查看更新记录](docs/releases/release-notes.md)
 
 ## 许可与来源
 

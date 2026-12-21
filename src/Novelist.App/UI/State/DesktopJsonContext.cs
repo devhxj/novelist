@@ -3,7 +3,11 @@ using Novelist.Contracts.App;
 
 namespace Novelist.App.UI.State;
 
-internal sealed record ThemePreference([property: JsonPropertyName("dark")] bool Dark);
+internal sealed record ThemePreference(
+    [property: JsonPropertyName("dark")] bool Dark,
+    [property: JsonPropertyName("lightId")] string? LightId = null,
+    [property: JsonPropertyName("darkId")] string? DarkId = null,
+    [property: JsonPropertyName("textSize")] int TextSize = 20);
 internal sealed record PersonalitySummary([property: JsonPropertyName("summary")] string Summary);
 
 [JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]

@@ -141,7 +141,7 @@ public sealed class FileSystemEmbeddingSettingsService : IEmbeddingSettingsServi
         var plain = Decrypt(encrypted);
         var config = JsonSerializer.Deserialize(plain, FileSystemJsonContext.Default.EmbeddingConfig)
             ?? throw new InvalidOperationException("Embedding config is empty or malformed.");
-        // Users must still be able to open settings and repair a relocated model.
+        // 即使模型已移动，也要允许打开设置重新指定路径。
         return NormalizeConfig(config, allowDisabled: true, requireFiles: false);
     }
 
@@ -186,7 +186,9 @@ public sealed class FileSystemEmbeddingSettingsService : IEmbeddingSettingsServi
         var providerType = NormalizeProviderType(input.ProviderType, input);
         if (providerType == ProviderTypeOnnx)
         {
-            var isM3 = BuiltinOnnxEmbeddingModel.IsM3(input.ModelId);
+            // 旧模型的分词器与 Small 词表不兼容。回到默认路径，保留磁盘上的旧配置和索引，直到用户保存或重建。
+            if (BuiltinOnnxEmbeddingModel.IsM3(input.ModelId))
+                input = input with { OnnxModelPath = "", OnnxVocabPath = "" };
             var modelPath = string.IsNullOrWhiteSpace(input.OnnxModelPath)
                 ? string.Empty
                 : NormalizeLocalFilePath(input.OnnxModelPath, nameof(input.OnnxModelPath), requireFiles);
@@ -197,8 +199,8 @@ public sealed class FileSystemEmbeddingSettingsService : IEmbeddingSettingsServi
                 BuiltinOnnxEmbeddingModel.ProviderKey,
                 string.Empty,
                 string.Empty,
-                isM3 ? BuiltinOnnxEmbeddingModel.M3ModelId : BuiltinOnnxEmbeddingModel.ModelId,
-                isM3 ? BuiltinOnnxEmbeddingModel.M3Dimensions : BuiltinOnnxEmbeddingModel.Dimensions,
+                BuiltinOnnxEmbeddingModel.ModelId,
+                BuiltinOnnxEmbeddingModel.Dimensions,
                 string.Empty,
                 BuiltinOnnxEmbeddingModel.ProviderType,
                 modelPath,

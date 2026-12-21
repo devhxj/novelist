@@ -8,35 +8,42 @@
 @using Novelist.App.UI.State
 @using Novelist.Contracts.App
 
-<div class="shrink-0 border-l border-border bg-card flex flex-col overflow-hidden" style="@($"width: {Width}px;")">
-    <!-- 顶栏：会话标题 + Token 摘要 + 新建 + 历史 + 压缩 -->
-    <div class="h-10 shrink-0 px-3 border-b border-border flex items-center justify-between gap-2">
-        <div class="flex items-center gap-1.5 min-w-0 flex-1">
-            <IconView Document="ArcIcons.MessageSquare" Size="15" Class="text-primary" />
-            <span class="text-xs font-semibold text-foreground truncate">@SessionTitle</span>
-            @if (!string.IsNullOrWhiteSpace(TokenUsageText))
-            {
-                <span class="px-1.5 py-0.5 rounded bg-muted text-muted-foreground shrink-0" style="font-size: 10px;">@TokenUsageText</span>
-            }
+<div id="chat-panel" class="shrink-0 border-l border-border bg-card flex flex-col overflow-hidden" style="@($"width: {Width}px;")">
+    <div class="work-bar px-4 gap-2">
+        <IconView Document="ArcIcons.Sparkles" Size="18" Class="text-primary" />
+        <span class="text-base font-semibold text-foreground truncate flex-1">写作助手</span>
+        <div class="work-tool" aria-label="新对话" @onclick="StartNewSession">
+            <IconView Document="ArcIcons.Plus" Size="18" />
         </div>
-        <div class="flex items-center gap-1 shrink-0">
-            <div class="novelist-btn-ghost p-1" @onclick="StartNewSession">
-                <IconView Document="ArcIcons.SquarePen" Size="14" />
-            </div>
-            <div class="novelist-btn-ghost p-1" @onclick="ToggleHistory">
-                <IconView Document="ArcIcons.Clock" Size="14" />
-            </div>
-            <div class="novelist-btn-ghost p-1" @onclick="CompressContext">
-                <IconView Document="ArcIcons.Shrink" Size="14" />
-            </div>
+        <div class="work-tool" aria-label="历史会话" @onclick="ToggleHistory">
+            <IconView Document="ArcIcons.Clock" Size="17" />
+        </div>
+        <div id="chat-options" class="work-tool" aria-label="写作选项" @onclick="ToggleOptions">
+            <IconView Document="ArcIcons.Ellipsis" Size="17" />
         </div>
     </div>
+    @if (OptionsOpen)
+    {
+        <div class="px-3 pt-2 bg-background flex flex-col gap-1 shrink-0">
+            <div class="flex gap-2 items-center text-xs text-muted-foreground">
+                <span class="truncate flex-1">@SessionTitle</span>
+                <span>@TokenUsageText</span>
+            </div>
+            <div class="flex items-center gap-2">
+                <div class="work-tool" @onclick="CycleReasoningEffort">推理强度 · @EffortLabel</div>
+                @if (!string.IsNullOrWhiteSpace(SessionId))
+                {
+                    <div class="work-tool" @onclick="CompressContext">压缩上下文</div>
+                }
+            </div>
+        </div>
+    }
 
     <!-- 章节语境与语料覆盖度信号条（W1-07：支持展开查看缺失 beat 与补书建议 + 手动刷新） -->
-    @if (App.ActiveNovelIdCell.Value > 0 && App.ActiveChapterNumber is { } activeChNum)
+    @if (OptionsOpen && App.ActiveNovelIdCell.Value > 0 && App.ActiveChapterNumber is { } activeChNum)
     {
-        <div class="px-3 py-2 border-b border-border bg-sidebar flex flex-col gap-1.5 shrink-0">
-            <div class="flex items-center justify-between gap-2">
+        <div class="px-3 py-2 border-b border-border bg-background novelist-scroll flex flex-col gap-1.5 shrink-0" style="max-height: 190px;">
+            <div class="flex items-center justify-between flex-wrap gap-2">
                 <div class="flex items-center gap-1.5 min-w-0">
                     <span class="px-1.5 py-0.5 rounded bg-tag-green text-tag-green-foreground font-medium shrink-0" style="font-size: 11px;">
                         第@(activeChNum)章
@@ -55,14 +62,14 @@
                     }
                     else
                     {
-                        <span class="text-muted-foreground truncate" style="font-size: 11px;">自动语料注入已开启</span>
+                        <span class="text-muted-foreground truncate" style="font-size: 11px;">暂无覆盖数据</span>
                     }
                 </div>
                 <div class="flex items-center gap-1 shrink-0">
                     <div class="novelist-btn-ghost p-1" @onclick="RefreshCoverageNow">
                         <IconView Document="ArcIcons.RefreshCw" Size="12" />
                     </div>
-                    <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" OnClick="AdvanceChapterPlan">完成本章</Button>
+                    <Button Class="novelist-option" Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" OnClick="AdvanceChapterPlan">完成本章</Button>
                     <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" OnClick="QuickStartWrite">直接开写</Button>
                 </div>
             </div>
@@ -145,14 +152,14 @@
     }
 
     <!-- 消息流区域 -->
-    <div class="flex-1 min-h-0 novelist-scroll px-3 py-3 flex flex-col gap-3">
+    <div class="flex-1 min-h-0 novelist-scroll px-5 py-6 flex flex-col gap-5">
         @if (Messages.Count == 0 && !IsStreaming)
         {
             <div class="flex-1 flex flex-col items-center justify-center text-center gap-2 py-12">
-                <IconView Document="ArcIcons.Sparkles" Size="28" Class="text-primary" />
-                <span class="text-sm font-medium text-foreground">AI 写作闭环助手</span>
-                <span class="text-xs text-muted-foreground" style="max-width: 260px;">
-                    说出本章想法，AI 会结合角色状态与参考语料逐项访谈、提供选项并细化扩写，正文写入遵循你的审批边界。
+                <IconView Document="ArcIcons.PenLine" Size="24" Class="text-primary" />
+                <span class="text-base font-medium text-foreground">这一章，想从哪里开始？</span>
+                <span class="text-sm text-muted-foreground" style="max-width: 248px; line-height: 24px;">
+                    可以聊聊构思、查阅前文，或一起审阅草稿。
                 </span>
             </div>
         }
@@ -165,7 +172,7 @@
             @if (msg.Role == "user")
             {
                 <div @key="msg.Id" class="flex justify-end">
-                    <div class="rounded-xl px-3 py-2 bg-bubble-user text-bubble-user-foreground text-xs" style="max-width: 88%;">
+                    <div class="rounded-xl px-3 py-2 bg-bubble-user text-bubble-user-foreground text-sm" style="max-width: 88%;">
                         <span>@msg.Content</span>
                     </div>
                 </div>
@@ -236,7 +243,7 @@
                                         @if (!string.IsNullOrWhiteSpace(sub.Content))
                                         {
                                             <div class="rounded border border-border bg-background p-2">
-                                                <ArcMarkdown Text="@sub.Content" Services="@NovelistAwApplication.MarkdownServices" FontSize="12.5" LineHeight="1.6" />
+                                                <ArcMarkdown Text="@sub.Content" Services="@NovelistAwApplication.MarkdownServices" FontSize="12.5" LineHeight="20" />
                                             </div>
                                         }
                                         @if (!string.IsNullOrWhiteSpace(sub.Error))
@@ -303,8 +310,15 @@
 
                     @if (!string.IsNullOrWhiteSpace(parsedChoices.CleanMarkdown))
                     {
-                        <div class="rounded-xl border border-border bg-background px-3 py-2.5">
-                            <ArcMarkdown Text="@parsedChoices.CleanMarkdown" Services="@NovelistAwApplication.MarkdownServices" FontSize="13.5" LineHeight="1.65" />
+                        <div class="flex items-center gap-2 text-primary text-sm font-medium">
+                            <IconView Document="ArcIcons.Sparkles" Size="16" />
+                            <span>写作助手</span>
+                        </div>
+                        <ArcMarkdown Text="@parsedChoices.CleanMarkdown" Services="@NovelistAwApplication.MarkdownServices" FontSize="15" LineHeight="26" />
+                        <div class="flex items-center">
+                            <div class="work-tool" @onclick="@(_ => CopyReply(parsedChoices.CleanMarkdown))">
+                                <IconView Document="ArcIcons.Copy" Size="14" /><span>复制</span>
+                            </div>
                         </div>
                     }
 
@@ -367,52 +381,43 @@
     }
 
     <!-- 底部输入与控制区 -->
-    <div class="shrink-0 border-t border-border p-2.5 bg-sidebar flex flex-col gap-2">
+    <div class="shrink-0 px-4 pb-4 pt-2 flex flex-col gap-2">
         @if (App.ActiveNovelIdCell.Value > 0)
         {
             <AuthorPackSelector @key="@($"{App.ActiveNovelIdCell.Value}-{App.ActiveChapterNumber}-{App.ReferenceRefreshKeyCell.Value}")"
                 NovelId="@App.ActiveNovelIdCell.Value" Chapter="@App.ActiveChapterNumber" Busy="@IsStreaming" OnWrite="@WriteWithPack" />
         }
-        <AwAUI.Shadcn.Textarea
-            Placeholder="输入创作指令，输入 / 调用技能..."
-            Value="@DraftInput"
-            ValueChanged="OnDraftChanged"
-            Class="min-h-16 max-h-36 bg-background" />
-
-        <div class="flex items-center justify-between gap-1.5">
-            <div class="flex items-center gap-1.5 min-w-0 flex-1 flex-wrap">
-                <div
-                    class="px-2 py-1 rounded border border-border bg-background text-xs text-foreground truncate cursor-pointer"
-                    style="max-width: 145px;"
-                    @onclick="CycleModel">
-                    @SelectedModelLabel
+        <div class="composer rounded-xl border border-border bg-background p-2.5 flex flex-col gap-2">
+            <AwAUI.Shadcn.Textarea
+                Placeholder="说说你的想法，输入 / 调用技能…"
+                Value="@DraftInput"
+                ValueChanged="OnDraftChanged"
+                Class="min-h-16 max-h-36 bg-transparent border-0 shadow-none text-sm" />
+            <div class="flex items-center justify-between gap-1.5">
+                <div class="work-tool flex-1 min-w-0" @onclick="CycleModel">
+                    <span class="truncate">@SelectedModelLabel</span>
+                    <IconView Document="ArcIcons.ChevronDown" Size="13" />
                 </div>
-                <div
-                    class="px-1.5 py-1 rounded border border-border bg-background text-xs text-muted-foreground cursor-pointer"
-                    @onclick="CycleReasoningEffort">
-                    推理:@ReasoningEffort
+                <div class="work-tool shrink-0" @onclick="ToggleApprovalMode">
+                    @if (Width >= 310)
+                    {
+                        <IconView Document="ArcIcons.ShieldCheck" Size="15" />
+                    }
+                    <span>@(ApprovalMode == "auto" ? "自动审批" : "手动审批")</span>
                 </div>
-                <div
-                    class="px-1.5 py-1 rounded border border-border bg-background text-xs text-muted-foreground cursor-pointer"
-                    @onclick="ToggleApprovalMode">
-                    @(ApprovalMode == "auto" ? "自动审批" : "手动审批")
-                </div>
+                @if (IsStreaming)
+                {
+                    <Button Class="rounded-full w-9 h-9 p-0" Variant="ButtonVariant.Destructive" OnClick="CancelCurrentChat">
+                        <IconView Document="ArcIcons.Square" Size="14" />
+                    </Button>
+                }
+                else
+                {
+                    <Button Class="rounded-full w-9 h-9 p-0" Disabled="@string.IsNullOrWhiteSpace(DraftInput)" OnClick="SendDraft">
+                        <IconView Document="ArcIcons.ArrowUp" Size="18" />
+                    </Button>
+                }
             </div>
-
-            @if (IsStreaming)
-            {
-                <Button Variant="ButtonVariant.Destructive" Size="ButtonSize.Sm" OnClick="CancelCurrentChat">
-                    <IconView Document="ArcIcons.Square" Size="12" Class="mr-1" />
-                    <span>停止</span>
-                </Button>
-            }
-            else
-            {
-                <Button Size="ButtonSize.Sm" Disabled="@string.IsNullOrWhiteSpace(DraftInput)" OnClick="SendDraft">
-                    <IconView Document="ArcIcons.Send" Size="12" Class="mr-1" />
-                    <span>发送</span>
-                </Button>
-            }
         </div>
     </div>
 </div>
@@ -429,6 +434,24 @@
     [State] private string _draftInput = string.Empty;
     [State] private bool _isStreaming;
     [State] private bool _showHistory;
+    [State] private bool _optionsOpen;
+    private string EffortLabel => ReasoningEffort switch
+    {
+        "none" => "关闭", "low" => "低", "medium" => "中", "high" => "高", _ => ReasoningEffort
+    };
+
+    private async void CopyReply(string content)
+    {
+        try
+        {
+            await App.CopyToClipboardAsync(content);
+            App.Toasts.Success("已复制回复");
+        }
+        catch (Exception ex)
+        {
+            App.Toasts.Error("复制失败", ex.Message);
+        }
+    }
     [State] private bool _showCoverageDetail;
     [State] private string _historySearch = string.Empty;
     [State] private IReadOnlyList<SessionMetaPayload> _sessions = Array.Empty<SessionMetaPayload>();
@@ -463,7 +486,7 @@
         get
         {
             var m = Models.FirstOrDefault(x => x.Key == SelectedModelKey) ?? Models.FirstOrDefault();
-            return m is null ? "未配置模型" : m.ModelName;
+            return m is null ? "配置模型" : m.ModelName;
         }
     }
 
@@ -761,8 +784,15 @@
         ShowHistory = false;
     }
 
+    private void ToggleOptions(PointerEvent _)
+    {
+        ShowHistory = false;
+        OptionsOpen = !OptionsOpen;
+    }
+
     private async void ToggleHistory(PointerEvent _)
     {
+        OptionsOpen = false;
         ShowHistory = !ShowHistory;
         if (ShowHistory && App.ActiveNovelIdCell.Peek() > 0)
         {
@@ -880,25 +910,23 @@
         var text = DraftInput.Trim();
         if (!string.IsNullOrWhiteSpace(text))
         {
-            DraftInput = string.Empty;
-            _ = SendMessageTextAsync(text);
+            _ = SendMessageTextAsync(text, fromDraft: true);
         }
     }
 
     private void WriteWithPack()
     {
         if (IsStreaming || App.ActiveChapterNumber is null) return;
-        if (App.ActiveTab?.IsDirty == true)
+        if (App.ActiveTab is { IsDirty: true } or { IsOutlineDirty: true })
         {
             App.Toasts.Warning("请先保存当前章，创作将以已保存的正文为准。");
             return;
         }
         var text = DraftInput.Trim();
-        DraftInput = "";
-        _ = SendMessageTextAsync(text.Length == 0 ? "按本章细纲和前文完成本章正文。" : text, authorWriting: true);
+        _ = SendMessageTextAsync(text.Length == 0 ? "按本章细纲和前文完成本章正文。" : text, authorWriting: true, fromDraft: true);
     }
 
-    private async Task SendMessageTextAsync(string text, bool authorWriting = false)
+    private async Task SendMessageTextAsync(string text, bool authorWriting = false, bool fromDraft = false)
     {
         var novelId = App.ActiveNovelIdCell.Peek();
         if (string.IsNullOrWhiteSpace(text) || IsStreaming)
@@ -920,6 +948,7 @@
             return;
         }
 
+        if (fromDraft) DraftInput = string.Empty;
         var (providerName, modelId) = SplitModelKey(model);
         _sessionRevision++;
         var assistantMsg = new ChatUiMessage { Role = "assistant" };
@@ -1164,9 +1193,12 @@
         }
 
         if (ev.ApprovalId is { } id) existing.ApprovalId = id;
-        if (openDiffIfEdit && ev.Phase == "awaiting_approval" && ev.Metadata is not null && ev.ApprovalId is { } approvalId)
+        if (openDiffIfEdit && ev.Phase == "awaiting_approval")
         {
-            TryOpenApprovalDiffTab(toolId, approvalId, ev.Metadata);
+            App.RevealAssistant();
+            OptionsOpen = ShowHistory = false;
+            if (ev.Metadata is not null && ev.ApprovalId is { } approvalId)
+                TryOpenApprovalDiffTab(toolId, approvalId, ev.Metadata);
         }
     }
 
@@ -1261,7 +1293,11 @@
 
     private async void CycleModel(PointerEvent _)
     {
-        if (Models.Count == 0) return;
+        if (Models.Count == 0)
+        {
+            App.ShowSettingsCell.Value = true;
+            return;
+        }
         var idx = -1;
         for (var i = 0; i < Models.Count; i++)
         {

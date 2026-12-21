@@ -77,24 +77,20 @@ internal static class DesktopSmokeTest
         }
     }
 
-    private static async Task CheckLocalEmbeddingsAsync(DesktopAppRuntime runtime, long novelId, bool m3)
+    private static async Task CheckLocalEmbeddingsAsync(DesktopAppRuntime runtime, long novelId)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         var token = timeout.Token;
-        if (m3) await runtime.Embedding.SaveConfigAsync(new("onnx", "", "", "bge-m3", null, "", "onnx"), token);
         var options = await runtime.Embedding.GetActiveEmbeddingOptionsAsync(token)
             ?? throw new InvalidOperationException("缺少本地向量配置。");
-        if (options.ModelId != (m3 ? BuiltinOnnxEmbeddingModel.M3ModelId : BuiltinOnnxEmbeddingModel.ModelId))
+        if (options.ModelId != BuiltinOnnxEmbeddingModel.ModelId)
             throw new InvalidOperationException("本地向量模型配置不匹配。");
-        if (!m3)
+        var assets = Path.Combine(AppContext.BaseDirectory, "runtime", "models");
+        options = options with
         {
-            var assets = Path.Combine(AppContext.BaseDirectory, "runtime", "models");
-            options = options with
-            {
-                OnnxModelPath = Path.Combine(assets, "model.onnx"),
-                OnnxVocabPath = Path.Combine(assets, "vocab.txt")
-            };
-        }
+            OnnxModelPath = Path.Combine(assets, "model.onnx"),
+            OnnxVocabPath = Path.Combine(assets, "vocab.txt")
+        };
         const string match = "为躲避追杀，他连夜逃出了家乡。";
         var documents = await runtime.EmbeddingClient.EmbedAsync(
             ["宫里的厨师准备了一桌丰盛的酒菜。", match, "城外的桃花开了。"], options, token);
@@ -103,15 +99,10 @@ internal static class DesktopSmokeTest
         var vector = query.Items.Single().Vector;
         var width = documents.Dimensions;
         var similarity = vector.Zip(documents.Items[1].Vector, (a, b) => a * b).Sum();
-        if (width != (m3 ? 1024 : 512) || !float.IsFinite(similarity) ||
-            (m3 && (query.Usage.TotalTokens != 8 || Math.Abs(similarity - 0.722742) > 0.001)))
+        if (width != BuiltinOnnxEmbeddingModel.Dimensions || !float.IsFinite(similarity))
             throw new InvalidOperationException($"{options.ModelId} 中文向量与参考输出不匹配。{width} / {similarity}");
-        if (!m3)
-            await runtime.Embedding.SaveConfigAsync(new("onnx", "", "", options.ModelId, width, "", "onnx",
-                options.OnnxModelPath, options.OnnxVocabPath), token);
-        var previous = await runtime.RagIndex.GetIndexStateAsync(novelId, token);
-        if (previous is not null && previous.Status != "stale")
-            throw new InvalidOperationException("切换模型后旧索引仍可用。");
+        await runtime.Embedding.SaveConfigAsync(new("onnx", "", "", options.ModelId, width, "", "onnx",
+            options.OnnxModelPath, options.OnnxVocabPath), token);
         var state = await runtime.RagIndex.RebuildNovelAsync(novelId, token);
         if (state.Status != "ready" || state.Dimensions != width || state.ChunkCount != 3)
             throw new InvalidOperationException($"作品索引自检失败。{state.Status} {state.LastError}");
@@ -129,15 +120,13 @@ internal static class DesktopSmokeTest
         await using var runtime = DesktopAppRuntime.Create(options, completion: new OfflineChatClient());
         await runtime.Initialization.InitializeAsync(options.DefaultDataDirectory, default);
         var hasSmall = File.Exists(Path.Combine(AppContext.BaseDirectory, "runtime", "models", "model.onnx"));
-        var hasM3 = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("NOVELIST_BGE_M3_DIR"));
-        if (hasSmall || hasM3)
+        if (hasSmall)
         {
             var sample = await runtime.Novels.CreateNovelAsync(new("检索自检", "", ""), default);
             var page = await runtime.Chapters.CreateChapterAsync(new(sample.Id, "行踪"), default);
             await runtime.Chapters.SaveContentAsync(new(sample.Id, page.FilePath,
                 "宫里的厨师准备了一桌丰盛的酒菜。\n\n为躲避追杀，他连夜逃出了家乡。\n\n城外的桃花开了。"), default);
-            if (hasSmall) await CheckLocalEmbeddingsAsync(runtime, sample.Id, false);
-            if (hasM3) await CheckLocalEmbeddingsAsync(runtime, sample.Id, true);
+            await CheckLocalEmbeddingsAsync(runtime, sample.Id);
         }
         var novel = await runtime.Novels.CreateNovelAsync(new CreateNovelPayload("夜航", "", "悬疑"), default);
         var chapter = await runtime.Chapters.CreateChapterAsync(new CreateChapterPayload(novel.Id, "启航"), default);
@@ -237,7 +226,7 @@ internal static class DesktopSmokeTest
         await runtime.AuthorPacks.BindAsync(novel.Id, null, new(copy.Id, new()), timeout.Token);
         var guide = await runtime.AuthorPacks.ResolveAsync(novel.Id, chapter.ChapterNumber, "对话", timeout.Token);
         if (guide is null || !guide.Guidance.Contains("动作传达言外之意") || guide.Guidance.Contains("阿七") ||
-            (hasSmall && !hasM3 && !guide.RankedByScene))
+            (hasSmall && !guide.RankedByScene))
             throw new InvalidOperationException("作者包安装与检索自检失败。");
         completed.Clear();
         using var write = runtime.Events.Subscribe<AgentEventPayload>("agent:1", ev =>

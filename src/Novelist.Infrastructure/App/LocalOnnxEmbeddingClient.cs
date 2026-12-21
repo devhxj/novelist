@@ -1,4 +1,3 @@
-using Microsoft.ML.Tokenizers;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 using Novelist.Contracts.Bridge;
@@ -19,7 +18,7 @@ public sealed class LocalOnnxEmbeddingClient : IEmbeddingClient, IDisposable
     private const string ProviderTypeOnnx = "onnx";
 
     private readonly ILocalOnnxEmbeddingRunnerFactory _runnerFactory;
-    // A single M3 session holds over two GiB of weights. Do not retain old models after switching.
+    // 只保留当前模型的会话，切换路径时先释放旧权重。
     private readonly SemaphoreSlim _modelGate = new(1, 1);
     private LocalOnnxModel? _model;
     private bool _disposed;
@@ -41,7 +40,7 @@ public sealed class LocalOnnxEmbeddingClient : IEmbeddingClient, IDisposable
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            // Loading and running ONNX are synchronous native calls. Keep them off the desktop UI thread.
+            // 模型加载和推理都是同步原生调用，移出界面线程。
             return await Task.Run(() => RunBatchAsync(normalizedInputs, normalizedOptions, cancellationToken),
                 cancellationToken).ConfigureAwait(false);
         }
@@ -54,27 +53,24 @@ public sealed class LocalOnnxEmbeddingClient : IEmbeddingClient, IDisposable
     private async Task<EmbeddingBatchResult> RunBatchAsync(
         IReadOnlyList<string> inputs, LocalOnnxEmbeddingOptions options, CancellationToken cancellationToken)
     {
-        var m3 = BuiltinOnnxEmbeddingModel.IsM3(options.ModelId);
         if (_model?.Key != options.CacheKey)
         {
             _model?.Dispose();
             _model = null;
-            Func<string, int, BertTokenizedInput> encode = m3
-                ? new BgeM3Tokenizer(options.VocabPath).Encode
-                : BertWordPieceTokenizer.Load(options.VocabPath).Encode;
+            var tokenizer = BertWordPieceTokenizer.Load(options.VocabPath);
             cancellationToken.ThrowIfCancellationRequested();
-            _model = new(options.CacheKey, encode, _runnerFactory.Create(options));
+            _model = new(options.CacheKey, tokenizer.Encode, _runnerFactory.Create(options));
         }
 
         var items = new List<EmbeddingItemResult>(inputs.Count);
         var tokens = 0;
         var width = options.Dimensions;
         var small = IsBuiltinModelId(options.ModelId);
-        foreach (var chunk in inputs.Chunk(m3 ? 8 : small ? 16 : inputs.Count))
+        foreach (var chunk in inputs.Chunk(small ? 16 : inputs.Count))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var encoded = chunk.Select(input => _model.Encode(PrepareInput(input, options), options.MaxSequenceLength)).ToArray();
-            var tensorInputs = LocalOnnxTensorInputs.From(encoded, m3 ? 1L : null,
+            var tensorInputs = LocalOnnxTensorInputs.From(encoded,
                 trimPadding: small && _model.Runner.SupportsDynamicSequence);
             var output = await _model.Runner.RunAsync(tensorInputs, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
@@ -88,7 +84,7 @@ public sealed class LocalOnnxEmbeddingClient : IEmbeddingClient, IDisposable
             {
                 var vector = ProjectVector(output, encoded[batch].AttentionMask, batch,
                     options.NormalizeEmbeddings, options.PoolingStrategy);
-                if (vector.Any(v => !float.IsFinite(v)) || (m3 && vector.All(v => v == 0)))
+                if (vector.Any(v => !float.IsFinite(v)))
                     throw ProviderError("ONNX 模型返回无效向量。", retryable: false);
                 items.Add(new EmbeddingItemResult(items.Count, vector));
                 tokens += encoded[batch].TokenCount;
@@ -162,21 +158,7 @@ public sealed class LocalOnnxEmbeddingClient : IEmbeddingClient, IDisposable
             : NormalizeRequiredText(options.ModelId, nameof(options.ModelId), MaxModelIdLength);
         var isBuiltinModel = IsBuiltinModelId(modelId);
         if (BuiltinOnnxEmbeddingModel.IsM3(modelId))
-        {
-            var directory = Environment.GetEnvironmentVariable("NOVELIST_BGE_M3_DIR");
-            var path = !string.IsNullOrWhiteSpace(options.OnnxModelPath) ? options.OnnxModelPath
-                : !string.IsNullOrWhiteSpace(directory) ? Path.Combine(directory, "model.onnx")
-                : File.Exists(Path.Combine(AppContext.BaseDirectory, "runtime", "bge-m3", "model.onnx"))
-                    ? Path.Combine(AppContext.BaseDirectory, "runtime", "bge-m3", "model.onnx")
-                    : Path.Combine("build", "runtime", "bge-m3", "model.onnx");
-            var graph = NormalizeExistingFile(path, nameof(options.OnnxModelPath));
-            var tokenizer = NormalizeExistingFile(string.IsNullOrWhiteSpace(options.OnnxVocabPath)
-                ? Path.Combine(Path.GetDirectoryName(graph)!, "tokenizer.json")
-                : options.OnnxVocabPath, nameof(options.OnnxVocabPath));
-            return new(BuiltinOnnxEmbeddingModel.M3ModelId, graph, tokenizer,
-                BuiltinOnnxEmbeddingModel.MaxSequenceLength, BuiltinOnnxEmbeddingModel.M3Dimensions,
-                true, BuiltinOnnxEmbeddingModel.PoolingStrategy, NormalizeInputKind(options.InputKind));
-        }
+            throw new ArgumentException("该本地模型已停用，请使用 BGE Small 并重建索引。", nameof(options));
         var modelPath = ResolveOnnxModelFile(
             options.OnnxModelPath,
             "model.onnx",
@@ -643,30 +625,6 @@ public sealed record BertTokenizedInput(
     public int TokenCount => AttentionMask.Count(value => value != 0);
 }
 
-internal sealed class BgeM3Tokenizer
-{
-    private readonly SentencePieceTokenizer _tokenizer;
-
-    public BgeM3Tokenizer(string path)
-    {
-        using var file = File.OpenRead(path);
-        _tokenizer = SentencePieceTokenizer.CreateFromTokenizerJson(file, false, false);
-    }
-
-    public BertTokenizedInput Encode(string text, int maxLength)
-    {
-        // tokenizer.json already has XLM-R vocabulary offsets. Reserve both special tokens even on truncation.
-        var pieces = _tokenizer.EncodeToIds(text, false, false, maxLength - 2, out _, out _);
-        var ids = new long[pieces.Count + 2];
-        ids[0] = 0; // <s>
-        for (var i = 0; i < pieces.Count; i++) ids[i + 1] = pieces[i];
-        ids[^1] = 2; // </s>
-        var mask = new long[ids.Length];
-        Array.Fill(mask, 1L);
-        return new(ids, mask, new long[ids.Length]);
-    }
-}
-
 public sealed class BertWordPieceTokenizer
 {
     private const string UnknownToken = "[UNK]";
@@ -872,7 +830,6 @@ internal sealed class LocalOnnxEmbeddingRunner : ILocalOnnxEmbeddingRunner, IDis
 {
     public bool SupportsDynamicSequence { get; }
     private readonly InferenceSession _session;
-    private readonly string[]? _denseOutputs;
     private readonly LocalOnnxSessionInputNames _inputNames;
     private readonly object _sync = new();
 
@@ -886,12 +843,6 @@ internal sealed class LocalOnnxEmbeddingRunner : ILocalOnnxEmbeddingRunner, IDis
                 _inputNames = LocalOnnxSessionInputNames.From(ReadSessionInputNames(_session));
                 SupportsDynamicSequence = _session.InputMetadata.Values.All(input =>
                     input.Dimensions is [_, < 0]);
-                if (BuiltinOnnxEmbeddingModel.IsM3(options.ModelId))
-                {
-                    var name = new[] { "dense_vecs", "sentence_embedding", "token_embeddings", "last_hidden_state" }
-                        .FirstOrDefault(_session.OutputMetadata.ContainsKey);
-                    _denseOutputs = [name ?? throw ProviderError("BGE-M3 模型缺少稠密向量输出。", retryable: false)];
-                }
             }
             catch
             {
@@ -935,7 +886,7 @@ internal sealed class LocalOnnxEmbeddingRunner : ILocalOnnxEmbeddingRunner, IDis
             {
                 using var run = new RunOptions();
                 using var registration = cancellationToken.Register(static state => ((RunOptions)state!).Terminate = true, run);
-                using var results = _session.Run(requestItems, _denseOutputs ?? _session.OutputNames, run);
+                using var results = _session.Run(requestItems, _session.OutputNames, run);
                 var output = ExtractOutput(results);
                 var values = ExtractFloatValues(output.Tensor);
                 var shape = ExtractTensorDimensions(output.Tensor);

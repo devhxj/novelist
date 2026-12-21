@@ -38,7 +38,7 @@ foreach ($arguments in @('--smoke-test', '--smoke-test --software')) {
 }
 ```
 
-[DesktopSmokeTest](../../src/Novelist.App/Desktop/DesktopSmokeTest.cs) 在临时工作区验证启动、存储、Git、拆章、画像查询、作者包增量更新与重装、整章创作和审批写入。对话使用模拟模型，不启动 agy。随包提供 Small 或设置 `NOVELIST_BGE_M3_DIR` 时，还会运行本地模型和 sqlite-vec 检索。
+[DesktopSmokeTest](../../src/Novelist.App/Desktop/DesktopSmokeTest.cs) 在临时工作区验证启动、存储、Git、拆章、画像查询、作者包增量更新与重装、整章创作和审批写入。对话使用模拟模型，不启动 agy。随包提供 BGE Small 时，还会运行本地模型和 sqlite-vec 检索。
 
 ### 安装包和便携包
 
@@ -63,7 +63,7 @@ pwsh -File scripts/novelist-package-portable.ps1
 | `novelist-win-x64-aot-onnx-runtime.7z` | 将 ONNX 运行库解压到核心包同一目录 |
 | `novelist-win-x64-aot-bge-small-zh.7z` | 将 Small 模型、词表和许可按原目录结构合并到上面两部分 |
 
-本地 BGE-M3 权重另行准备。安装程序编译、自检与实际安装是三个不同的验证步骤。
+安装程序编译、自检与实际安装是三个不同的验证步骤。
 
 ## 其他平台
 

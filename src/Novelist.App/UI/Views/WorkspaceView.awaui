@@ -24,49 +24,77 @@
     @onkeydown="HandleGlobalKeyDown"
     @onpointermove="HandleSplitterMove"
     @onpointerup="HandleSplitterUp">
-    <!-- 顶部自定义标题栏（已移除重复设置齿轮，仅保留个人/帮助/主题与窗口控制） -->
-    <div class="h-11 shrink-0 border-b border-border bg-sidebar flex items-center justify-between">
-        <div
-            class="flex-1 h-full flex items-center gap-2 pl-3 cursor-default"
-            @onpointerdown="HandleTitleBarDrag"
-            @ondoubletap="HandleTitleBarDoubleClick">
-            <LogoView Size="24" />
-            <span class="text-sm font-medium text-foreground truncate">@(App.ActiveNovel?.Title ?? "Novelist")</span>
-        </div>
-
-        <div class="flex items-center h-full">
-            <div class="novelist-btn-ghost w-8 h-8 flex items-center justify-center" @onclick="OpenGitHub">
-                <IconView Document="ArcIcons.Globe" Size="16" />
-            </div>
-            <div
-                class="@TopToolBtnClass(App.ActivePanelCell.Value == "profile")"
-                @onclick="@(_ => SelectPanel("profile"))">
-                <IconView Document="ArcIcons.User" Size="16" />
-            </div>
-            <div
-                class="novelist-btn-ghost w-8 h-8 flex items-center justify-center"
-                @onclick="@(_ => App.ShowHelpCell.Value = true)">
-                <IconView Document="ArcIcons.CircleHelp" Size="16" />
-            </div>
-            <div
-                class="novelist-btn-ghost w-8 h-8 flex items-center justify-center mr-1"
-                @onclick="@(_ => App.ToggleTheme())">
-                <IconView Document="@(App.IsDarkCell.Value ? ArcIcons.Sun : ArcIcons.Moon)" Size="16" />
-            </div>
-
-            @if (!OperatingSystem.IsMacOS())
+    <div class="h-12 shrink-0 flex items-center px-2 gap-2" style="@(Focused ? "" : "background: var(--sidebar); border-bottom: 1px solid var(--border);")">
+        <div class="flex items-center gap-2 px-2 text-primary cursor-pointer shrink-0" @onclick="@(_ => SelectPanel("novels"))">
+            <IconView Document="ArcIcons.BookOpen" Size="22" />
+            @if (!Focused)
             {
-                <div class="novelist-win-btn" @onclick="@(_ => App.MinimizeWindow())">
-                    <IconView Document="ArcIcons.Minus" Size="14" />
-                </div>
-                <div class="novelist-win-btn" @onclick="@(_ => App.ToggleMaximizeWindow())">
-                    <IconView Document="@(App.IsMaximizedCell.Value ? ArcIcons.Minimize2 : ArcIcons.Maximize2)" Size="13" />
-                </div>
-                <div class="novelist-win-close" @onclick="@(_ => App.CloseWindow())">
-                    <IconView Document="ArcIcons.X" Size="14" />
-                </div>
+                <span class="book-type text-lg font-bold">Novelist</span>
             }
         </div>
+        @if (InBook && App.ActiveNovel is { } novel)
+        {
+            <div class="flex items-center gap-2 px-2 min-w-0 cursor-pointer" style="max-width: 38%;" @onclick="@(_ => SelectPanel("novels"))">
+                <span class="text-sm font-medium text-foreground truncate">@novel.Title</span>
+                @if (!Focused)
+                {
+                    <IconView Document="ArcIcons.ChevronDown" Size="14" Class="text-muted-foreground" />
+                }
+            </div>
+        }
+        <div class="flex-1 h-full cursor-default" @onpointerdown="HandleTitleBarDrag" @ondoubletap="HandleTitleBarDoubleClick" />
+        @if (Focused)
+        {
+            <div @key="@("exit-focus")" class="work-tool" @onclick="@(_ => App.FocusModeCell.Value = false)">
+                <IconView Document="ArcIcons.Shrink" Size="16" />
+                <span>退出专注</span>
+                <span class="px-1.5 rounded border border-border text-xs">Esc</span>
+            </div>
+        }
+        else
+        {
+            @if (InBook)
+            {
+                <div class="work-tool" aria-label="搜索作品" @onclick="@(_ => SelectPanel("search"))">
+                    <IconView Document="ArcIcons.Search" Size="18" />
+                </div>
+                <div id="toggle-sidebar" class="work-tool" aria-label="切换目录" @onclick="@(_ => App.SidebarHiddenCell.Value = !App.SidebarHiddenCell.Value)">
+                    <IconView Document="ArcIcons.PanelLeft" Size="18" Class="@(App.SidebarHiddenCell.Value ? "text-muted-foreground" : "text-primary")" />
+                </div>
+                <div id="toggle-assistant" class="work-tool" aria-label="切换写作助手" @onclick="@(_ => App.ChatHiddenCell.Value = !App.ChatHiddenCell.Value)">
+                    <IconView Document="ArcIcons.PanelRight" Size="18" Class="@(App.ChatHiddenCell.Value ? "text-muted-foreground" : "text-primary")" />
+                </div>
+            }
+            else
+            {
+                <div class="work-tool" aria-label="项目主页" @onclick="OpenGitHub">
+                    <IconView Document="ArcIcons.Globe" Size="17" />
+                </div>
+                <div class="work-tool" aria-label="个人中心" @onclick="@(_ => SelectPanel("profile"))">
+                    <IconView Document="ArcIcons.User" Size="17" />
+                </div>
+            }
+            <div class="work-tool" aria-label="使用指南" @onclick="@(_ => App.ShowHelpCell.Value = true)">
+                <IconView Document="ArcIcons.CircleHelp" Size="17" />
+            </div>
+            <div @key="@(App.IsDark ? "day" : "night")" class="work-tool" aria-label="切换明暗主题" @onclick="@(_ => App.ToggleTheme())">
+                <IconView Document="@(App.IsDark ? ArcIcons.Sun : ArcIcons.Moon)" Size="17" />
+            </div>
+        }
+        @if (!OperatingSystem.IsMacOS())
+        {
+            <div class="flex items-center h-full">
+                <div class="novelist-win-btn" @onclick="@(_ => App.MinimizeWindow())">
+                    <IconView Document="ArcIcons.Minus" Size="15" />
+                </div>
+                <div class="novelist-win-btn" @onclick="@(_ => App.ToggleMaximizeWindow())">
+                    <IconView Document="@(App.IsMaximizedCell.Value ? ArcIcons.Minimize2 : ArcIcons.Square)" Size="13" />
+                </div>
+                <div class="novelist-win-close" @onclick="@(_ => App.CloseWindow())">
+                    <IconView Document="ArcIcons.X" Size="15" />
+                </div>
+            </div>
+        }
     </div>
 
     <!-- 启动导入恢复提示横幅 -->
@@ -88,36 +116,28 @@
         </div>
     }
 
-    <!-- 中间主三栏区：ActivityBar(3主区) + 可拖拽 SidePanel + MainContent + 可拖拽 ChatPanel -->
     <div class="flex-1 min-h-0 flex overflow-hidden">
-        <ActivityBar
-            ActiveId="@EffectiveSidebarPanel"
-            SettingsOpen="@App.ShowSettingsCell.Value"
-            OnSelect="HandleActivitySelect" />
-
+        @if (!InBook)
+        {
+            <ActivityBar ActiveId="@EffectiveSidebarPanel" SettingsOpen="@App.ShowSettingsCell.Value" OnSelect="HandleActivitySelect" />
+        }
         @if (ShowSidePanel)
         {
-            <SidePanel
-                Width="@App.SidebarWidthCell.Value"
-                ActivePanel="@EffectiveSidebarPanel" />
-
-            <!-- 左侧栏拖拽调宽条（W3-02） -->
-            <div
-                class="w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-primary"
-                style="opacity: 0.45;"
-                @onpointerdown="StartResizeSidebar" />
+            <div @key="@("directory")" class="shrink-0 min-h-0 flex" style="@(SideVisible ? "" : "display: none;")">
+                <SidePanel Width="@SideWidth" ActivePanel="@EffectiveSidebarPanel" />
+                <div class="w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-primary" @onpointerdown="StartResizeSidebar" />
+            </div>
         }
 
-        <div class="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-background">
-            @if (App.ActivePanelCell.Value == "novels")
+        <div @key="@("main")" class="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-background">
+            @if (InBook || Editing)
             {
-                <BookshelfView />
+                <!-- 查看设定、历史或搜索时保留编辑器的选区、撤销栈和待保存内容。 -->
+                <div @key="@("writing")" class="flex-1 min-h-0 flex flex-col" style="@(Editing ? "" : "display: none;")">
+                    <ContentPanel />
+                </div>
             }
-            else if (App.ActivePanelCell.Value == "chapters" || App.ActivePanelCell.Value == "skills")
-            {
-                <ContentPanel />
-            }
-            else if (App.ActivePanelCell.Value == "search")
+            @if (App.ActivePanelCell.Value == "search")
             {
                 <SearchPanel />
             }
@@ -157,21 +177,19 @@
             {
                 <ProfileView />
             }
-            else
+            else if (!Editing)
             {
                 <BookshelfView />
             }
         </div>
 
-        @if (ShowChatPanel)
+        @if (InBook)
         {
-            <!-- 聊天栏拖拽调宽条（W3-02） -->
-            <div
-                class="w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-primary"
-                style="opacity: 0.45;"
-                @onpointerdown="StartResizeChat" />
-
-            <ChatPanel Width="@App.ChatPanelWidthCell.Value" />
+            <!-- 收起助手只改变可见性，避免卸载组件取消生成或丢失草稿。 -->
+            <div @key="@("assistant")" class="shrink-0 min-h-0 flex" style="@(ChatVisible ? "" : "display: none;")">
+                <div class="w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-primary" @onpointerdown="StartResizeChat" />
+                <ChatPanel Width="@ChatWidth" />
+            </div>
         }
     </div>
 
@@ -189,8 +207,10 @@
         </div>
     }
 
-    <!-- 底部状态栏 -->
-    <StatusBar />
+    @if (App.MaterializationActiveCountCell.Value > 0 && (!Editing || App.ActiveTab?.Kind != "file"))
+    {
+        <StatusBar />
+    }
 
     <!-- 全局弹窗 -->
     <NovelDialogs />
@@ -206,20 +226,54 @@
     [State] private bool _recoveryDismissed;
     [State] private bool _recoveryCopied;
 
-    // 分栏拖拽状态（W3-02）
+    // 拖动时从实际显示宽度开始，窄窗不会因上次保存的宽度突然跳变。
     private string? _resizingPane; // "sidebar" | "chat"
     private float _resizeStartX;
     private int _resizeInitialWidth;
 
     private string EffectiveSidebarPanel => App.SidebarPanelCell.Value ?? App.ActivePanelCell.Value;
 
-    // W3-01：书架与个人中心隐藏左侧冗余列表；语料区显示参考书侧栏；书籍内显示五组上下文侧栏
+    private bool Editing => App.ActivePanelCell.Value is "chapters" or "skills";
     private bool ShowSidePanel => EffectiveSidebarPanel is not ("novels" or "profile");
+    private bool InBook => App.ActiveNovel is not null && App.ActivePanelCell.Value is not ("novels" or "reference" or "profile");
+    private bool Focused => InBook && App.FocusModeCell.Value;
+    private bool SideVisible => !InBook || (!Focused && !App.SidebarHiddenCell.Value);
+    private bool ChatVisible => !Focused && !App.ChatHiddenCell.Value;
 
-    // W3-01：书架 / 语料 / 个人中心自动隐藏 ChatPanel，仅在书籍写作与设定视图展示
-    private bool ShowChatPanel =>
-        App.ActiveNovel is not null &&
-        App.ActivePanelCell.Value is not ("novels" or "reference" or "profile");
+    // 窄窗暂时压缩两侧，用户拖动保存的宽度在窗口放大后仍然有效。
+    [State] private int _windowWidth = 1440;
+    private const int EditorMinWidth = 456 + 2 * 4; // 正文区与左右拖动条
+    private int SideWidth => Math.Min(App.SidebarWidthCell.Value,
+        Math.Max(180, WindowWidth - EditorMinWidth - (InBook && ChatVisible ? 280 : 0)));
+    private int ChatWidth => Math.Min(App.ChatPanelWidthCell.Value,
+        Math.Max(280, WindowWidth - EditorMinWidth - (SideVisible ? SideWidth : 0)));
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        if (Root is { } root)
+        {
+            root.LayoutCompleted += MeasureWindow;
+            root.Input.PreviewKeyDown += HandleEscape;
+            MeasureWindow(root);
+        }
+    }
+
+    protected override void OnUnmount()
+    {
+        if (Root is { } root)
+        {
+            root.LayoutCompleted -= MeasureWindow;
+            root.Input.PreviewKeyDown -= HandleEscape;
+        }
+        base.OnUnmount();
+    }
+
+    private void MeasureWindow(UIRoot root)
+    {
+        if (root.ViewportSize.Width > 0 && WindowWidth != (int)root.ViewportSize.Width)
+            WindowWidth = (int)root.ViewportSize.Width;
+    }
 
     private bool HasRecoveryNotice
     {
@@ -243,17 +297,12 @@
         }
     }
 
-    private static string TopToolBtnClass(bool active)
-        => active
-            ? "novelist-btn-ghost w-8 h-8 flex items-center justify-center text-foreground bg-accent"
-            : "novelist-btn-ghost w-8 h-8 flex items-center justify-center";
-
     private void StartResizeSidebar(PointerEvent e)
     {
         if (e.Button != PointerButtons.Left) return;
         _resizingPane = "sidebar";
         _resizeStartX = e.Position.X;
-        _resizeInitialWidth = App.SidebarWidthCell.Value;
+        _resizeInitialWidth = SideWidth;
     }
 
     private void StartResizeChat(PointerEvent e)
@@ -261,7 +310,7 @@
         if (e.Button != PointerButtons.Left) return;
         _resizingPane = "chat";
         _resizeStartX = e.Position.X;
-        _resizeInitialWidth = App.ChatPanelWidthCell.Value;
+        _resizeInitialWidth = ChatWidth;
     }
 
     private void HandleSplitterMove(PointerEvent e)
@@ -270,11 +319,13 @@
         var dx = (int)Math.Round(e.Position.X - _resizeStartX);
         if (_resizingPane == "sidebar")
         {
-            App.SidebarWidthCell.Value = Math.Clamp(_resizeInitialWidth + dx, 180, 460);
+            var max = Math.Clamp(WindowWidth - EditorMinWidth - (InBook && ChatVisible ? 280 : 0), 180, 460);
+            App.SidebarWidthCell.Value = Math.Clamp(_resizeInitialWidth + dx, 180, max);
         }
         else if (_resizingPane == "chat")
         {
-            App.ChatPanelWidthCell.Value = Math.Clamp(_resizeInitialWidth - dx, 280, 680);
+            var max = Math.Clamp(WindowWidth - EditorMinWidth - (SideVisible ? SideWidth : 0), 280, 680);
+            App.ChatPanelWidthCell.Value = Math.Clamp(_resizeInitialWidth - dx, 280, max);
         }
     }
 
@@ -308,6 +359,7 @@
     private void SelectPanel(string id)
     {
         App.SidebarPanelCell.Value = null;
+        if (id == "search") App.SidebarHiddenCell.Value = false;
         App.ActivePanelCell.Value = id;
     }
 
@@ -336,6 +388,17 @@
 
         App.SidebarPanelCell.Value = null;
         App.ActivePanelCell.Value = id;
+    }
+
+    private void HandleEscape(KeyEvent e)
+    {
+        if (e.PhysicalKey == PhysicalKey.Escape && Focused && Root?.Input.TextInputTarget?.IsComposing != true &&
+            App.ConfirmRequestCell.Value is null &&
+            !App.ShowSettingsCell.Value && !App.ShowHelpCell.Value && !App.ShowUpdateDialogCell.Value)
+        {
+            App.FocusModeCell.Value = false;
+            e.PreventDefault();
+        }
     }
 
     private void HandleGlobalKeyDown(KeyEvent e)

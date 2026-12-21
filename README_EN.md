@@ -42,7 +42,7 @@ dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop
 
 ### 2026-12-21
 
-Update author packs incrementally, override them by chapter and adjust five writing preferences. Explore a character’s history up to a chapter, distinguish namesakes and check saved model usage. [Release notes in Chinese](docs/releases/release-notes.md)
+The [writing workspace](docs/architecture/03-ux-information-architecture-and-workflows.md#外观与帮助) includes focus mode, adjustable manuscript type size and six themes. Author packs support incremental updates and per-chapter overrides. Local search uses 512-dimensional BGE Small. [Release notes in Chinese](docs/releases/release-notes.md)
 
 ## License and attribution
 

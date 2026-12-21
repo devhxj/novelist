@@ -91,7 +91,7 @@
     protected override void OnMount()
     {
         base.OnMount();
-        _themeSub = App.IsDarkCell.Subscribe(_ => App.PostUi(() => PaintVersion++));
+        _themeSub = App.PaletteCell.Subscribe(_ => App.PostUi(() => PaintVersion++));
         _ = LoadAsync();
     }
 
@@ -193,11 +193,12 @@
         var today = DateOnly.FromDateTime(DateTime.Today);
         var start = today.AddDays(-(weeks * days - 1));
 
-        Color c0 = App.IsDark ? Color.Parse("#252b38") : Color.Parse("#e9e1c7");
-        Color c1 = App.IsDark ? Color.Parse("#1f4d35") : Color.Parse("#cfe0b6");
-        Color c2 = App.IsDark ? Color.Parse("#2f7a52") : Color.Parse("#9bb972");
-        Color c3 = App.IsDark ? Color.Parse("#44a670") : Color.Parse("#6c8d3f");
-        Color c4 = App.IsDark ? Color.Parse("#5dd08e") : Color.Parse("#4a6625");
+        var theme = App.PaletteCell.Peek();
+        var c0 = Color.Parse(theme.Sidebar);
+        var c4 = Color.Parse(theme.Accent);
+        var c1 = Color.Lerp(c0, c4, 0.25f);
+        var c2 = Color.Lerp(c0, c4, 0.5f);
+        var c3 = Color.Lerp(c0, c4, 0.75f);
 
         for (var w = 0; w < weeks; w++)
         {
