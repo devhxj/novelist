@@ -26,7 +26,7 @@ public sealed partial class SqliteReferenceMaterializationService
         var model = await analyzer.SelectModelAsync(cancellationToken);
         var modelName = $"{model.Provider}/{model.Model}";
         var config = HashText(string.Join("|", StoryVersion, ReferenceStyleTaxonomy.Version, edition.Hash,
-            HashText(model.Provider), HashText(model.Model), HashText(model.Reasoning)));
+            HashText(model.Provider), HashText(model.Model), HashText(model.Reasoning)) + model.Version?.Profile);
         var generation = await StartDraftAsync(db, split, config, modelName, cancellationToken);
         var builder = new StoryProfileBuilder(source);
         var (completed, previous) = await ReplayStoryAsync(db, generation, parts, builder, cancellationToken);

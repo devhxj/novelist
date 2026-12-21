@@ -14,6 +14,7 @@ using Novelist.App.UI.State;
 using Novelist.App.UI.Theme;
 using Novelist.App.UI.Views;
 using Novelist.Contracts.App;
+using Novelist.Core.App;
 using Novelist.Infrastructure.App;
 
 namespace Novelist.IntegrationTests;
@@ -500,7 +501,210 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
 
         settings.SelectTab("general");
         Capture("general");
+        string[] tabs = ["通用设置", "外观主题", "文本模型", "向量检索"];
+        var nav = Descendants(root).Where(e => e.HasClass("text-left") && tabs.Contains(e.TextContent));
+        Assert.Equal(tabs, nav.Select(e => e.TextContent));
+        Assert.Contains(Descendants(root), e => e.HasClass("text-base") && e.TextContent == "通用设置");
+        host.Root.Input.DispatchClick(nav.ElementAt(2));
+        PumpUntil(host, () => Descendants(root).Any(e => e.TextContent == "DeepSeek"));
+        Capture("text-models");
+        Assert.Contains(Descendants(root), e => e.HasClass("text-base") && e.TextContent == "文本模型");
+        Assert.Single(Descendants(root), e => e.HasClass("provider-toggle"));
+    }
 
+    [Fact]
+    public async Task TextModelsCanEditAndDisableACustomProvider()
+    {
+        NovelistAwApplication.EnsureLibrariesRegistered();
+        var options = CreateOptions();
+        await using var runtime = DesktopAppRuntime.Create(options);
+        await runtime.Initialization.InitializeAsync(options.DefaultDataDirectory, default);
+        var state = HeadlessAppState.Create(runtime);
+        state.SettingsTabCell.Value = "llm";
+        state.ShowSettingsCell.Value = true;
+        using var builder = CreateHeadlessBuilder(960, 640);
+        using var host = builder.CreateHost(Context.Provide(runtime, Context.Provide(state, new SettingsDialog())));
+        ArcTheme.Attach(host.Root);
+        NovelistTheme.Apply(host.Root, false);
+        var root = host.Root.RootElement!;
+        IEnumerable<Element> Elements() => Descendants(root);
+        void Click(string label)
+        {
+            host.Root.Input.DispatchClick(Elements().First(e => e.TextContent == label && !e.Children.Any()));
+            host.RunFrame();
+        }
+        InputElement Input(string hint) => Elements().OfType<InputElement>().FirstOrDefault(e => e.Placeholder == hint)
+            ?? throw new InvalidOperationException(string.Join(" | ", Elements().OfType<InputElement>().Select(e => e.Placeholder)));
+        void Fill(string hint, string value)
+        {
+            var input = Input(hint);
+            input.Focus();
+            input.SelectAll();
+            host.Root.Input.DispatchTextInput(value);
+            host.RunFrame();
+        }
+        void Capture(string name)
+        {
+            host.RunFrame();
+            using var frame = host.CaptureSnapshot(1f);
+            Assert.NotNull(frame);
+            SaveSnapshot(frame, name);
+        }
+
+        PumpUntil(host, () => Elements().Any(e => e.TextContent == "DeepSeek"));
+        Fill("https://api.example.com/v1", "https://gateway.invalid:9443/proxy/v1");
+        Assert.Contains(Elements(), e => e.TextContent == "https://gateway.invalid:9443/proxy/v1/chat/completions");
+        Click("添加供应商");
+        Capture("model-add");
+        Fill("供应商名称", "写作服务");
+        Click("完成");
+        Fill("https://api.example.com/v1", "https://writer.invalid/v1");
+        Fill("输入 API Key", "offline-key");
+        Assert.True(Input("输入 API Key").IsPassword);
+        Click("显示");
+        Assert.False(Input("输入 API Key").IsPassword);
+        Click("隐藏");
+        Click("Chat Completions (/chat/completions)");
+        Capture("model-formats");
+        Assert.Contains(Elements(), e => e.TextContent == "Google Interactions (/interactions)");
+        Assert.Contains(Elements(), e => e.TextContent == "Anthropic Messages (/messages)");
+        Assert.Contains(Elements(), e => e.TextContent?.StartsWith("Google generateContent") == true);
+        Click("Responses (/responses)");
+        Assert.Contains(Elements(), e => e.TextContent == "https://writer.invalid/v1/responses");
+        Click("＋ 添加模型");
+        Capture("model-editor");
+        Fill("填写供应商提供的模型 ID", "story/author");
+        Fill("留空使用模型 ID", "作者模型");
+        Click("展开高级配置");
+        Capture("model-advanced");
+        Assert.Contains(Elements(), e => e.TextContent == "检测工具");
+        Assert.Contains(Elements(), e => e.TextContent == "最多请求两次，可能计费，不读取书稿");
+        Click("保存模型");
+        Capture("model-custom");
+        Click("保存配置");
+        PumpUntil(host, () => state.LlmModelsVersionCell.Value == 1);
+        state.ShowSettingsCell.Value = false;
+        host.RunFrame();
+        state.ShowSettingsCell.Value = true;
+        PumpUntil(host, () => Elements().Any(e => e.TextContent == "作者模型"));
+        Assert.True(Input("输入 API Key").IsPassword);
+        var toggle = Elements().Last(e => e.HasClass("provider-toggle"));
+        host.Root.Input.DispatchClick(toggle);
+        host.RunFrame();
+        Assert.Contains(Elements(), e => e.TextContent == "已停用");
+        Click("保存配置");
+        PumpUntil(host, () => state.LlmModelsVersionCell.Value == 2);
+        Assert.Empty(await runtime.Llm.GetModelsAsync(default));
+        var config = await runtime.Llm.GetConfigAsync(default);
+        Assert.Equal("https://gateway.invalid:9443/proxy/v1", Assert.Single(config.Providers, p => p.Source == "builtin").BaseUrl);
+        var custom = Assert.Single(config.Providers, p => p.Source == "custom");
+        Assert.False(custom.Enabled);
+        Assert.Equal("写作服务", custom.Name);
+        Assert.Equal("https://writer.invalid/v1", custom.BaseUrl);
+        Assert.Equal("responses", custom.EndpointType);
+        Assert.Equal("offline-key", custom.ApiKey);
+        Assert.Equal("story/author", Assert.Single(custom.CustomModels).Id);
+        Assert.False(Assert.Single(custom.CustomModels).SupportsTools);
+    }
+
+    [Fact]
+    public async Task ChooseModelAndIndexBookWithoutOpeningChat()
+    {
+        NovelistAwApplication.EnsureLibrariesRegistered();
+        var options = CreateOptions();
+        var client = new ChapterClient();
+        await using var runtime = DesktopAppRuntime.Create(options, completion: client);
+        await runtime.Initialization.InitializeAsync(options.DefaultDataDirectory, default);
+        await runtime.Settings.SetReasoningEffortAsync("high", default);
+        var source = Path.Combine(_root, "book.txt");
+        await File.WriteAllTextAsync(source, "第一章 渡口\n船来了。\n第二章 回声\n夜深了。");
+        var anchor = await runtime.ReferenceAnchors.RegisterMaterializationSourceAsync(
+            new(0, "渡口来信", null, source, "text", "user_provided"), default);
+        var request = new ReferenceChapterIndexRequest(0, anchor.AnchorId, Guid.NewGuid(),
+            ReferenceChapterSplitModes.Agent, anchor.SourceFileHash);
+        var error = await Assert.ThrowsAsync<ReferenceMaterializationException>(() =>
+            runtime.ChapterIndex.AnalyzeBookAsync(request, default).AsTask());
+        Assert.Equal(ReferenceMaterializationErrorCodes.LlmNotConfigured, error.ErrorCode);
+        Assert.Empty(client.Calls);
+
+        var provider = new ProviderViewPayload("offline", "离线测试", "https://offline.invalid/v1",
+            "chat_completions", "", "offline", "", "", 0, "custom", [],
+            [new("chat", "基础对话", 32000, 4096, false, [], false),
+             new("studio/writer", "写作模型", 32000, 4096, false, [], false)]);
+        await runtime.Llm.SaveConfigAsync(new([provider]), default);
+        var state = HeadlessAppState.Create(runtime);
+        state.ReferenceAnchorsCell.Value = [anchor];
+        state.ActiveReferenceAnchorIdCell.Value = anchor.AnchorId;
+        state.ActivePanelCell.Value = "reference";
+        state.ViewModeCell.Value = RootViewMode.Workspace;
+        using var builder = CreateHeadlessBuilder(1200, 760);
+        using var host = builder.CreateHost(Context.Provide(runtime, Context.Provide(state, new NovelistRootView())));
+        ArcTheme.Attach(host.Root);
+        NovelistTheme.Apply(host.Root, isDark: false);
+        host.RunFrame();
+        var root = host.Root.RootElement!;
+        IEnumerable<Element> Text(string label) => Descendants(root).Where(e => e.TextContent == label);
+        void Click(string label)
+        {
+            host.Root.Input.DispatchClick(Text(label).First());
+            host.RunFrame();
+        }
+        void Capture(string name)
+        {
+            host.RunFrame();
+            using var frame = host.CaptureSnapshot(1f);
+            Assert.NotNull(frame);
+            SaveSnapshot(frame, name);
+        }
+
+        PumpUntil(host, () => !state.Models.Busy);
+        Assert.Null(state.Models.Current);
+        Click("制作");
+        Capture("model-empty");
+        Click("选择模型");
+        Capture("model-picker");
+        Click("写作模型");
+        PumpUntil(host, () => !state.Models.OpenCell.Value && !state.Models.Busy);
+        Assert.Equal("offline/studio/writer", state.Models.Current?.Key);
+        Assert.Empty(client.Calls);
+        Click("全书拆章");
+        PumpUntil(host, () => Descendants(root).Any(e => e.TextContent?.Contains("章节切分方案：2 章") == true));
+        Capture("model-preview");
+        var call = Assert.Single(client.Calls);
+        Assert.Equal(("offline", "studio/writer", "high"), (call.ProviderName, call.ModelId, call.ReasoningEffort));
+
+        // 配置更新时重新读取已保存选择。移除所选模型后不能静默改用列表首项。
+        state.NotifyLlmModelsChanged();
+        PumpUntil(host, () => !state.Models.Busy);
+        Assert.Equal("offline/studio/writer", state.Models.Current?.Key);
+        await runtime.Llm.SaveConfigAsync(new([provider with { CustomModels = [provider.CustomModels[0]] }]), default);
+        await state.Models.ReloadAsync();
+        Assert.Null(state.Models.Current);
+        Assert.Equal("选择模型", state.Models.Label);
+        await runtime.Llm.SaveConfigAsync(new([]), default);
+        await state.Models.ReloadAsync();
+        Assert.Equal("配置模型", state.Models.Label);
+        state.Models.Open();
+        Assert.True(state.ShowSettingsCell.Value);
+        Assert.Equal("llm", state.SettingsTabCell.Value);
+    }
+
+    private sealed class ChapterClient : IChatCompletionClient
+    {
+        public List<ChatCompletionRequest> Calls { get; } = [];
+
+        public async IAsyncEnumerable<ChatCompletionStreamEvent> StreamChatAsync(ChatCompletionRequest request,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            Calls.Add(request);
+            await Task.Yield();
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return new(ChatCompletionStreamEventKind.ToolCall,
+                ToolCall: new("submit", "submit_headings", """{"lines":[1,3]}"""));
+        }
+
+        public ValueTask<string> GenerateTextAsync(ChatCompletionRequest request, CancellationToken cancellationToken)
+            => throw new NotSupportedException();
     }
 
     private static IEnumerable<Element> Descendants(Element element)

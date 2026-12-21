@@ -14,7 +14,7 @@ Novelist is a local-first desktop workspace for long-form fiction. Keep chapters
 ## Start writing
 
 1. Choose a local data directory. In **书籍** (Books), create a project or import EPUB, TXT or Markdown. Editing, worldbuilding and browsing Git history work offline.
-2. For AI features, go to **设置 → 大模型服务商** (Settings → Model providers). Test a model that supports tool calls, save all settings and select the model in the book’s chat panel.
+2. Under **设置 → 文本模型** ([Text models](docs/architecture/03-ux-information-architecture-and-workflows.md#配置文本模型)), configure DeepSeek or add a provider. Check the request URL and test the connection. New models start in chat-only mode. For chapter indexing, profiling or author packs, test or enable tool calling under **编辑 → 展开高级配置**. Save the model and configuration, then select it in the writing assistant or under **语料 → 制作**.
 3. Open a chapter and ask when a character first learned a secret, then ask the assistant to check the draft for contradictions. Keep **手动审批** (Manual approval) enabled to review the diff before saving edits.
 
 **Privacy and costs** · Manuscripts and indexes stay on your device. Chat, chapter indexing, profiling and writing send relevant text to your chosen model and may incur multiple charges. An online embedding service also receives text for indexing or search. Only share material you have permission to process.

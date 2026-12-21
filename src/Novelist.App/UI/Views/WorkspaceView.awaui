@@ -214,6 +214,10 @@
 
     <!-- 全局弹窗 -->
     <NovelDialogs />
+    @if (App.Models.OpenCell.Value)
+    {
+        <ModelPicker />
+    }
     <SettingsDialog />
     <HelpDialog />
     <UpdateDialog />
@@ -222,6 +226,7 @@
 
 @code {
     private AppState App => Use<AppState>();
+    private IDisposable? _modelChanges;
 
     [State] private bool _recoveryDismissed;
     [State] private bool _recoveryCopied;
@@ -251,6 +256,8 @@
     protected override void OnMount()
     {
         base.OnMount();
+        var models = App.Models;
+        _modelChanges = App.LlmModelsVersionCell.Subscribe(version => { _ = models.ReloadAsync(); }, fireImmediately: true);
         if (Root is { } root)
         {
             root.LayoutCompleted += MeasureWindow;
@@ -261,6 +268,7 @@
 
     protected override void OnUnmount()
     {
+        _modelChanges?.Dispose();
         if (Root is { } root)
         {
             root.LayoutCompleted -= MeasureWindow;
@@ -392,6 +400,13 @@
 
     private void HandleEscape(KeyEvent e)
     {
+        if (e.PhysicalKey == PhysicalKey.Escape && App.Models.OpenCell.Value &&
+            Root?.Input.TextInputTarget?.IsComposing != true && !App.Models.Busy)
+        {
+            App.Models.OpenCell.Value = false;
+            e.PreventDefault();
+            return;
+        }
         if (e.PhysicalKey == PhysicalKey.Escape && Focused && Root?.Input.TextInputTarget?.IsComposing != true &&
             App.ConfirmRequestCell.Value is null &&
             !App.ShowSettingsCell.Value && !App.ShowHelpCell.Value && !App.ShowUpdateDialogCell.Value)

@@ -30,7 +30,10 @@
                 <span>@TokenUsageText</span>
             </div>
             <div class="flex items-center gap-2">
-                <div class="work-tool" @onclick="CycleReasoningEffort">推理强度 · @EffortLabel</div>
+                @if (EffortLevels.Count > 0)
+                {
+                    <div class="work-tool" @onclick="CycleReasoningEffort">推理强度 · @EffortLabel</div>
+                }
                 @if (!string.IsNullOrWhiteSpace(SessionId))
                 {
                     <div class="work-tool" @onclick="CompressContext">压缩上下文</div>
@@ -394,8 +397,8 @@
                 ValueChanged="OnDraftChanged"
                 Class="min-h-16 max-h-36 bg-transparent border-0 shadow-none text-sm" />
             <div class="flex items-center justify-between gap-1.5">
-                <div class="work-tool flex-1 min-w-0" @onclick="CycleModel">
-                    <span class="truncate">@SelectedModelLabel</span>
+                <div class="work-tool flex-1 min-w-0" @onclick="@(_ => App.Models.Open())">
+                    <span class="truncate">@App.Models.Label</span>
                     <IconView Document="ArcIcons.ChevronDown" Size="13" />
                 </div>
                 <div class="work-tool shrink-0" @onclick="ToggleApprovalMode">
@@ -435,9 +438,13 @@
     [State] private bool _isStreaming;
     [State] private bool _showHistory;
     [State] private bool _optionsOpen;
-    private string EffortLabel => ReasoningEffort switch
+    private IReadOnlyList<string> EffortLevels => App.Models.Current is { SupportsThinking: true } model
+        ? model.ReasoningLevels.Count > 0 ? model.ReasoningLevels : ["low", "medium", "high"]
+        : [];
+    private string Effort => EffortLevels.Contains(ReasoningEffort) ? ReasoningEffort : EffortLevels.FirstOrDefault() ?? "";
+    private string EffortLabel => Effort switch
     {
-        "none" => "关闭", "low" => "低", "medium" => "中", "high" => "高", _ => ReasoningEffort
+        "none" => "关闭", "low" => "低", "medium" => "中", "high" => "高", "max" => "最高", _ => Effort
     };
 
     private async void CopyReply(string content)
@@ -459,8 +466,6 @@
     [State] private HashSet<string> _expandedThinking = [];
     [State] private HashSet<string> _expandedSubagents = [];
 
-    [State] private IReadOnlyList<AvailableModelPayload> _models = Array.Empty<AvailableModelPayload>();
-    [State] private string _selectedModelKey = string.Empty;
     [State] private string _reasoningEffort = "medium";
     [State] private string _approvalMode = "manual";
     [State] private IReadOnlyList<SlashCommandPayload> _slashCommands = Array.Empty<SlashCommandPayload>();
@@ -480,15 +485,6 @@
     private int? _lastChapterNumber;
     private string _persistedLastSessionId = string.Empty;
     private int _sessionRevision;
-
-    private string SelectedModelLabel
-    {
-        get
-        {
-            var m = Models.FirstOrDefault(x => x.Key == SelectedModelKey) ?? Models.FirstOrDefault();
-            return m is null ? "配置模型" : m.ModelName;
-        }
-    }
 
     private IReadOnlyList<SlashCommandPayload> FilteredSlashCommands
     {
@@ -536,10 +532,6 @@
         _signalSubs.Add(App.PlanVersionCell.Subscribe(rev =>
         {
             _ = LoadChapterCoverageAsync(App.ActiveNovelIdCell.Peek(), App.ActiveChapterNumber, refresh: true);
-        }));
-        _signalSubs.Add(App.LlmModelsVersionCell.Subscribe(rev =>
-        {
-            _ = ReloadModelsAsync();
         }));
 
         _ = InitializeChatMetaAsync();
@@ -628,26 +620,6 @@
         }
     }
 
-    private async Task ReloadModelsAsync()
-    {
-        try
-        {
-            var models = await App.Runtime.Llm.GetModelsAsync(CancellationToken.None);
-            App.PostUi(() =>
-            {
-                Models = models;
-                if (string.IsNullOrWhiteSpace(SelectedModelKey) || !models.Any(m => m.Key == SelectedModelKey))
-                {
-                    SelectedModelKey = models.FirstOrDefault()?.Key ?? string.Empty;
-                }
-            });
-        }
-        catch (Exception ex)
-        {
-            DesktopLaunchLog.Write("ReloadModelsAsync failed.", ex);
-        }
-    }
-
     private async Task InitializeChatMetaAsync()
     {
         var token = _panelToken;
@@ -655,15 +627,10 @@
         try
         {
             var settings = await app.Runtime.Settings.GetSettingsAsync(token);
-            var models = await app.Runtime.Llm.GetModelsAsync(token);
             app.PostUi(() =>
             {
                 if (token.IsCancellationRequested) return;
                 _persistedLastSessionId = settings.LastSessionId ?? string.Empty;
-                Models = models;
-                SelectedModelKey = !string.IsNullOrWhiteSpace(settings.SelectedModelKey)
-                    ? settings.SelectedModelKey
-                    : models.FirstOrDefault()?.Key ?? string.Empty;
                 ReasoningEffort = string.IsNullOrWhiteSpace(settings.ReasoningEffort) ? "medium" : settings.ReasoningEffort;
                 ApprovalMode = string.IsNullOrWhiteSpace(settings.ApprovalMode) ? "manual" : settings.ApprovalMode;
                 _lastNovelId = app.ActiveNovelIdCell.Peek();
@@ -940,14 +907,18 @@
             return;
         }
 
-        var model = Models.FirstOrDefault(m => m.Key == SelectedModelKey) ?? Models.FirstOrDefault();
-        if (model is null)
+        if (App.Models.Current is not { } model)
         {
-            App.Toasts.Warning("尚未配置可用大模型", "请在「设置 → 大模型服务商」中填写 API Key。");
-            App.ShowSettingsCell.Value = true;
+            App.Models.Open();
             return;
         }
 
+        if (authorWriting && !model.SupportsTools)
+        {
+            App.Toasts.Warning("按作者包创作需要支持工具调用的模型");
+            App.Models.Open();
+            return;
+        }
         if (fromDraft) DraftInput = string.Empty;
         var (providerName, modelId) = SplitModelKey(model);
         _sessionRevision++;
@@ -992,7 +963,7 @@
                     Message: text,
                     ProviderName: providerName,
                     ModelId: modelId,
-                    ReasoningEffort: ReasoningEffort,
+                    ReasoningEffort: Effort,
                     ChapterNumber: App.ActiveChapterNumber) { RequestId = requestId, AuthorWriting = authorWriting },
                 requestCts.Token);
 
@@ -1275,8 +1246,11 @@
     private async void CompressContext(PointerEvent _)
     {
         if (string.IsNullOrWhiteSpace(SessionId) || IsStreaming) return;
-        var model = Models.FirstOrDefault(m => m.Key == SelectedModelKey) ?? Models.FirstOrDefault();
-        if (model is null) return;
+        if (App.Models.Current is not { } model)
+        {
+            App.Models.Open();
+            return;
+        }
         var (providerName, modelId) = SplitModelKey(model);
         try
         {
@@ -1291,35 +1265,11 @@
         }
     }
 
-    private async void CycleModel(PointerEvent _)
-    {
-        if (Models.Count == 0)
-        {
-            App.ShowSettingsCell.Value = true;
-            return;
-        }
-        var idx = -1;
-        for (var i = 0; i < Models.Count; i++)
-        {
-            if (Models[i].Key == SelectedModelKey) { idx = i; break; }
-        }
-
-        var next = Models[(idx + 1) % Models.Count];
-        SelectedModelKey = next.Key;
-        try
-        {
-            await App.Runtime.Settings.SetSelectedModelAsync(next.Key, ReasoningEffort, CancellationToken.None);
-        }
-        catch (Exception ex)
-        {
-            App.PostUi(() => App.Toasts.Error("保存模型选择失败", ex.Message));
-        }
-    }
-
     private async void CycleReasoningEffort(PointerEvent _)
     {
-        string[] levels = ["none", "low", "medium", "high"];
-        var idx = Array.IndexOf(levels, ReasoningEffort);
+        var levels = EffortLevels.ToArray();
+        if (levels.Length == 0) return;
+        var idx = Array.IndexOf(levels, Effort);
         ReasoningEffort = levels[(idx + 1) % levels.Length];
         try
         {

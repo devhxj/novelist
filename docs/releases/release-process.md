@@ -90,4 +90,4 @@ Linux 脚本需要 appimagetool，macOS 脚本使用 hdiutil。两个包装脚�
 
 ## 更新检查
 
-[项目属性](../../src/Novelist.App/Novelist.App.csproj) 默认关闭自动检查，端点为空，超时为 5,000 毫秒。构建时可配置 `NovelistUpdateCheckEndpointUrl`、`NovelistUpdateChecksEnabledByDefault` 和 `NovelistUpdateCheckTimeoutMs`。用户可在「设置 → 通用与数据」配置检查端点、启用启动检查或清除忽略的版本。
+[项目属性](../../src/Novelist.App/Novelist.App.csproj) 默认关闭自动检查，端点为空，超时为 5,000 毫秒。构建时可配置 `NovelistUpdateCheckEndpointUrl`、`NovelistUpdateChecksEnabledByDefault` 和 `NovelistUpdateCheckTimeoutMs`。用户可在「设置 → 通用设置」配置检查端点、启用启动检查或清除忽略的版本。

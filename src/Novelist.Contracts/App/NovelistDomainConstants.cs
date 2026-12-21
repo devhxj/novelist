@@ -1,9 +1,6 @@
 namespace Novelist.Contracts.App;
 
-/// <summary>
-/// 全仓单一真值契约常量与纯解析辅助（对齐 docs/architecture/04-data-contracts-and-engineering-standards.md）。
-/// 严禁在 UI 层散落手写枚举或路径字面量。
-/// </summary>
+/// <summary>模型键由供应商键和模型 ID 组成，显示名称不参与匹配。</summary>
 public static class LlmModelKey
 {
     public const char Separator = '/';
@@ -11,9 +8,13 @@ public static class LlmModelKey
     public static string Format(string providerKey, string modelId)
         => $"{providerKey}{Separator}{modelId}";
 
-    /// <summary>
-    /// 按首个 '/' 拆分模型键 "{providerKey}/{modelId}"（兼容含子斜杠的模型 ID，如 openrouter/anthropic/claude）。
-    /// </summary>
+    public static bool IsValid(string modelKey)
+    {
+        var (provider, model) = Split(modelKey);
+        return !string.IsNullOrWhiteSpace(provider) && !string.IsNullOrWhiteSpace(model);
+    }
+
+    /// <summary>只按首个斜杠拆分，保留模型 ID 内的路径。</summary>
     public static (string ProviderKey, string ModelId) Split(AvailableModelPayload model)
     {
         ArgumentNullException.ThrowIfNull(model);

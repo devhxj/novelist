@@ -473,8 +473,7 @@ public sealed class FileSystemAppSettingsService : IPhase15AppSettingsService
             return true;
         }
 
-        var parts = value.Split('/', StringSplitOptions.None);
-        return parts.Length == 2 && !string.IsNullOrWhiteSpace(parts[0]) && !string.IsNullOrWhiteSpace(parts[1]);
+        return LlmModelKey.IsValid(value);
     }
 
     private static string NormalizeStoredShortText(string? value)

@@ -1,0 +1,199 @@
+@using AwAUI.Shadcn
+@using Novelist.App.UI.State
+@using Novelist.Contracts.App
+
+<div class="fixed inset-0 flex items-center justify-center p-5" style="background: rgba(0, 0, 0, 0.44); z-index: 75;">
+    <div class="w-full max-w-lg rounded-xl border border-border bg-card text-foreground text-xs flex flex-col overflow-hidden" style="max-height: 100%;">
+        <div class="flex items-center justify-between px-5 pt-4 pb-3 shrink-0">
+            <span class="text-base font-semibold">@(Model == null ? "添加模型" : "编辑模型")</span>
+            <span class="text-muted-foreground truncate">@Provider.Name</span>
+        </div>
+        <div class="novelist-scroll min-h-0 flex flex-col gap-3 px-5 pb-4" style="max-height: 438px;">
+            <div class="flex items-center gap-2 shrink-0">
+                <span class="font-medium">智能配置</span>
+                <AwAUI.Shadcn.Switch Checked="@Smart" CheckedChanged="@(v => Smart = v)" />
+                @if (Smart)
+                {
+                    <span class="text-muted-foreground">输入模型 ID 后可从供应商读取参数</span>
+                }
+            </div>
+            <div class="flex flex-col gap-1.5 shrink-0">
+                <span>模型 ID</span>
+                <div class="flex items-center gap-2">
+                    <AwAUI.Shadcn.Input Class="flex-1" Placeholder="填写供应商提供的模型 ID" Value="@ModelId" Disabled="@(Busy || Builtin)" ValueChanged="@(v => { ModelId = v; Tools = false; })" />
+                    @if (Smart)
+                    {
+                        <Button Size="ButtonSize.Sm" Variant="ButtonVariant.Outline" Disabled="@(Busy || string.IsNullOrWhiteSpace(ModelId))" OnClick="@(_ => Fill())">读取参数</Button>
+                    }
+                </div>
+            </div>
+            <div class="flex flex-col gap-1.5 shrink-0">
+                <span>显示名称</span>
+                <AwAUI.Shadcn.Input Placeholder="留空使用模型 ID" Value="@Name" ValueChanged="@(v => Name = v)" />
+            </div>
+            <div class="grid grid-cols-2 gap-3 shrink-0">
+                <div class="flex flex-col gap-1.5">
+                    <span>上下文窗口</span>
+                    <AwAUI.Shadcn.Input Placeholder="Token 数" Value="@WindowSize" ValueChanged="@(v => WindowSize = v)" />
+                </div>
+                <div class="flex flex-col gap-1.5">
+                    <span>最大输出 Token</span>
+                    <AwAUI.Shadcn.Input Placeholder="Token 数" Value="@Output" ValueChanged="@(v => Output = v)" />
+                </div>
+            </div>
+            <div class="flex items-center gap-2 py-1 cursor-pointer shrink-0 text-primary font-medium" @onclick="@(_ => Advanced = !Advanced)">
+                <span>@(Advanced ? "收起高级配置" : "展开高级配置")</span>
+            </div>
+            @if (Advanced)
+            {
+                <div class="flex flex-col gap-3 shrink-0">
+                    <div class="flex items-center gap-3">
+                        <span class="flex-1">工具调用</span>
+                        <span class="text-muted-foreground">拆章、画像和作者包创作需要工具</span>
+                        <AwAUI.Shadcn.Switch Checked="@Tools" Disabled="@Busy" CheckedChanged="@(v => Tools = v)" />
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Outline" Disabled="@(Busy || string.IsNullOrWhiteSpace(ModelId))" OnClick="@(_ => Probe())">检测工具</Button>
+                        <span class="text-muted-foreground">最多请求两次，可能计费，不读取书稿</span>
+                    </div>
+                    @if (Provider.EndpointType is "chat" or "responses")
+                    {
+                        <div class="flex items-center gap-2">
+                            <span class="flex-1">支持推理强度</span>
+                            <AwAUI.Shadcn.Switch Checked="@Thinking" CheckedChanged="@(v => Thinking = v)" />
+                        </div>
+                        @if (Thinking)
+                        {
+                            <div class="flex flex-col gap-1.5">
+                                <span>推理等级（从低到高，用逗号分隔）</span>
+                                <AwAUI.Shadcn.Input Placeholder="low, medium, high" Value="@Levels" ValueChanged="@(v => Levels = v)" />
+                            </div>
+                        }
+                    }
+                </div>
+            }
+        </div>
+        @if (Error.Length > 0)
+        {
+            <span class="px-5 pb-3 shrink-0 text-destructive">@Error</span>
+        }
+        <div class="flex items-center justify-between border-t border-border shrink-0 px-5 py-3">
+            <Button Size="ButtonSize.Sm" Variant="ButtonVariant.Ghost" Disabled="Busy" OnClick="@(_ => Reset())">重置表单</Button>
+            <div class="flex items-center gap-2">
+                <Button Size="ButtonSize.Sm" Variant="ButtonVariant.Ghost" OnClick="@(_ => OnCancel?.Invoke())">取消</Button>
+                <Button Size="ButtonSize.Sm" Disabled="Busy" OnClick="@(_ => Apply())">保存模型</Button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    public ProviderViewPayload Provider { get; set; } = null!;
+    public ModelInfoPayload? Model { get; set; }
+    private bool Builtin => Model != null && Provider.BuiltinModels.Any(m => m.Id == Model.Id);
+    public Action? OnCancel { get; set; }
+    public Action<ModelInfoPayload>? OnSave { get; set; }
+    [State] private bool _smart = true;
+    [State] private bool _advanced;
+    [State] private bool _busy;
+    [State] private string _modelId = "";
+    [State] private string _name = "";
+    [State] private string _windowSize = "";
+    [State] private string _output = "";
+    [State] private bool _thinking;
+    [State] private bool _tools;
+    [State] private string _levels = "";
+    [State] private string _error = "";
+    private readonly CancellationTokenSource _life = new();
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        Reset();
+    }
+
+    protected override void OnUnmount()
+    {
+        _life.Cancel();
+        _life.Dispose();
+        base.OnUnmount();
+    }
+
+    private void Reset()
+    {
+        Smart = true;
+        Advanced = false;
+        Error = "";
+        ModelId = Model?.Id ?? "";
+        Name = Model?.Name ?? "";
+        WindowSize = Model?.ContextWindow.ToString() ?? "128000";
+        Output = Model?.MaxOutputTokens.ToString() ?? "8192";
+        Thinking = Model?.SupportsThinking ?? false;
+        Tools = Model?.SupportsTools ?? false;
+        Levels = string.Join(", ", Model?.ReasoningLevels ?? []);
+    }
+
+    private async void Fill()
+    {
+        var app = Use<AppState>();
+        var token = _life.Token;
+        Busy = true;
+        Error = "";
+        var id = ModelId.Trim();
+        try
+        {
+            var models = await app.Runtime.Llm.DiscoverModelsAsync(Provider.BaseUrl, Provider.ApiKey, Provider.EndpointType, token);
+            var item = models.FirstOrDefault(m => m.Id == id);
+            app.PostUi(() =>
+            {
+                if (token.IsCancellationRequested) return;
+                if (item == null) { Error = "未找到此模型，可手动填写参数。"; return; }
+                Name = item.Name;
+                if (item.ContextWindow > 0) WindowSize = item.ContextWindow.ToString();
+                if (item.MaxOutputTokens > 0) Output = item.MaxOutputTokens.ToString();
+                if (item.SupportsThinking) Thinking = true;
+                app.Toasts.Info("已填入供应商返回的参数，请核对后保存");
+            });
+        }
+        catch (Exception ex) { app.PostUi(() => { if (!token.IsCancellationRequested) Error = ex.Message; }); }
+        finally { app.PostUi(() => { if (!token.IsCancellationRequested) Busy = false; }); }
+    }
+
+    private async void Probe()
+    {
+        if (Busy) return;
+        var app = Use<AppState>();
+        var token = _life.Token;
+        Busy = true;
+        Error = "";
+        try
+        {
+            await app.Runtime.Llm.TestToolsAsync(new(Provider.Key, Provider.BaseUrl, Provider.EndpointType,
+                "", Provider.ApiKey, ModelId.Trim()), token);
+            app.PostUi(() =>
+            {
+                if (token.IsCancellationRequested) return;
+                Tools = true;
+                app.Toasts.Success("工具调用和回传成功", "已在草稿中开启工具调用，请保存模型和配置。");
+            });
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex) { app.PostUi(() => { if (!token.IsCancellationRequested) Error = ex.Message; }); }
+        finally { app.PostUi(() => { if (!token.IsCancellationRequested) Busy = false; }); }
+    }
+
+    private void Apply()
+    {
+        var id = ModelId.Trim();
+        if (id.Length is 0 or > 256) { Error = "请填写有效的模型 ID。"; return; }
+        if (Provider.BuiltinModels.Concat(Provider.CustomModels).Any(m => m.Id == id && m.Id != Model?.Id))
+        { Error = "此供应商已有相同的模型 ID。"; return; }
+        if (!int.TryParse(WindowSize, out var window) || !int.TryParse(Output, out var limit) ||
+            window is < 0 or > 4_000_000 || limit is < 0 or > 4_000_000)
+        { Error = "Token 数应为 0 到 4000000 的整数，0 表示未指定。"; return; }
+        var levels = Levels.Split([',', '，'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (Thinking && levels.Any(level => level.Length > 128)) { Error = "推理等级名称过长。"; return; }
+        OnSave?.Invoke(new ModelInfoPayload(id, string.IsNullOrWhiteSpace(Name) ? id : Name.Trim(), window, limit,
+            Thinking, Thinking ? levels.Distinct().ToArray() : [], Model?.SupportsVision ?? false) { SupportsTools = Tools });
+    }
+}

@@ -30,13 +30,11 @@ public sealed class ReferenceChapterIndexAnalyzer(
         IChapterIndexCheckpoints? checkpoints = null)
     {
         var useExternal = request.Mode == ReferenceChapterSplitModes.Agy;
-        var provider = "agy";
-        var model = "default";
-        var reasoning = "";
+        var model = new StoryAnalysisModel("agy", "default", "");
         if (!useExternal)
         {
             if (request.Mode != ReferenceChapterSplitModes.Agent) throw new ArgumentException("未知的拆章模式。");
-            (provider, model, reasoning) = await ReferenceToolChatClient.SelectModelAsync(settings, cancellationToken);
+            model = await ReferenceToolChatClient.SelectModelAsync(settings, completion, cancellationToken);
         }
         else if (external is null) throw new InvalidOperationException("未配置外部 agy 执行器。");
 
@@ -60,7 +58,7 @@ public sealed class ReferenceChapterIndexAnalyzer(
         if (useExternal) checkpoints = null;
         // 分段方式、工具约束或标题识别提示变化时要更新版本，防止复用不兼容的进度。
         var saved = checkpoints is null ? null : await checkpoints.LoadAsync(
-            "heading-lines-v1", provider, model, reasoning, windows.Count, cancellationToken);
+            "heading-lines-v1" + model.Version?.Profile, model.Provider, model.Model, model.Reasoning, windows.Count, cancellationToken);
         foreach (var window in windows)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -83,7 +81,7 @@ public sealed class ReferenceChapterIndexAnalyzer(
             }
             else
             {
-                using var client = new ReferenceToolChatClient(completion, provider, model, reasoning, "拆章", 2);
+                using var client = new ReferenceToolChatClient(completion, model, "拆章", 2);
                 lines = await RunHarnessAsync(client, book, first, last, prompt, stage => Progress(first - 1, stage), cancellationToken);
             }
             cancellationToken.ThrowIfCancellationRequested();
@@ -91,7 +89,7 @@ public sealed class ReferenceChapterIndexAnalyzer(
             headings.AddRange(lines);
             await Progress(last, last == book.Count ? "校验章节" : "扫描原文");
         }
-        return new(headings, provider, model);
+        return new(headings, model.Provider, model.Model);
     }
 
     private static bool ValidWindow(int[] lines, ChapterIndexWindow window)

@@ -1,0 +1,25 @@
+@using AwAUI.Shadcn
+@using Novelist.App.UI.State
+
+<div class="flex items-center gap-2 min-w-0 text-xs">
+    @if (Models.Current is { } model)
+    {
+        <span class="text-muted-foreground shrink-0">当前模型</span>
+        <span class="text-foreground font-medium truncate">@model.ProviderName · @model.ModelName</span>
+        @if (!model.SupportsTools)
+        {
+            <span class="text-destructive shrink-0">未启用工具调用</span>
+        }
+        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="@Disabled" OnClick="@(_ => Models.Open())">切换模型</Button>
+    }
+    else
+    {
+        <Button Size="ButtonSize.Sm" Disabled="@(Disabled || Models.Busy)" OnClick="@(_ => Models.Open())">@Models.Label</Button>
+        <span class="text-muted-foreground">需要支持工具调用的文本模型</span>
+    }
+</div>
+
+@code {
+    public bool Disabled { get; set; }
+    private ModelSelection Models => Use<AppState>().Models;
+}

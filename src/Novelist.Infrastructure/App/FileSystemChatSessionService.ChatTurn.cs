@@ -26,12 +26,12 @@ public sealed partial class FileSystemChatSessionService
         public async Task<string> RunAsync(IReadOnlyList<ChatCompletionMessage> messages, CancellationToken cancellationToken)
         {
             if (checkInputs is not null) await checkInputs(cancellationToken);
-            var tools = subagent is null
+            var tools = !model.SupportsTools ? [] : subagent is null
                 ? owner._toolExecutor?.GetToolDefinitions(context.NovelId) ?? []
                 : owner.GetSubagentToolDefinitions(context.NovelId, subagent.AgentType);
             var writing = subagent?.AgentType.StartsWith("author_", StringComparison.Ordinal) == true;
             var request = new ChatCompletionRequest(context.ProviderName, context.ModelId, context.ReasoningEffort,
-                WithGuide(messages, guide), tools, MaxOutputTokens: writing ? 8192 : null);
+                WithGuide(messages, guide), tools, MaxOutputTokens: writing ? 8192 : null) { Version = owner._turnVersion.Value };
             try
             {
                 await owner._agentRunner.RunAsync(owner._completion, request, subagent?.AgentType ?? "main",

@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -33,7 +32,7 @@ public sealed class FileSystemSkillCatalogService : ISkillCatalogService
         _options = options ?? new AppInitializationOptions();
         _novels = novels ?? new FileSystemNovelService(_options);
         _llm = llm ?? new FileSystemLlmConfigurationService(_options);
-        _httpClient = httpClient ?? new HttpClient();
+        _httpClient = httpClient ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
     }
 
     public async ValueTask<IReadOnlyList<SkillMetaPayload>> ListSkillsAsync(
@@ -119,26 +118,23 @@ public sealed class FileSystemSkillCatalogService : ISkillCatalogService
         var config = await _llm.GetConfigAsync(cancellationToken);
         var provider = config.Providers.FirstOrDefault(item =>
             string.Equals(item.Key, providerName, StringComparison.OrdinalIgnoreCase));
-        if (provider is null || string.IsNullOrWhiteSpace(provider.ApiKey))
+        if (provider is null || !provider.Enabled || string.IsNullOrWhiteSpace(provider.ApiKey))
         {
             throw ProviderError("模型供应商未配置 API Key，无法提取写作风格。", retryable: false);
         }
 
         var endpointType = LlmEndpoint.NormalizeEndpointType(provider.EndpointType);
-        var baseUrl = LlmEndpoint.NormalizeBaseUrl(
-            string.IsNullOrWhiteSpace(provider.BaseUrl) ? provider.ChatUrl : provider.BaseUrl,
-            requireValue: true);
         var payload = BuildExtractStylePayload(provider, endpointType, modelId, sample, reasoningEffort);
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, LlmEndpoint.BuildEndpointUrl(baseUrl, endpointType));
+        using var request = new HttpRequestMessage(HttpMethod.Post, LlmEndpoint.BuildEndpointUrl(provider.BaseUrl, endpointType, modelId));
         request.Content = new StringContent(AotJson.Serialize(payload), Encoding.UTF8, "application/json");
-        ApplyProviderHeaders(provider.Key, request, provider.ApiKey);
+        LlmHeaders.Apply(request, endpointType, provider.ApiKey);
 
         using var response = await SendAsync(request, cancellationToken);
         var body = await ReadContentLimitedAsync(response.Content, cancellationToken);
         EnsureSuccess(response.StatusCode, body, provider.ApiKey);
 
-        var text = endpointType == LlmEndpoint.Responses
+        var text = LlmEndpoint.IsNative(endpointType) ? StandardChatCompletionClient.ReadReply(endpointType, body) : endpointType == LlmEndpoint.Responses
             ? ExtractResponsesContent(body, provider.ApiKey)
             : ExtractChatMessageContent(body, provider.ApiKey);
         var skill = SkillDocuments.Parse(text, "ai");
@@ -180,6 +176,12 @@ public sealed class FileSystemSkillCatalogService : ISkillCatalogService
         string sample,
         string reasoningEffort)
     {
+        if (LlmEndpoint.IsNative(endpointType))
+        {
+            var history = BuildExtractMessages(sample).Select(m => new ChatCompletionMessage(m["role"], m["content"])).ToArray();
+            return NativeApi.Payload(endpointType, new(provider.Key, modelId, reasoningEffort, history),
+                false, ExtractStyleMaxOutputTokens, provider.Temperature);
+        }
         if (endpointType == LlmEndpoint.Responses)
         {
             var payload = new Dictionary<string, object?>
@@ -207,39 +209,8 @@ public sealed class FileSystemSkillCatalogService : ISkillCatalogService
             ["stream"] = false,
             ["max_tokens"] = ExtractStyleMaxOutputTokens
         };
-        ApplyProviderRequestAdjustments(provider.Key, chatPayload, reasoningEffort);
+        if (!string.IsNullOrWhiteSpace(reasoningEffort)) chatPayload["reasoning_effort"] = reasoningEffort;
         return chatPayload;
-    }
-
-    private static void ApplyProviderRequestAdjustments(
-        string providerKey,
-        Dictionary<string, object?> payload,
-        string reasoningEffort)
-    {
-        if (!string.IsNullOrWhiteSpace(reasoningEffort) &&
-            providerKey is not ("qwen" or "moonshot"))
-        {
-            payload["reasoning_effort"] = reasoningEffort;
-        }
-
-        if (string.Equals(providerKey, "minimax", StringComparison.OrdinalIgnoreCase))
-        {
-            payload["reasoning_split"] = true;
-        }
-    }
-
-    private static void ApplyProviderHeaders(
-        string providerKey,
-        HttpRequestMessage request,
-        string apiKey)
-    {
-        if (string.Equals(providerKey, "mimo", StringComparison.OrdinalIgnoreCase))
-        {
-            request.Headers.TryAddWithoutValidation("api-key", apiKey);
-            return;
-        }
-
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
     }
 
     private async ValueTask<HttpResponseMessage> SendAsync(

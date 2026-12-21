@@ -20,7 +20,6 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
     private const int LlmTagSize = 16;
     private const int MaxProviderKeyLength = 128;
     private const int MaxProviderDisplayNameLength = 200;
-    private const int MaxProviderUrlLength = 2_048;
     private const int MaxApiKeyLength = 4_096;
     private const int MaxModelIdLength = 256;
     private const int MaxModelNameLength = 256;
@@ -262,7 +261,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         }
 
         var selectedModel = ReadString(row, "selected_model_key");
-        if (!IsValidSelectedModelKey(selectedModel))
+        if (!LlmModelKey.IsValid(selectedModel))
         {
             selectedModel = string.Empty;
         }
@@ -942,7 +941,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         var encrypted = await File.ReadAllBytesAsync(source.LlmConfigPath, cancellationToken);
         var legacy = JsonSerializer.Deserialize(DecryptLlmConfig(encrypted), LegacyJsonContext.Default.LegacyLlmConfig)
             ?? new LegacyLlmConfigDocument();
-        var converted = new UserLlmConfigDocument();
+        var converted = new FileSystemLlmConfigurationService.UserLlmConfigDocument();
         var skipped = 0;
 
         foreach (var provider in legacy.Providers ?? [])
@@ -958,6 +957,20 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
                 continue;
             }
 
+            // 有地址但无法解析时跳过整项，避免把网关密钥绑定到默认主机。
+            string baseUrl;
+            string endpointType;
+            try
+            {
+                baseUrl = LlmEndpoint.NormalizeBaseUrl(provider.BaseUrl, requireValue: false);
+                endpointType = LlmEndpoint.NormalizeEndpointType(provider.EndpointType);
+            }
+            catch (Exception ex) when (ex is ArgumentException or UriFormatException)
+            {
+                skipped++;
+                continue;
+            }
+
             var models = new List<ModelInfoPayload>();
             foreach (var model in provider.Models ?? [])
             {
@@ -967,11 +980,13 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
                 }
             }
 
-            converted.Providers.Add(new UserProviderDocument
+            converted.Providers.Add(new FileSystemLlmConfigurationService.UserProviderDocument
             {
                 Key = key,
                 DisplayName = NormalizeDisplayName(provider.DisplayName, key),
-                ChatUrl = NormalizeOptionalChatUrl(provider.ChatUrl),
+                BaseUrl = baseUrl,
+                EndpointType = endpointType,
+                Enabled = provider.Enabled && baseUrl.Length > 0,
                 ApiKey = apiKey,
                 Temperature = NormalizeTemperature(provider.Temperature),
                 Models = models
@@ -985,7 +1000,7 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         }
 
         await WriteEncryptedLlmConfigAsync(targetPath, converted, cancellationToken);
-        AddOperation(manifest, "convert_llm_config", "config_import", source: source.LlmConfigPath, target: targetPath, imported: converted.Providers.Count, skipped: skipped, warning: skipped > 0 ? "Some legacy LLM providers were skipped because provider keys or API keys were invalid." : null, status: skipped > 0 ? "completed_with_warnings" : "completed");
+        AddOperation(manifest, "convert_llm_config", "config_import", source: source.LlmConfigPath, target: targetPath, imported: converted.Providers.Count, skipped: skipped, warning: skipped > 0 ? "Some legacy LLM providers had invalid identifiers, credentials, addresses or API formats." : null, status: skipped > 0 ? "completed_with_warnings" : "completed");
     }
 
     private static async ValueTask CopyDirectoryIfPresentAsync(
@@ -1389,11 +1404,11 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
 
     private static async ValueTask WriteEncryptedLlmConfigAsync(
         string path,
-        UserLlmConfigDocument config,
+        FileSystemLlmConfigurationService.UserLlmConfigDocument config,
         CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var plain = JsonSerializer.SerializeToUtf8Bytes(config, LegacyJsonContext.Default.LegacyUserLlmConfig);
+        var plain = JsonSerializer.SerializeToUtf8Bytes(config, FileSystemJsonContext.Default.UserLlmConfig);
         var encrypted = EncryptLlmConfig(plain);
         var temp = $"{path}.{Guid.NewGuid():N}.tmp";
         try
@@ -1701,12 +1716,6 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         return allowed.Contains(value, StringComparer.Ordinal) ? value : fallback;
     }
 
-    private static bool IsValidSelectedModelKey(string value)
-    {
-        var parts = value.Split('/', StringSplitOptions.None);
-        return parts.Length == 2 && !string.IsNullOrWhiteSpace(parts[0]) && !string.IsNullOrWhiteSpace(parts[1]);
-    }
-
     private static bool IsValidSessionId(string value)
     {
         return value.Length > 0 && value.Length <= 512 && !value.Any(ch => char.IsControl(ch) || char.IsWhiteSpace(ch));
@@ -1748,34 +1757,6 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
     {
         var display = string.IsNullOrWhiteSpace(value) ? fallback : value.Trim();
         return display.Length <= MaxProviderDisplayNameLength && !display.Any(char.IsControl) ? display : fallback;
-    }
-
-    private static string NormalizeOptionalChatUrl(string? value)
-    {
-        var url = (value ?? string.Empty).Trim();
-        if (url.Length == 0)
-        {
-            return string.Empty;
-        }
-
-        if (url.Length > MaxProviderUrlLength)
-        {
-            return string.Empty;
-        }
-
-        if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-        {
-            url = "https://" + url;
-        }
-
-        if (!url.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
-        {
-            url = url.TrimEnd('/') + "/chat/completions";
-        }
-
-        return Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
-            ? uri.ToString()
-            : string.Empty;
     }
 
     private static double? NormalizeTemperature(double? value)
@@ -2235,8 +2216,14 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
         [JsonPropertyName("name")]
         public string Name { get; set; } = string.Empty;
 
-        [JsonPropertyName("chat_url")]
-        public string ChatUrl { get; set; } = string.Empty;
+        [JsonPropertyName("base_url")]
+        public string BaseUrl { get; set; } = string.Empty;
+
+        [JsonPropertyName("endpoint_type")]
+        public string EndpointType { get; set; } = string.Empty;
+
+        [JsonPropertyName("enabled")]
+        public bool Enabled { get; set; } = true;
 
         [JsonPropertyName("api_key")]
         public string ApiKey { get; set; } = string.Empty;
@@ -2273,32 +2260,5 @@ public sealed class LegacyDataMigrationService : ILegacyDataMigrationService
 
         [JsonPropertyName("supports_vision")]
         public bool SupportsVision { get; set; }
-    }
-
-    internal sealed class UserLlmConfigDocument
-    {
-        [JsonPropertyName("providers")]
-        public List<UserProviderDocument> Providers { get; set; } = [];
-    }
-
-    internal sealed class UserProviderDocument
-    {
-        [JsonPropertyName("key")]
-        public string Key { get; set; } = string.Empty;
-
-        [JsonPropertyName("name")]
-        public string DisplayName { get; set; } = string.Empty;
-
-        [JsonPropertyName("chat_url")]
-        public string ChatUrl { get; set; } = string.Empty;
-
-        [JsonPropertyName("api_key")]
-        public string ApiKey { get; set; } = string.Empty;
-
-        [JsonPropertyName("temperature")]
-        public double? Temperature { get; set; }
-
-        [JsonPropertyName("models")]
-        public IReadOnlyList<ModelInfoPayload> Models { get; set; } = [];
     }
 }

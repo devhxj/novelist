@@ -60,7 +60,7 @@ public sealed class ReferenceStoryAnalyzer(IAppSettingsService settings, IChatCo
         """;
 
     public ValueTask<StoryAnalysisModel> SelectModelAsync(CancellationToken cancellationToken) =>
-        ReferenceToolChatClient.SelectModelAsync(settings, cancellationToken);
+        ReferenceToolChatClient.SelectModelAsync(settings, completion, cancellationToken);
 
     public ValueTask<ReferenceStoryNotes> AnalyzeAsync(StoryAnalysisModel model, StoryPassage passage,
         CancellationToken cancellationToken) =>
@@ -122,7 +122,7 @@ public sealed class ReferenceStoryAnalyzer(IAppSettingsService settings, IChatCo
             """, args => args.Count == 1 && args["offset"] is JsonElement value && value.TryGetInt32(out var offset)
                 ? passage.History.ReadEvidence(offset) : throw new InvalidOperationException("证据位置无效。"));
         using var client = new ReferenceToolChatClient(
-            completion, model.Provider, model.Model, model.Reasoning, "画像", 3, passage.EnsureCurrentAsync, passage.RecordUsage);
+            completion, model, "画像", 3, passage.EnsureCurrentAsync, passage.RecordUsage);
         T? result = null;
         var submit = new ReferenceTool(submission, description, schema,
             args =>

@@ -389,47 +389,58 @@
 
     private void CancelPendingAutosave(string? path = null)
     {
-        if (path is null)
+        lock (_pending)
         {
-            foreach (var pending in _pending.Values)
+            if (path is null)
+            {
+                foreach (var item in _pending.Values)
+                {
+                    item.Cancel();
+                    item.Dispose();
+                }
+                _pending.Clear();
+            }
+            else if (_pending.Remove(path, out var pending))
             {
                 pending.Cancel();
                 pending.Dispose();
             }
-            _pending.Clear();
-        }
-        else if (_pending.Remove(path, out var pending))
-        {
-            pending.Cancel();
-            pending.Dispose();
         }
     }
 
     // 各章与细纲独立防抖，快速切换时不能让新页的按键取消上一页的写入。
     private async Task AutosaveAsync(long novelId, string tabId, string path, bool outline)
     {
-        CancelPendingAutosave(path);
         var pending = new CancellationTokenSource();
-        _pending[path] = pending;
+        var token = pending.Token;
+        lock (_pending)
+        {
+            CancelPendingAutosave(path);
+            _pending[path] = pending;
+        }
         var app = App;
         try
         {
-            await Task.Delay(500, pending.Token);
+            await Task.Delay(500, token);
             app.PostUi(() =>
             {
-                if (pending.IsCancellationRequested) return;
-                _pending.Remove(path);
-                pending.Dispose();
+                // 关闭窗口或继续输入可能已替换任务，旧回调只能领取自己的保存请求。
+                lock (_pending)
+                {
+                    if (_pending.GetValueOrDefault(path) != pending) return;
+                    _pending.Remove(path);
+                    pending.Dispose();
+                }
                 if (app.ActiveNovelIdCell.Peek() != novelId) return;
                 var tab = app.EditorTabsCell.Peek().FirstOrDefault(t => t.Id == tabId);
                 if (tab is null || tab.ReadOnly) return;
                 if (outline && tab.IsOutlineDirty)
                     _ = SaveOutlineCoreAsync(novelId, tabId, path, tab.OutlineContent ?? "", tab.OutlineSavedHash, CancellationToken.None);
                 else if (!outline && tab.IsDirty && tab.ConflictIncoming is null)
-                    SaveTabNow(tab);
+                    _ = SaveContentCoreAsync(novelId, tabId, path, tab.Content, tab.SavedHash, CancellationToken.None);
             });
         }
-        catch (OperationCanceledException) when (pending.IsCancellationRequested)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             // 后续输入会替换同一文件的待保存任务。
         }

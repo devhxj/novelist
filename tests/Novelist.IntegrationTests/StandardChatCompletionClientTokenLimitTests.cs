@@ -335,36 +335,57 @@ public sealed class StandardChatCompletionClientTokenLimitTests
     [Fact]
     public async Task StreamChatAsyncFailsWhenStreamGoesSilent()
     {
-        // 静默断连：连接保持"存活"但永不产出数据，也不关闭——空闲看门狗必须快速失败，
-        // 否则无人值守的材料化会整夜挂在 running。
-        var handler = new SilentStreamHandler();
-        var client = CreateClient(responsesEndpoint: false, 2048, handler);
-        var original = StandardChatCompletionClient.StreamIdleTimeout;
-        StandardChatCompletionClient.StreamIdleTimeout = TimeSpan.FromMilliseconds(200);
-        try
-        {
-            var exception = await Assert.ThrowsAsync<BridgeRequestException>(async () =>
-                await DrainAsync(client.StreamChatAsync(CreateRequest(640), CancellationToken.None)));
+        var client = CreateClient(responsesEndpoint: false, 2048, new SilentStreamHandler());
+        client.StreamIdleTimeout = TimeSpan.FromMilliseconds(200);
+        var exception = await Assert.ThrowsAsync<BridgeRequestException>(async () =>
+            await DrainAsync(client.StreamChatAsync(CreateRequest(640), CancellationToken.None)));
 
-            Assert.True(exception.Retryable);
-            Assert.Contains("没有任何数据", exception.Message, StringComparison.Ordinal);
-        }
-        finally
-        {
-            StandardChatCompletionClient.StreamIdleTimeout = original;
-        }
+        Assert.True(exception.Retryable);
+        Assert.Contains("没有任何数据", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CancelDuringPendingReadStopsTheStreamWithoutReportingTimeout()
+    {
+        var handler = new SilentStreamHandler();
+        var client = CreateClient(false, 2048, handler);
+        using var cancel = new CancellationTokenSource();
+        var drain = DrainAsync(client.StreamChatAsync(CreateRequest(640), cancel.Token));
+        await handler.Reading.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => drain.WaitAsync(TimeSpan.FromSeconds(2)));
+        await handler.Stopped.Task.WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
+    public async Task SlowConsumerDoesNotExpireBufferedEvents()
+    {
+        const string frame = "data: \t{\"choices\":[{\"delta\":{\"content\":\"正文\"}}]}  \r\n\r\n";
+        var handler = new ScriptedResponseHandler((HttpStatusCode.OK, frame + frame + "data: [DONE]\n", "text/event-stream"));
+        var client = CreateClient(false, 2048, handler);
+        client.StreamIdleTimeout = TimeSpan.FromMilliseconds(50);
+        await using var stream = client.StreamChatAsync(CreateRequest(640), default).GetAsyncEnumerator();
+        Assert.True(await stream.MoveNextAsync());
+        Assert.Equal("正文", stream.Current.Data);
+        await Task.Delay(150);
+        Assert.True(await stream.MoveNextAsync());
+        Assert.Equal("正文", stream.Current.Data);
+        Assert.False(await stream.MoveNextAsync());
     }
 
     private sealed class SilentStreamHandler : HttpMessageHandler
     {
+        public TaskCompletionSource Reading { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Stopped { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new StreamContent(new NeverEndingStream())
+            Content = new StreamContent(new NeverEndingStream(this))
         });
 
-        private sealed class NeverEndingStream : Stream
+        private sealed class NeverEndingStream(SilentStreamHandler handler) : Stream
         {
             public override bool CanRead => true;
             public override bool CanSeek => false;
@@ -378,12 +399,18 @@ public sealed class StandardChatCompletionClientTokenLimitTests
             public override void SetLength(long value) { }
             public override void Write(byte[] buffer, int offset, int count) { }
 
-            public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
             {
-                // 永不返回数据；只有取消令牌触发才结束，模拟被静默掐断的连接。
-                var completion = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-                cancellationToken.Register(static state => ((TaskCompletionSource<int>)state!).SetCanceled(), completion);
-                return completion.Task;
+                handler.Reading.TrySetResult();
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, cancellationToken);
+                    return 0;
+                }
+                finally
+                {
+                    handler.Stopped.TrySetResult();
+                }
             }
         }
     }
@@ -419,7 +446,9 @@ public sealed class StandardChatCompletionClientTokenLimitTests
             {
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                 {
-                    Content = new StringContent(string.Empty)
+                    Content = new StringContent(request.RequestUri!.AbsolutePath.EndsWith("/responses", StringComparison.Ordinal)
+                        ? "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"
+                        : "data: [DONE]\n\n", Encoding.UTF8, "text/event-stream")
                 });
             }
 

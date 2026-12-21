@@ -1,4 +1,5 @@
 @using AwAUI.Shadcn
+@using Novelist.App.UI.Components.Common
 @using Novelist.App.UI.State
 @using Novelist.Contracts.App
 @using Novelist.Core.App
@@ -14,6 +15,7 @@
     <div class="rounded-xl border border-border bg-card p-4 flex flex-col gap-2">
         <span class="font-semibold text-foreground">@(Editing is null ? "从已审查的画像提炼写法" : $"更新《{Editing.Name}》 · v{Editing.Version}")</span>
         <span class="text-muted-foreground">先在「制作 → 作者画像」保存署名。选 1 至 16 部确为同一作者且有权使用的作品。默认复用已审查的单书写法。新分析会向当前模型发送画像和引文，可能产生费用。</span>
+        <ModelField Disabled="@Busy" />
         <AwAUI.Shadcn.Input Placeholder="作者包名称" Value="@PackName" ValueChanged="@(v => PackName = v)" />
         @foreach (var book in App.ReferenceAnchorsCell.Value)
         {
@@ -27,7 +29,7 @@
             <span class="text-muted-foreground">添加参考书并建立画像，或安装已有的 .authorpack 文件。</span>
         }
         <div class="flex items-center gap-2 flex-wrap">
-            <Button Size="ButtonSize.Sm" Disabled="@(Busy || Selected.Count == 0 || string.IsNullOrWhiteSpace(PackName))" OnClick="@(_ => BuildPack())">@(Rebuild ? "全量归纳" : Editing is null ? "建立作者包" : "增量更新")</Button>
+            <Button Size="ButtonSize.Sm" Disabled="@(Busy || !App.Models.CanUseTools || Selected.Count == 0 || string.IsNullOrWhiteSpace(PackName))" OnClick="@(_ => BuildPack())">@(Rebuild ? "全量归纳" : Editing is null ? "建立作者包" : "增量更新")</Button>
             <Button Size="ButtonSize.Xs" Disabled="@Busy" Variant="ButtonVariant.Outline" OnClick="@(_ => Rebuild = !Rebuild)">@(Rebuild ? "跳过缓存 · 重新分析全部来源" : "复用单书写法 · 已开启")</Button>
             @if (Editing is not null)
             {

@@ -27,6 +27,7 @@ public sealed class LegacyDataMigrationTests : IDisposable
 
         await CreateLegacyWorkspaceAsync(oldConfig, oldData);
         await CreateLegacyDatabaseAsync(Path.Combine(oldData, "novel-agent.db"));
+        var llmHashBefore = await HashFileAsync(Path.Combine(oldConfig, "llm_config.enc"));
         var sourceHashBefore = await HashFileAsync(Path.Combine(oldData, "novels", "1", "chapters", "001.md"));
         var skillHashBefore = await HashFileAsync(Path.Combine(oldConfig, "skills", "legacy-style.md"));
 
@@ -49,8 +50,13 @@ public sealed class LegacyDataMigrationTests : IDisposable
             Assert.Contains(
                 manifest.RootElement.GetProperty("operations").EnumerateArray(),
                 item => item.GetProperty("name").GetString() == "import_novels");
+            var migration = Assert.Single(manifest.RootElement.GetProperty("operations").EnumerateArray(),
+                item => item.GetProperty("name").GetString() == "convert_llm_config");
+            Assert.Equal(1, migration.GetProperty("items_skipped").GetInt32());
+            Assert.DoesNotContain("legacy-secret", manifest.RootElement.GetRawText());
         }
 
+        Assert.Equal(llmHashBefore, await HashFileAsync(Path.Combine(oldConfig, "llm_config.enc")));
         Assert.Equal(sourceHashBefore, await HashFileAsync(Path.Combine(oldData, "novels", "1", "chapters", "001.md")));
         Assert.Equal(skillHashBefore, await HashFileAsync(Path.Combine(oldConfig, "skills", "legacy-style.md")));
         Assert.True(File.Exists(Path.Combine(newData, "novels", "1", "chapters", "001.md")));
@@ -96,7 +102,21 @@ public sealed class LegacyDataMigrationTests : IDisposable
         Assert.Single(await planning.GetReaderPerspectivesAsync(1, CancellationToken.None));
 
         var llm = await new FileSystemLlmConfigurationService(options).GetConfigAsync(CancellationToken.None);
-        Assert.Equal("legacy-secret", llm.Providers.Single(item => item.Key == "deepseek").ApiKey);
+        var deepseek = Assert.Single(llm.Providers, item => item.Key == "deepseek");
+        Assert.Equal("legacy-secret", deepseek.ApiKey);
+        Assert.Equal("https://gateway.invalid:8443/team/v1", deepseek.BaseUrl);
+        Assert.Equal("https://gateway.invalid:8443/team/v1/responses", deepseek.ChatUrl);
+        Assert.DoesNotContain(llm.Providers, p => p.Key == "moonshot");
+        var saved = Assert.Single(llm.Providers, p => p.Key == "my-service");
+        Assert.False(saved.Enabled);
+        Assert.Empty(saved.BaseUrl);
+        Assert.Empty(saved.ChatUrl);
+        var imported = Assert.Single(llm.Providers, p => p.Key == "qwen");
+        Assert.Equal("custom", imported.Source);
+        Assert.False(imported.Enabled);
+        Assert.Empty(imported.BaseUrl);
+        Assert.Empty(imported.CustomModels);
+        Assert.Equal("old-key", imported.ApiKey);
 
         var chatService = new FileSystemChatSessionService(
             options,
@@ -260,8 +280,20 @@ public sealed class LegacyDataMigrationTests : IDisposable
             {
               "providers": [
                 {
+                  "name": "qwen", "api_key": "old-key", "models": []
+                },
+                {
+                  "name": "moonshot", "base_url": "https://invalid.example/?key=bad", "api_key": "skipped"
+                },
+                {
+                  "name": "my-service", "chat_url": "https://legacy.invalid/prefix/v1/chat/completions",
+                  "api_key": "old-key", "enabled": false
+                },
+                {
                   "name": "deepseek",
-                  "chat_url": "",
+                  "base_url": "https://gateway.invalid:8443/team/v1",
+                  "endpoint_type": "responses",
+                  "chat_url": "https://stale.invalid/chat/completions",
                   "api_key": "legacy-secret",
                   "models": [
                     {

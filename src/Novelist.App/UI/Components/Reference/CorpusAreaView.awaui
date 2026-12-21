@@ -96,7 +96,7 @@
                         <div class="flex items-center gap-1.5 shrink-0">
                             @if (SplitProfile is { Status: ReferenceChapterSplitProfileStates.Confirmed } confirmed && MatStatus?.SplitProfileId != confirmed.SplitProfileId)
                             {
-                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="Busy" OnClick="ConfirmAndEnqueue">提取素材</Button>
+                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="ModelUnavailable" OnClick="ConfirmAndEnqueue">提取素材</Button>
                             }
                             @if (MatStatus is not null && MatStatus.Status is ReferenceMaterializationRunStates.Failed or ReferenceMaterializationRunStates.Cancelled)
                             {
@@ -104,12 +104,13 @@
                             }
                             @if (MatStatus is not null && MatStatus.Status == ReferenceMaterializationRunStates.Completed)
                             {
-                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="Busy" OnClick="RequestSentenceAnalysis">逐句分析…</Button>
+                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="ModelUnavailable" OnClick="RequestSentenceAnalysis">逐句分析…</Button>
                             }
                         </div>
                     </div>
 
-                    <div class="flex items-center gap-2">
+                    <ModelField Disabled="@Busy" />
+                    <div class="flex items-center gap-2 flex-wrap">
                         @if (!string.IsNullOrEmpty(SplitProgress))
                         {
                             <span class="flex-1 text-xs text-primary">@SplitProgress</span>
@@ -119,19 +120,19 @@
                         {
                             @if (ResumeInfo is { } resume)
                             {
-                                <Button Size="ButtonSize.Sm" Disabled="Busy" OnClick="AnalyzeSplit">继续拆章（@resume.Completed/@resume.Total 段）</Button>
-                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="Busy" OnClick="RestartSplit">重新分析</Button>
+                                <Button Size="ButtonSize.Sm" Disabled="ModelUnavailable" OnClick="AnalyzeSplit">继续拆章（@resume.Completed/@resume.Total 段）</Button>
+                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="ModelUnavailable" OnClick="RestartSplit">重新分析</Button>
                             }
                             else
                             {
-                                <Button Size="ButtonSize.Sm" Disabled="Busy" OnClick="AnalyzeSplit">全书拆章</Button>
+                                <Button Size="ButtonSize.Sm" Disabled="ModelUnavailable" OnClick="AnalyzeSplit">全书拆章</Button>
                             }
                             <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="Busy" OnClick="RequestAgySplit">外部 agy…</Button>
                         }
                     </div>
                     @if (ResumeInfo is { } previous && string.IsNullOrEmpty(SplitProgress))
                     {
-                        <span class="text-xs text-muted-foreground">上次使用 @previous.Model 。原文、模型或推理配置变化时将从头分析。重新分析会清除分段进度，保留已生成的预览。</span>
+                        <span class="text-xs text-muted-foreground">上次使用 @previous.Model 。原文、网关、协议或模型参数变化时将从头分析。重新分析会清除分段进度，保留已生成的预览。</span>
                     }
                     <span class="text-xs text-muted-foreground">全书拆章会分段向当前模型发送带行号的原文片段，可能多次调用。确认前仅生成预览。</span>
 
@@ -177,10 +178,10 @@
                                 }
                                 else
                                 {
-                                    <Button Size="ButtonSize.Sm" Disabled="Busy" OnClick="BuildStory">@(selected.Status == ReferenceChapterSplitProfileStates.Validated ? "确认并建立画像" : StoryProfile is null ? "建立或继续画像" : "重新分析画像")</Button>
+                                    <Button Size="ButtonSize.Sm" Disabled="ModelUnavailable" OnClick="BuildStory">@(selected.Status == ReferenceChapterSplitProfileStates.Validated ? "确认并建立画像" : StoryProfile is null ? "建立或继续画像" : "重新分析画像")</Button>
                                     @if (selected.Status == ReferenceChapterSplitProfileStates.Validated)
                                     {
-                                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="Busy" OnClick="ConfirmAndEnqueue">确认并提取素材</Button>
+                                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="ModelUnavailable" OnClick="ConfirmAndEnqueue">确认并提取素材</Button>
                                     }
                                 }
                             </div>
@@ -373,6 +374,7 @@
     private const int BrowsePageSize = 20;
 
     private AppState App => Use<AppState>();
+    private bool ModelUnavailable => Busy || !App.Models.CanUseTools;
 
     [State] private string _activeTab = "overview";
     [State] private bool _busy;
@@ -391,6 +393,13 @@
     private long _workspaceVersion;
     private long _overviewVersion;
     private bool _unmounted;
+    private CancellationTokenSource _loads = new();
+    internal Task PendingLoads { get; private set; } = Task.CompletedTask;
+
+    private void TrackLoad(Task read)
+    {
+        PendingLoads = PendingLoads.IsCompleted ? read : Task.WhenAll(PendingLoads, read);
+    }
     [State] private ReferenceMaterializationStatusPayload? _matStatus;
     [State] private IReadOnlyList<ReferenceMaterializationChapterProgressPayload> _chapterProgressItems = Array.Empty<ReferenceMaterializationChapterProgressPayload>();
     [State] private int _chapterProgressPage = 1;
@@ -420,7 +429,8 @@
     {
         base.OnMount();
         _unmounted = false;
-        _subs.Add(App.ActiveNovelIdCell.Subscribe(id => { OnActiveAnchorChanged(); _ = LoadOverviewAsync(); }));
+        if (_loads.IsCancellationRequested) _loads = new();
+        _subs.Add(App.ActiveNovelIdCell.Subscribe(id => { OnActiveAnchorChanged(); TrackLoad(LoadOverviewAsync()); }));
         _subs.Add(App.ReferenceRefreshKeyCell.Subscribe(_ => RefreshAll()));
         _subs.Add(App.ActiveReferenceAnchorIdCell.Subscribe(_ => OnActiveAnchorChanged()));
         _subs.Add(App.Runtime.Events.Subscribe("corpus:materialization_progress", HandleMaterializationProgress));
@@ -432,6 +442,8 @@
     protected override void OnUnmount()
     {
         _unmounted = true;
+        _loads.Cancel();
+        _loads.Dispose();
         _workspaceVersion++;
         _splitCancellation?.Cancel();
         _storyCancellation?.Cancel();
@@ -475,7 +487,7 @@
             AdvancedNextCursor = null;
         });
 
-        if (ActiveTab == "workspace") _ = LoadWorkspaceDetailsAsync();
+        if (ActiveTab == "workspace") TrackLoad(LoadWorkspaceDetailsAsync());
         else if (ActiveTab == "browse") _ = LoadBrowseMaterialsAsync(resetPage: true);
     }
 
@@ -506,10 +518,10 @@
             }
         });
 
-        _ = LoadOverviewAsync();
+        TrackLoad(LoadOverviewAsync());
         if (active is not null && ev.AnchorId == active.AnchorId)
         {
-            if (ActiveTab == "workspace") _ = LoadWorkspaceDetailsAsync();
+            if (ActiveTab == "workspace") TrackLoad(LoadWorkspaceDetailsAsync());
             else if (ActiveTab == "browse") _ = LoadBrowseMaterialsAsync(resetPage: false);
         }
     }
@@ -517,8 +529,8 @@
     private void SwitchTab(string tab)
     {
         ActiveTab = tab;
-        if (tab == "overview") _ = LoadOverviewAsync();
-        else if (tab == "workspace") _ = LoadWorkspaceDetailsAsync();
+        if (tab == "overview") TrackLoad(LoadOverviewAsync());
+        else if (tab == "workspace") TrackLoad(LoadWorkspaceDetailsAsync());
         else if (tab == "browse") _ = LoadBrowseMaterialsAsync(resetPage: true);
     }
 
@@ -526,26 +538,29 @@
     {
         App.ActiveReferenceAnchorIdCell.Value = anchorId;
         ActiveTab = "workspace";
-        _ = LoadWorkspaceDetailsAsync();
+        TrackLoad(LoadWorkspaceDetailsAsync());
     }
 
     private void RefreshAll()
     {
-        _ = LoadOverviewAsync();
-        if (ActiveTab == "workspace") _ = LoadWorkspaceDetailsAsync();
+        TrackLoad(LoadOverviewAsync());
+        if (ActiveTab == "workspace") TrackLoad(LoadWorkspaceDetailsAsync());
         else if (ActiveTab == "browse") _ = LoadBrowseMaterialsAsync(resetPage: false);
     }
 
     private async Task LoadOverviewAsync()
     {
+        if (_unmounted) return;
+        var token = _loads.Token;
         var novelId = _currentNovelId;
         var app = App;
         var version = ++_overviewVersion;
         bool Current() => !_unmounted && version == _overviewVersion && novelId == _currentNovelId;
         try
         {
-            var anchors = await app.Runtime.ReferenceAnchors.GetAnchorsAsync(novelId, CancellationToken.None);
-            var totals = await app.Runtime.ReferenceCorpusAnalysis.GetAssetTotalsAsync(new GetReferenceCorpusAssetTotalsPayload(novelId), CancellationToken.None);
+            var anchors = await app.Runtime.ReferenceAnchors.GetAnchorsAsync(novelId, token);
+            if (!Current()) return;
+            var totals = await app.Runtime.ReferenceCorpusAnalysis.GetAssetTotalsAsync(new GetReferenceCorpusAssetTotalsPayload(novelId), token);
             app.PostUi(() =>
             {
                 if (!Current()) return;
@@ -561,6 +576,7 @@
                 AssetTotals = totals;
             });
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex) { app.PostUi(() => { if (Current()) ErrorMessage = ex.Message; }); }
     }
 
@@ -612,6 +628,8 @@
 
     private async Task LoadWorkspaceDetailsAsync()
     {
+        if (_unmounted) return;
+        var token = _loads.Token;
         var novelId = _currentNovelId;
         var anchor = ActiveAnchor;
         if (anchor is null) return;
@@ -622,8 +640,10 @@
         {
             var latestSplit = await App.Runtime.ReferenceMaterialization.GetLatestChapterSplitProfileAsync(
                 new GetLatestReferenceChapterSplitProfilePayload(novelId, anchor.AnchorId),
-                CancellationToken.None);
-            var resume = await App.Runtime.ChapterIndex.GetResumeInfoAsync(novelId, anchor.AnchorId, CancellationToken.None);
+                token);
+            if (!Current()) return;
+            var resume = await App.Runtime.ChapterIndex.GetResumeInfoAsync(novelId, anchor.AnchorId, token);
+            if (!Current()) return;
             var loaded = StoryProfile;
             if (latestSplit?.Status == ReferenceChapterSplitProfileStates.Confirmed &&
                 loaded?.SplitProfileId != latestSplit.SplitProfileId && _storyCancellation is null)
@@ -632,8 +652,9 @@
                 {
                     var profiles = App.Runtime.StoryProfiles;
                     loaded = await Task.Run(async () => await profiles.GetStoryProfileAsync(
-                        novelId, anchor.AnchorId, latestSplit.SplitProfileId, null, CancellationToken.None));
+                        novelId, anchor.AnchorId, latestSplit.SplitProfileId, null, token));
                 }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
                 catch (Exception ex)
                 {
                     loaded = null;
@@ -645,9 +666,10 @@
                     });
                 }
             }
+            if (!Current()) return;
             var status = await App.Runtime.ReferenceMaterialization.GetMaterializationStatusAsync(
                 new GetReferenceMaterializationStatusPayload(novelId, anchor.AnchorId),
-                CancellationToken.None);
+                token);
             App.PostUi(() =>
             {
                 if (!Current()) return;
@@ -681,6 +703,7 @@
                 });
             }
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex) { App.PostUi(() => { if (Current()) ErrorMessage = ex.Message; }); }
     }
 
@@ -781,6 +804,7 @@
     {
         var anchor = ActiveAnchor;
         if (_unmounted || anchor is null || Busy) return;
+        if (mode == ReferenceChapterSplitModes.Agent && ModelUnavailable) return;
         var novelId = _currentNovelId;
         var app = App;
         var runtime = app.Runtime;
@@ -808,7 +832,9 @@
         }
         catch (Exception ex)
         {
-            diagnostic = $"Chapter indexing failed ({mode}, {request.RequestId}, {ex.GetType().Name}).";
+            // 诊断只记录阶段和错误码，避免把书稿或模型响应带进剪贴板。
+            var code = ex is ReferenceMaterializationException failure ? failure.ErrorCode : ex.GetType().Name;
+            diagnostic = $"Chapter indexing failed ({mode}, {request.RequestId}, {code}).";
             DesktopLaunchLog.Write(diagnostic);
             error = ex switch
             {
@@ -833,7 +859,7 @@
                 SplitProgress = "";
                 Busy = false;
                 if (mode == ReferenceChapterSplitModes.Agent || cancelled)
-                    _ = LoadWorkspaceDetailsAsync();
+                    TrackLoad(LoadWorkspaceDetailsAsync());
                 if (cancelled || novelId != _currentNovelId || ActiveAnchor?.AnchorId != anchor.AnchorId) return;
                 if (error is not null) { SplitDiagnostic = diagnostic; ErrorMessage = error; return; }
                 if (preview is null) return;
@@ -850,7 +876,7 @@
     private async void BuildStory(PointerEvent e)
     {
         var anchor = ActiveAnchor;
-        if (_unmounted || Busy || anchor is null || SplitProfile is not { } profile || profile.AnchorId != anchor.AnchorId) return;
+        if (_unmounted || ModelUnavailable || anchor is null || SplitProfile is not { } profile || profile.AnchorId != anchor.AnchorId) return;
         var app = App;
         var novelId = _currentNovelId;
         var cancel = new CancellationTokenSource();
@@ -905,7 +931,7 @@
                 if (_unmounted) return;
                 Busy = false;
                 StoryProgress = "";
-                if (token.IsCancellationRequested && ActiveTab == "workspace") _ = LoadWorkspaceDetailsAsync();
+                if (token.IsCancellationRequested && ActiveTab == "workspace") TrackLoad(LoadWorkspaceDetailsAsync());
             });
         }
     }
@@ -913,7 +939,7 @@
     private async void ConfirmAndEnqueue(PointerEvent _)
     {
         var anchor = ActiveAnchor;
-        if (anchor is null || SplitProfile is not { } profile || profile.AnchorId != anchor.AnchorId || Busy) return;
+        if (anchor is null || SplitProfile is not { } profile || profile.AnchorId != anchor.AnchorId || ModelUnavailable) return;
         var novelId = _currentNovelId;
         var app = App;
         bool Current() => !_unmounted && novelId == _currentNovelId && anchor.AnchorId == ActiveAnchor?.AnchorId;

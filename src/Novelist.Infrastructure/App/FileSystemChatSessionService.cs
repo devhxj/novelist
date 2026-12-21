@@ -206,6 +206,8 @@ public sealed partial class FileSystemChatSessionService : IChatSessionService, 
     private readonly IAppSettingsService _settings;
     private readonly ILlmConfigurationService _llm;
     private readonly IChatCompletionClient _completion;
+    // 同一轮对话的嵌套代理、压缩和标题生成沿用调用方的版本，并行会话互不覆盖。
+    private readonly AsyncLocal<ModelVersion?> _turnVersion = new();
     private readonly IChatAgentRunner _agentRunner;
     private readonly IBridgeEventSink _events;
     private readonly IApprovalCoordinator? _approvals;
@@ -359,6 +361,9 @@ public sealed partial class FileSystemChatSessionService : IChatSessionService, 
 
         await EnsureNovelExistsAsync(normalized.NovelId, cancellationToken);
         var model = await GetConfiguredModelAsync(normalized.ProviderName, normalized.ModelId, cancellationToken);
+        _turnVersion.Value = await _completion.CaptureAsync(normalized.ProviderName, normalized.ModelId, cancellationToken);
+        if (normalized.AuthorWriting && !model.SupportsTools)
+            throw new InvalidOperationException("按作者包创作需要支持工具调用的模型。");
         if (normalized.AuthorWriting && (normalized.ChapterNumber is null || _chapterContent is null || _toolExecutor is null))
             throw new InvalidOperationException("请先打开要创作的章节。");
         var (guide, hasPackSelection) = await ResolveGuideAsync(normalized, cancellationToken);
@@ -736,6 +741,7 @@ public sealed partial class FileSystemChatSessionService : IChatSessionService, 
         ArgumentNullException.ThrowIfNull(input);
         var normalized = NormalizeCompressInput(input);
         await GetConfiguredModelAsync(normalized.ProviderName, normalized.ModelId, cancellationToken);
+        _turnVersion.Value = await _completion.CaptureAsync(normalized.ProviderName, normalized.ModelId, cancellationToken);
         using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var active = new ActiveChatOperation(linkedCancellation);
 
@@ -834,6 +840,7 @@ public sealed partial class FileSystemChatSessionService : IChatSessionService, 
         CancellationToken cancellationToken)
     {
         var normalized = NormalizeSubagentRunRequest(request);
+        _turnVersion.Value ??= await _completion.CaptureAsync(normalized.ProviderName, normalized.ModelId, cancellationToken);
         var model = await GetConfiguredModelAsync(
             normalized.ProviderName,
             normalized.ModelId,
@@ -1273,7 +1280,7 @@ public sealed partial class FileSystemChatSessionService : IChatSessionService, 
             .Append(new ChatCompletionMessage("user", CompressionPrompt))
             .ToArray();
         var summary = await _completion.GenerateTextAsync(
-            new ChatCompletionRequest(providerName, modelId, reasoningEffort, compressionMessages),
+            new ChatCompletionRequest(providerName, modelId, reasoningEffort, compressionMessages) { Version = _turnVersion.Value },
             cancellationToken);
         summary = summary.Trim();
         if (summary.Length == 0)
@@ -2465,7 +2472,7 @@ public sealed partial class FileSystemChatSessionService : IChatSessionService, 
                             "system",
                             "基于用户消息，生成一个不超过10个字的对话标题。只需输出标题文本，不要添加引号、标点或者额外解释。"),
                         new ChatCompletionMessage("user", input.Message)
-                    ]),
+                    ]) { Version = _turnVersion.Value },
                 titleTimeout.Token);
         }
         catch

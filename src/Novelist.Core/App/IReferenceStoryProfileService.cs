@@ -14,7 +14,10 @@ public interface IReferenceStoryProfileService
         CancellationToken cancellationToken);
 }
 
-public sealed record StoryAnalysisModel(string Provider, string Model, string Reasoning);
+public sealed record StoryAnalysisModel(string Provider, string Model, string Reasoning)
+{
+    public ModelVersion? Version { get; init; }
+}
 
 public interface IStoryHistory
 {

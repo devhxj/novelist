@@ -34,5 +34,6 @@ namespace Novelist.Infrastructure.App;
 internal sealed partial class FileSystemJsonContext : JsonSerializerContext;
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, WriteIndented = false)]
+[JsonSerializable(typeof(StandardChatCompletionClient.ModelProfile))]
 [JsonSerializable(typeof(System.Text.Json.Nodes.JsonObject), TypeInfoPropertyName = "JsonObject")]
 internal sealed partial class FileSystemCompactJsonContext : JsonSerializerContext;

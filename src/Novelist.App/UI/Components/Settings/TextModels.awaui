@@ -1,0 +1,376 @@
+@using System.Globalization
+@using ArcIcons = AwA.Arc.ArcIcons
+@using AwAUI.Shadcn
+@using Novelist.App.UI.Components.Common
+@using Novelist.App.UI.State
+@using Novelist.Contracts.App
+@using Novelist.Core.App
+
+<div class="flex flex-col gap-1.5 shrink-0 px-5 pt-4 pb-3">
+    <div class="flex items-center justify-between gap-2">
+        <span class="text-base font-semibold text-foreground">文本模型</span>
+        <div class="flex items-center gap-1">
+            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="Busy" OnClick="@(_ => Refresh())">
+                <IconView Document="ArcIcons.RefreshCw" Size="13" />
+            </Button>
+            <Button Size="ButtonSize.Sm" Disabled="@(Busy || !Loaded)" OnClick="@(_ => AddProvider())">
+                <IconView Document="ArcIcons.Plus" Size="14" Class="mr-1" />
+                <span>添加供应商</span>
+            </Button>
+        </div>
+    </div>
+    <span class="text-xs text-muted-foreground">保存后，在写作助手或「语料 → 制作」选择模型。</span>
+    @if (Error.Length > 0)
+    {
+        <ErrorCallout Title="文本模型" Message="@Error" OnClose="@(() => Error = "")" />
+    }
+</div>
+<div @key="ListVersion" class="flex-1 min-h-0 novelist-scroll flex flex-col gap-3 px-5 pb-3">
+    @foreach (var p in Providers)
+    {
+        var key = p.Key;
+        var count = p.BuiltinModels.Count + p.CustomModels.Count;
+        <div @key="key" class="flex flex-col shrink-0 gap-2 rounded-xl border border-border bg-card p-3 text-xs text-foreground">
+            <div class="flex items-center gap-2">
+                <IconView Document="ArcIcons.Layers" Size="16" Class="text-primary" />
+                @if (EditingName == key && p.Source == "custom")
+                {
+                    <AwAUI.Shadcn.Input Class="flex-1" Disabled="@Busy" Placeholder="供应商名称" Value="@p.Name" ValueChanged="@(v => Rename(key, v))" />
+                    <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Ghost" OnClick="@(_ => EditingName = "")">完成</Button>
+                }
+                else
+                {
+                    <span class="text-sm font-semibold flex-1 truncate">@p.Name</span>
+                }
+                <span class="text-muted-foreground">@(p.Enabled ? "已启用" : "已停用")</span>
+                <AwAUI.Shadcn.Switch Class="provider-toggle" Checked="@p.Enabled" Disabled="@Busy" CheckedChanged="@(v => Enable(key, v))" />
+                <div class="novelist-btn-ghost p-1" aria-label="供应商选项" @onclick="@(_ => Menu = Menu == key ? "" : key)">
+                    <IconView Document="ArcIcons.Ellipsis" Size="16" />
+                </div>
+            </div>
+            @if (Menu == key)
+            {
+                <div class="flex items-center gap-2 flex-wrap rounded-lg bg-muted p-2">
+                    <span>温度</span>
+                    <AwAUI.Shadcn.Input Class="w-20" Value="@Temperatures[key]" ValueChanged="@(v => Temperature(key, v))" />
+                    @if (p.Key == "deepseek")
+                    {
+                        <span class="flex-1 truncate text-muted-foreground">@Preview(p, search: true)</span>
+                    }
+                    @if (p.Source == "custom")
+                    {
+                        <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Outline" OnClick="@(_ => EditingName = key)">重命名</Button>
+                        <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Ghost" Disabled="Busy" OnClick="@(_ => Remove(p))">删除供应商</Button>
+                    }
+                </div>
+            }
+            <div class="flex flex-col gap-1.5">
+                <div class="flex items-center gap-2">
+                    <span>Base URL</span>
+                    @if (!p.Enabled && string.IsNullOrWhiteSpace(p.BaseUrl))
+                    {
+                        <span class="text-muted-foreground">填写地址后即可启用</span>
+                    }
+                </div>
+                <AwAUI.Shadcn.Input Value="@p.BaseUrl" Disabled="@Busy" Placeholder="@Example(p.EndpointType)" ValueChanged="@(v => Address(key, v))" />
+            </div>
+            <div class="flex flex-col gap-1.5">
+                <div class="flex items-center gap-3">
+                    <span>API 格式</span>
+                    <span class="flex-1 text-right text-muted-foreground truncate">@Preview(p)</span>
+                </div>
+                <div class="flex items-center justify-between rounded-md border border-border bg-background px-3 py-2 cursor-pointer gap-2" @onclick="@(_ => FormatsFor = FormatsFor == key ? "" : key)">
+                    <span class="text-sm truncate">@FormatName(p.EndpointType)</span>
+                    <IconView Document="ArcIcons.ChevronDown" Size="14" Class="text-muted-foreground" />
+                </div>
+                @if (FormatsFor == key)
+                {
+                    <div class="rounded-lg border border-border p-1 flex flex-col gap-0.5 bg-card">
+                        @foreach (var format in Formats)
+                        {
+                            <div @key="format.Id" class="novelist-option flex items-center gap-2 rounded-md px-2 py-2 cursor-pointer" @onclick="@(_ => ChangeFormat(key, format.Id))">
+                                <span class="flex-1 truncate">@format.Name</span>
+                                @if (p.EndpointType == format.Id)
+                                {
+                                    <IconView Document="ArcIcons.Check" Size="14" Class="text-primary" />
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+            <div class="flex flex-col gap-1.5">
+                <span>API Key</span>
+                <div class="flex items-center gap-2">
+                    <AwAUI.Shadcn.Input Class="flex-1" Disabled="@Busy" InputType="@(VisibleKey == key ? "text" : "password")" Placeholder="输入 API Key" Value="@p.ApiKey" ValueChanged="@(v => Secret(key, v))" />
+                    <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Ghost" OnClick="@(_ => VisibleKey = VisibleKey == key ? "" : key)">@(VisibleKey == key ? "隐藏" : "显示")</Button>
+                </div>
+            </div>
+            <div class="flex items-center gap-1">
+                <span class="flex-1 font-medium">模型列表 · @count</span>
+                <Button Size="ButtonSize.Xs" Disabled="Busy" Variant="ButtonVariant.Ghost" OnClick="@(_ => Discover(p))">拉取模型</Button>
+                <Button Size="ButtonSize.Xs" Disabled="Busy" Variant="ButtonVariant.Outline" OnClick="@(_ => Edit(key, null))">＋ 添加模型</Button>
+            </div>
+            @if (count == 0)
+            {
+                <span class="rounded-lg border border-border text-muted-foreground p-3">还没有模型。添加或拉取模型并保存后，即可在写作助手和语料中选择。</span>
+            }
+            else
+            {
+                <div class="novelist-scroll flex flex-col gap-1" style="max-height: 196px;">
+                    @foreach (var m in p.BuiltinModels.Concat(p.CustomModels))
+                    {
+                        <div @key="m.Id" class="shrink-0 flex items-center gap-2 rounded-md px-2 py-1.5 bg-background">
+                            <div class="flex-1 min-w-0 flex flex-col gap-0.5">
+                                <span class="font-medium truncate">@m.Name</span>
+                                @if (m.Name != m.Id)
+                                {
+                                    <span class="truncate text-muted-foreground">@m.Id</span>
+                                }
+                            </div>
+                            <Button Size="ButtonSize.Xs" Disabled="Busy" Variant="ButtonVariant.Ghost" OnClick="@(_ => Test(p, m.Id))">测试连接</Button>
+                            <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Ghost" Disabled="Busy" OnClick="@(_ => Edit(key, m))">编辑</Button>
+                            @if (!p.BuiltinModels.Contains(m))
+                            {
+                                <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Ghost" Disabled="Busy" OnClick="@(_ => RemoveModel(key, m.Id))">移除</Button>
+                            }
+                            else
+                            {
+                                <span class="text-muted-foreground">内置</span>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    }
+</div>
+<div class="shrink-0 flex items-center justify-between border-t border-border px-5 py-3">
+    <span class="text-xs text-muted-foreground">@(Dirty ? "有未保存的更改" : "停用供应商会保留配置")</span>
+    <Button Size="ButtonSize.Sm" Disabled="@(Busy || !Loaded || !Dirty)" OnClick="@(_ => Save())">保存配置</Button>
+</div>
+@if (Editing is { } owner)
+{
+    <ModelEditor Provider="@owner" Model="@EditedModel" OnCancel="@(() => Editing = null)" OnSave="@ApplyModel" />
+}
+
+@code {
+    private AppState App => Use<AppState>();
+    private static readonly (string Id, string Name)[] Formats =
+    [
+        ("anthropic", "Anthropic Messages (/messages)"),
+        ("chat", "Chat Completions (/chat/completions)"),
+        ("responses", "Responses (/responses)"),
+        ("interactions", "Google Interactions (/interactions)"),
+        ("gemini", "Google generateContent (/models/{model}:streamGenerateContent)")
+    ];
+    [State] private List<ProviderViewPayload> _providers = [];
+    [State] private Dictionary<string, string> _temperatures = new();
+    [State] private string _editingName = "";
+    [State] private string _visibleKey = "";
+    [State] private string _formatsFor = "";
+    [State] private string _menu = "";
+    [State] private string _error = "";
+    [State] private bool _busy;
+    [State] private bool _dirty;
+    [State] private ProviderViewPayload? _editing;
+    [State] private ModelInfoPayload? _editedModel;
+    private readonly CancellationTokenSource _life = new();
+    private IDisposable? _tabs;
+    [State] private bool _loaded;
+    [State] private int _listVersion;
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        _tabs = App.SettingsTabCell.Subscribe(tab =>
+        {
+            VisibleKey = FormatsFor = Menu = "";
+            Editing = null;
+            if (tab == "llm" && !Loaded) Load();
+        }, fireImmediately: true);
+    }
+
+    protected override void OnUnmount()
+    {
+        _tabs?.Dispose();
+        _life.Cancel();
+        _life.Dispose();
+        base.OnUnmount();
+    }
+
+    private static string Preview(ProviderViewPayload provider, bool search = false)
+    {
+        if (string.IsNullOrWhiteSpace(provider.BaseUrl)) return "";
+        try
+        {
+            if (search) return "联网搜索  " + LlmEndpoint.BuildSearchUrl(provider.BaseUrl, provider.EndpointType).AbsoluteUri;
+            var uri = LlmEndpoint.BuildEndpointUrl(provider.BaseUrl, provider.EndpointType, "{model}", stream: true);
+            return uri.AbsoluteUri.Replace("%7Bmodel%7D", "{model}", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or UriFormatException)
+        {
+            return "请检查 Base URL";
+        }
+    }
+
+    private static string FormatName(string type) => Formats.First(f => f.Id == type).Name;
+    private static string Example(string type) => type switch
+    {
+        "anthropic" => "https://api.anthropic.com",
+        "gemini" or "interactions" => "https://generativelanguage.googleapis.com/v1beta",
+        _ => "https://api.example.com/v1"
+    };
+
+    private void Update(string key, Func<ProviderViewPayload, ProviderViewPayload> change)
+    {
+        if (Busy || !Loaded) return;
+        Providers = Providers.Select(p => p.Key == key ? change(p) : p).ToList();
+        Dirty = true;
+    }
+
+    private void Rename(string key, string value) => Update(key, p => p with { Name = value });
+    private void Address(string key, string value) => Update(key, p => p with { BaseUrl = value });
+    private void Secret(string key, string value) => Update(key, p => p with { ApiKey = value });
+    private void Enable(string key, bool enabled) => Update(key, p => p with { Enabled = enabled });
+    private void ChangeFormat(string key, string type)
+    {
+        Update(key, p => p with { EndpointType = type });
+        FormatsFor = "";
+    }
+
+    private void Temperature(string key, string value)
+    {
+        if (Busy) return;
+        Temperatures = new Dictionary<string, string>(Temperatures) { [key] = value };
+        Dirty = true;
+    }
+
+    private void AddProvider()
+    {
+        if (!Loaded || Busy) return;
+        var key = $"custom-{Guid.NewGuid():N}";
+        var name = Providers.Any(p => p.Name == "新供应商") ? $"新供应商 {Providers.Count}" : "新供应商";
+        Temperatures = new Dictionary<string, string>(Temperatures) { [key] = "0.7" };
+        Providers = [new(key, name, "", "chat", "", "", "", "", 0.7, "custom", [], []), .. Providers];
+        ListVersion++;
+        EditingName = key;
+        Menu = FormatsFor = VisibleKey = "";
+        Dirty = true;
+    }
+
+    private void Remove(ProviderViewPayload provider)
+    {
+        App.RequestConfirm("删除供应商", $"移除「{provider.Name}」及其模型？保存配置后生效。", () =>
+        {
+            Providers = Providers.Where(p => p.Key != provider.Key).ToList();
+            Dirty = true;
+            return Task.CompletedTask;
+        });
+    }
+
+    private void Edit(string key, ModelInfoPayload? model)
+    {
+        VisibleKey = FormatsFor = Menu = "";
+        EditedModel = model;
+        Editing = Providers.Single(p => p.Key == key);
+    }
+
+    private void ApplyModel(ModelInfoPayload model)
+    {
+        if (Editing is not { } provider) return;
+        var previous = EditedModel?.Id;
+        if (provider.BuiltinModels.Any(m => m.Id == previous))
+            Update(provider.Key, p => p with { BuiltinModels = p.BuiltinModels.Select(m => m.Id == previous ? model : m).ToArray() });
+        else
+            Update(provider.Key, p => p with { CustomModels = previous == null
+                ? [.. p.CustomModels, model] : p.CustomModels.Select(m => m.Id == previous ? model : m).ToArray() });
+        Editing = null;
+        App.Toasts.Info("模型已加入草稿，点击「保存配置」后生效");
+    }
+
+    private void RemoveModel(string key, string id) =>
+        Update(key, p => p with { CustomModels = p.CustomModels.Where(m => m.Id != id).ToArray() });
+
+    private void Refresh()
+    {
+        if (!Dirty) { Load(); return; }
+        App.RequestConfirm("重新加载", "放弃尚未保存的供应商和模型更改？", () => { Load(); return Task.CompletedTask; });
+    }
+
+    private void Load() => Run(async token =>
+    {
+        var config = await App.Runtime.Llm.GetConfigAsync(token);
+        return () =>
+        {
+            Temperatures = config.Providers.ToDictionary(p => p.Key, p => p.Temperature.ToString("G", CultureInfo.InvariantCulture));
+            Providers = config.Providers.ToList();
+            Loaded = true;
+            Dirty = false;
+            EditingName = VisibleKey = FormatsFor = Menu = "";
+        };
+    });
+
+    private void Discover(ProviderViewPayload p) => Run(async token =>
+    {
+        var models = await App.Runtime.Llm.DiscoverModelsAsync(p.BaseUrl, p.ApiKey, p.EndpointType, token);
+        var ids = p.BuiltinModels.Concat(p.CustomModels).Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
+        var added = models.Where(m => ids.Add(m.Id)).ToArray();
+        return () =>
+        {
+            if (added.Length > 0) Update(p.Key, current => current with { CustomModels = [.. current.CustomModels, .. added] });
+            App.Toasts.Info($"已拉取 {models.Count} 个模型，新增 {added.Length} 个");
+        };
+    });
+
+    private void Test(ProviderViewPayload p, string id) => Run(async token =>
+    {
+        await App.Runtime.Llm.TestConnectionAsync(new(p.Key, p.BaseUrl, p.EndpointType, "", p.ApiKey, id), token);
+        return () => App.Toasts.Success($"{p.Name} 连接正常", id);
+    });
+
+    private void Save() => Run(async token =>
+    {
+        var app = App;
+        var providers = Providers.Select(p =>
+        {
+            if (string.IsNullOrWhiteSpace(p.Name) || (p.Enabled && string.IsNullOrWhiteSpace(p.BaseUrl)))
+                throw new ArgumentException("请填写供应商名称和 Base URL。");
+            if (!double.TryParse(Temperatures[p.Key], NumberStyles.Float, CultureInfo.InvariantCulture, out var t)
+                || !double.IsFinite(t) || t < 0 || t > 2) throw new ArgumentException($"请将 {p.Name} 的温度设为 0 到 2。");
+            return p with { Temperature = t };
+        }).ToArray();
+        await app.Runtime.Llm.SaveConfigAsync(new(providers), token);
+        app.NotifyLlmModelsChanged();
+        return () =>
+        {
+            Dirty = false;
+            VisibleKey = EditingName = FormatsFor = Menu = "";
+            app.Toasts.Success("文本模型配置已保存");
+        };
+    });
+
+    private async void Run(Func<CancellationToken, Task<Action>> work)
+    {
+        if (Busy) return;
+        var app = App;
+        var token = _life.Token;
+        Busy = true;
+        Error = "";
+        try
+        {
+            var finish = await work(token);
+            app.PostUi(() =>
+            {
+                if (token.IsCancellationRequested) return;
+                Busy = false;
+                finish();
+            });
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            app.PostUi(() => { if (!token.IsCancellationRequested) { Busy = false; Error = ex.Message; } });
+        }
+    }
+}

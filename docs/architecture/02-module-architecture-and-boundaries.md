@@ -16,6 +16,16 @@
 
 Core 引用 Contracts。Agent 和 Infrastructure 分别依赖 Core 与 Contracts，通过接口协作。App 引用其余四个项目。桌面端直接调用服务并订阅 [InProcessAppEventBus](../../src/Novelist.App/Desktop/InProcessAppEventBus.cs)。Core 仍有兼容分发器和序列化测试，新增桌面功能不需要增加桥接方法。
 
+## 文本模型与请求地址
+
+[ModelSelection](../../src/Novelist.App/UI/State/ModelSelection.cs) 读取已启用且配置完整的模型，按已保存的 `SelectedModelKey` 定位选择。仅在第一个 `/` 处分隔供应商和模型 ID。选择落盘后才允许启动拆章，所选模型不可用时由用户重新选择。
+
+[配置服务](../../src/Novelist.Infrastructure/App/FileSystemLlmConfigurationService.cs) 加密保存供应商、地址、协议、模型和能力。首次使用只预设 DeepSeek。已保存的卡片缺少 Base URL 时保持停用，保留密钥和模型。每次读取都解析当前数据目录并核对完整密文，内容相同才复用只读配置。[LlmEndpoint](../../src/Novelist.Core/App/LlmEndpoint.cs) 统一构造界面预览、模型列表、测试连接、聊天、风格提取和搜索的请求地址。协议由用户选择，域名不参与判断。
+
+[模型客户端](../../src/Novelist.Infrastructure/App/StandardChatCompletionClient.cs) 统一校验配置和非流式回复。对话、拆章、画像和作者包在任务开始时记录模型配置版本。按供应商键将请求起点错开至少 2 秒，等待结束后再次核对该模型的配置和凭据，变化时停止发送。详见[版本与复用](04-data-contracts-and-engineering-standards.md#文本模型版本)。
+
+[流式读取](../../src/Novelist.Infrastructure/App/StandardChatCompletionClient.Stream.cs) 对 [Chat Completions](../../src/Novelist.Infrastructure/App/StandardChatCompletionClient.Chat.cs)、[Responses](../../src/Novelist.Infrastructure/App/StandardChatCompletionClient.Responses.cs) 和 [其余三种协议](../../src/Novelist.Infrastructure/App/NativeStream.cs) 统一检查完成事件和工具参数。每次等待读取完整 SSE 行的时限为 120 秒，处理已收到的事件不占用这段时间。正文增量即时显示，整批工具调用通过校验后交给宿主审批和执行。签名只在本轮工具历史中传递。[检测工具](../../src/Novelist.Infrastructure/App/StandardChatCompletionClient.Probe.cs) 使用独立的合成对话，不接入工作区工具。
+
 ## 对话与审稿
 
 1. [ChatPanel](../../src/Novelist.App/UI/Components/Chat/ChatPanel.awaui) 发起对话。[FileSystemChatSessionService](../../src/Novelist.Infrastructure/App/FileSystemChatSessionService.cs) 组织当前作品、会话和章节上下文，提供主代理或子任务对应的工具集合。
@@ -33,7 +43,7 @@ Core 引用 Contracts。Agent 和 Infrastructure 分别依赖 Core 与 Contracts
 |---|---|
 | 分段 | [ReferenceChapterIndexAnalyzer](../../src/Novelist.Agent/ReferenceChapterIndexAnalyzer.cs) 先计算全文区间。每段至多 384 个非空行，按 16,000 个 UTF-16 代码单元的行首预算分段。每行预览至多 80 个代码单元，前后各补至多 3 行。超过 512 段时在调用模型前提示按卷导入。 |
 | 内部执行 | 每个区间有独立 Harness 会话，最多 5 轮，每轮输出上限 8,192 tokens，提供方设置可进一步限制。`read_lines` 可读取全书连续 1 至 32 行，单次至多 4,096 个字符。`submit_headings` 只接受本段内严格递增的标题行号。 |
-| 恢复 | [ChapterIndexStore](../../src/Novelist.Infrastructure/App/SqliteReferenceMaterializationService.Checkpoints.cs) 对同一本书的内部任务互斥。按来源、模型、推理配置和算法版本复用校验通过的分段。模型运行期间不持有 SQLite 写事务。中断保留已完成段，强制重跑清除分段进度。 |
+| 恢复 | [ChapterIndexStore](../../src/Novelist.Infrastructure/App/SqliteReferenceMaterializationService.Checkpoints.cs) 对同一本书的内部任务互斥。按来源、模型配置摘要、推理强度和算法版本复用校验通过的分段。模型运行期间不持有 SQLite 写事务。中断保留已完成段，强制重跑清除分段进度。 |
 | 外部执行 | 经作者单独确认后，[AgyChapterAgent](../../src/Novelist.Infrastructure/App/AgyChapterAgent.cs) 在独立临时目录中启动本机 CLI，按段通过标准输入传入带行号的预览，要求沙箱并限制命令、文件、网页与 MCP 工具。每段 CLI 限时 120 秒，宿主限时 135 秒。取消时尝试结束进程树。外部路径不复用内部检查点。 |
 | 校验和提交 | 宿主按原文还原标题、正文区间与哈希，检查越界、重复、空章和来源变化。全书校验成功后在同一事务写入预览和边界并清理内部检查点。确认时再次检查原文。 |
 

@@ -13,7 +13,6 @@ namespace Novelist.Infrastructure.App;
 [JsonSerializable(typeof(LegacyDataMigrationService.WritingLogDocument), TypeInfoPropertyName = "LegacyWritingLog")]
 [JsonSerializable(typeof(LegacyDataMigrationService.MigrationManifest), TypeInfoPropertyName = "LegacyMigrationManifest")]
 [JsonSerializable(typeof(LegacyDataMigrationService.LegacyLlmConfigDocument), TypeInfoPropertyName = "LegacyLlmConfig")]
-[JsonSerializable(typeof(LegacyDataMigrationService.UserLlmConfigDocument), TypeInfoPropertyName = "LegacyUserLlmConfig")]
 internal partial class LegacyJsonContext : JsonSerializerContext
 {
 }

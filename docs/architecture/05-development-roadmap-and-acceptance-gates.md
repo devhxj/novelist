@@ -19,6 +19,7 @@
 
 | 改动范围 | 重点回归 |
 |---|---|
+| 文本模型 | [配置与协议测试](../../tests/Novelist.IntegrationTests/LlmConfigurationServiceTests.cs) 检查跨实例更新、地址预览、五种协议、工具回传和配置变更。[流式请求测试](../../tests/Novelist.IntegrationTests/StandardChatCompletionClientTokenLimitTests.cs) 检查输出限制、静默超时、取消与慢速消费。 |
 | 主对话与子代理 | [ChatSessionServiceTests](../../tests/Novelist.IntegrationTests/ChatSessionServiceTests.cs) 检查多工具顺序、轮次上限、取消、会话隔离、子任务事件和审稿交接。[ApprovalCoordinatorTests](../../tests/Novelist.Tests/ApprovalCoordinatorTests.cs) 检查过期审批与并发请求。 |
 | 全书拆章 | [代理测试](../../tests/Novelist.IntegrationTests/ReferenceBookTests.Agent.cs) 覆盖跨段混合标题、单章、目录、非法行号、取消、同书互斥、配置失效和续跑。[存储测试](../../tests/Novelist.IntegrationTests/ReferenceBookTests.cs) 验证来源变化及两种旧库结构的备份、回滚和重试。 |
 | 人物与作者画像 | [画像测试](../../tests/Novelist.IntegrationTests/ReferenceBookTests.Story.cs) 检查原文证据、截止章、作品隔离和同署名对照。[记忆测试](../../tests/Novelist.IntegrationTests/ReferenceBookTests.Memory.cs) 检查改名、审查排除、历史回查和事件承接。[界面测试](../../tests/Novelist.IntegrationTests/Wave2CorpusPipelineIntegrationTests.cs) 通过无头渲染核对人物、事件和作者页。 |

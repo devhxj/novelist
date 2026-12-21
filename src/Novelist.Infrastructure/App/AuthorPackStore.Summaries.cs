@@ -77,7 +77,7 @@ internal sealed partial class AuthorPackStore
         {
             "author-book-v1", pack.NovelId.ToString(System.Globalization.CultureInfo.InvariantCulture), pack.Author,
             source.AnchorId.ToString(System.Globalization.CultureInfo.InvariantCulture), source.SplitProfileId,
-            source.SourceHash, source.Generation, model.Provider, model.Model, model.Reasoning
+            source.SourceHash, source.Generation, model.Provider, model.Model, model.Reasoning, model.Version?.Profile ?? ""
         }, SqliteJson.TypeInfo<string[]>()));
     }
 

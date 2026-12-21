@@ -51,15 +51,16 @@ public sealed class Wave0RegressionTests : IDisposable
 
         // W0-01 / W0-02: 配置含中文展示名的服务商并验证 GetModelsAsync + LlmModelKey.Split
         var llmConfig = await runtime.Llm.GetConfigAsync(CancellationToken.None);
-        var zhipu = Assert.Single(llmConfig.Providers, p => p.Key == "zhipu");
-        var updatedProviders = llmConfig.Providers
-            .Select(p => p.Key == "zhipu" ? p with { ApiKey = "test-zhipu-key" } : p)
-            .ToList();
+        Assert.Equal("deepseek", Assert.Single(llmConfig.Providers).Key);
+        var updatedProviders = llmConfig.Providers.Append(new ProviderViewPayload(
+            "zhipu", "智谱", "https://offline.invalid/v1", "chat", "", "test-zhipu-key", "", "", 0.7, "custom", [],
+            [new("glm", "测试模型", 32000, 4096, false, [], false)])).ToList();
         await runtime.Llm.SaveConfigAsync(new LlmConfigViewPayload(updatedProviders), CancellationToken.None);
 
         var models = await runtime.Llm.GetModelsAsync(CancellationToken.None);
         var zhipuModel = Assert.Single(models.Where(m => m.Key.StartsWith("zhipu/", StringComparison.Ordinal)).Take(1));
         var (providerKey, modelId) = LlmModelKey.Split(zhipuModel);
+        Assert.Equal("智谱", zhipuModel.ProviderName);
         Assert.Equal("zhipu", providerKey);
         Assert.False(string.IsNullOrWhiteSpace(modelId));
         Assert.DoesNotContain("/", modelId);

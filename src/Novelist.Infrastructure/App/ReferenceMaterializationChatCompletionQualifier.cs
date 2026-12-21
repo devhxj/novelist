@@ -10,29 +10,18 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
 {
     public const string SchemaVersion = "reference-materialization-qualifier-v2";
 
-    // 每次请求的候选数：车载越小，系统提示词与推理预热的重复开销越大
-    //（1,267 个候选在 5/车 下需要 254 次调用）。25/车 在 32K 输出预算内
-    //（约 25 × 400 token 决策 JSON），调用次数降为 1/5。
+    // 评分时合并候选，减少重复发送提示词的次数。
     public const int MaxCandidatesPerRequest = 25;
     private const string QualificationToolName = "submit_materialization_qualification";
     private const string ExtractionToolName = "submit_chapter_materials";
     private const int MaxOutputChars = 128 * 1024;
-    // 思考模型的推理 token 与工具调用 JSON 共享 MaxOutputTokens（40,960 token）输出预算，
-    // 一次响应装不下整章的全部材料（会被 finish_reason=length 截断，DeepSeek Responses
-    // 端点回 incomplete reason=length）。因此对输出按素材类型分趟：每趟通读全章、只收集
-    // 计划内类型的一批素材，趟间类型互斥（代码强制过滤越界类型）。
-    // 单趟条数按全局预算均摊：MaxExtractedMaterialsPerChapter（40）/ 兜底趟数（4）= 10。
-    // 压批次不只是省 token：网关会在约 2 分钟处掐断长生成（实测 The response ended
-    // prematurely），单趟产出越少越早收尾，越不容易撞上一条救不回的掐流。代价是计划只给
-    // 2 趟时装不满全局 40 条——实测每趟产出约 5 条，上限是保险而不是配额。
-    // 对外可见：续跑按它递推每次请求的预算，回归用例也按它推导重试阶梯。
+    // 按素材类型分批提取。中断后可缩小单次请求的条数，合并结果仍受本批上限约束。
     public const int MaxMaterialsPerRequest = 10;
-    // 条数封顶不等于长度封顶（10×1200 字仍是 12K 字符的生成量），所以再压一份摘录总量：
-    // 超出预算的弱素材按"强者优先"取前缀丢弃，生成时长随输出体量线性增长。
+    // 合并后按强度顺序取前缀，条数和摘录总长度任一超限即停止。
     private const int MaxExcerptCharsPerRequest = 6_000;
     public const int MaxExtractedMaterialsPerChapter = 40;
     private const int MaxExtractionExcerptChars = 1_200;
-    // 思考模型在 high/max 推理力度下的推理 token 计入输出预算，8192 会被纯推理耗尽导致无声结束。
+    // 部分模型的推理与工具参数共享输出预算，实际请求还受模型上限约束。
     private const int MaxOutputTokens = 40_960;
     private const int MaxCandidateTextChars = 1_200;
     private const int MaxSourceNodeTextChars = 1_200;
@@ -99,11 +88,7 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
         return new ReferenceMaterializationQualificationResult(decisions);
     }
 
-    /// <summary>
-    /// 准入的退路与提取趟一致：整批被掐时把候选对半拆开分别判定。
-    /// 拆的是"批量大小"，不是候选内容——每条候选的正文与溯源节点完整保留，
-    /// 判定标准与输出 schema 都不变，因此质量不动，只是判定请求变多。
-    /// </summary>
+    // 整批评分遇到传输中断时，将候选分成两组重试，保留每条候选的正文和来源节点。
     private async ValueTask<IReadOnlyList<ReferenceMaterializationCandidateQualification>> QualifyWithBatchFallbackAsync(
         ReferenceMaterializationQualificationRequest input,
         IReadOnlyList<ReferenceMaterializationQualificationCandidate> candidates,
@@ -173,10 +158,7 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
 
     private const string PlanningToolName = "plan_chapter_extraction";
 
-    // 计划阶段：一次小输出请求让模型决定"分几趟、每趟收集哪些类型的素材"。
-    // 划分的是输出（素材种类），不是输入（章节文本）——每趟都会通读全章，
-    // 只是戴不同的镜头。类型划分经代码校验（6 种类型恰好各属一趟），
-    // 不合格重问一次，仍不合格按固定分组兜底，计划永不失败。
+    // 各批都读取整章，六类素材分别归入一批。连续两次分组无效时使用默认分组，调用失败仍上抛。
     public async ValueTask<IReadOnlyList<ReferenceChapterExtractionRound>> PlanChapterExtractionAsync(
         ReferenceChapterExtractionRequest input,
         CancellationToken cancellationToken)
@@ -237,7 +219,6 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
 
             if (attempt >= 2)
             {
-                // 两次计划都不合格：固定分组兜底，提取不因此失败。
                 return BuildFallbackRounds();
             }
         }
@@ -380,7 +361,6 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
 
     private static IReadOnlyList<ReferenceChapterExtractionRound> BuildFallbackRounds()
     {
-        // 固定分组兜底：按"同一种眼光"分组，覆盖全部六种类型。
         return
         [
             new ReferenceChapterExtractionRound(
@@ -398,20 +378,12 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
         ];
     }
 
-    // 趟请求的中断重试：掐流有两种表现——流在传输层就被切断（HttpClient 抛 ResponseEnded），
-    // 或流"正常"收尾但工具实参只写到一半（JSON 必然解析失败）。两者都是间歇性传输故障，
-    // 换一次请求大概率救回，因此按递增退避重试若干次；供应商侧拒绝（限流/突发保护）不带
-    // 这些签名，仍立即失败——重试会延长冷却窗口。
-    // 退避基准第 n 次重试等 n×该值；测试把它调小，否则回归用例要真的等几十秒。
+    // 仅对识别出的传输中断重试，等待时间随次数线性递增。
     internal static TimeSpan RoundRetryBackoff { get; set; } = TimeSpan.FromSeconds(10);
     internal static int MaxRoundAttempts { get; set; } = 3;
 
-    // 重试之上还需要一条"让每次生成更小"的退路。掐流是单次请求的生成时长撞上网关的
-    // 墙钟上限：原样重试是同一个请求，必然在同一处再被掐。
-    // 因此退路改在输出侧——整章输入原样保留（上下文不动，质量不动），
-    // 只是每次请求少收几条，收完再续，直到模型说没有了。见 ExtractRoundWithContinuation。
+    // 单批续跑和候选拆分都设边界，避免连续中断时反复请求。
     internal static int MaxContinuationRequests { get; set; } = 6;
-    // 准入批量同理：整批被掐时把候选对半拆开分别判定（25 → 13/12 → …）。
     internal static int MinCandidatesForBatchSplit { get; set; } = 4;
 
     private ValueTask<IReadOnlyList<ReferenceChapterExtractedMaterial>> ExtractRoundWithTransportRetryAsync(
@@ -424,10 +396,7 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
             token => ExtractRoundBatchAsync(input, round, excludedExcerpts, materialLimit, token),
             cancellationToken);
 
-    /// <summary>
-    /// 传输层中断的统一重试：三个模型调用点（规划、分趟提取、准入）共用，
-    /// 任何一处被掐流都按同样的退避重试，而不是只有分趟提取扛得住。
-    /// </summary>
+    // 规划、分批提取与候选评分共用同一套重试策略。
     private async ValueTask<T> WithTransportInterruptionRetryAsync<T>(
         Func<CancellationToken, ValueTask<T>> operation,
         CancellationToken cancellationToken)
@@ -443,8 +412,6 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
             {
                 if (attempt >= MaxRoundAttempts)
                 {
-                    // 重试后仍被掐断说明不是一次性抖动。把"试过了"写进消息，
-                    // 否则作者会把系统性掐流当成偶发故障，反复点重试。
                     throw new ReferenceMaterializationException(
                         exception.ErrorCode,
                         $"{exception.Message}（已自动重试 {attempt - 1} 次仍被中断：连接在模型生成完成前被切断，"
@@ -459,18 +426,12 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
 
     private static bool IsInterruption(ReferenceMaterializationException exception)
     {
-        // 已分类好的中断码优先；否则看原始异常类型（InnerException）——HttpIOException
-        // （.NET 的 ResponseEnded）与 JSON 截断都是传输层中断。类型判断比字符串匹配可靠，
-        // .NET 或供应商改文案不会让重试静默失效；消息签名兜底覆盖被包成其它类型的情形。
+        // 优先检查错误码和原始异常。缺少类型信息时再匹配传输层消息。
         return exception.ErrorCode == ReferenceMaterializationErrorCodes.LlmRequestInterrupted ||
             exception.InnerException is IOException or HttpRequestException or JsonException ||
             IsTransportInterruption(exception.InnerException ?? exception);
     }
 
-    /// <summary>
-    /// 原始传输层异常的掐流判定：连接被切断（HttpIOException/ResponseEnded）、
-    /// 流被静默断开（看门狗超时），或响应体只写到一半。
-    /// </summary>
     private static bool IsTransportInterruption(Exception exception)
     {
         return exception is IOException or HttpRequestException ||
@@ -479,7 +440,6 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
             exception.Message.Contains("没有任何数据", StringComparison.Ordinal);
     }
 
-    // 执行一趟：整章输入原样发出；被掐断时靠"每次少收一点 + 续跑"把这一趟收满。
     public async ValueTask<ReferenceChapterExtractionResult> ExtractChapterRoundAsync(
         ReferenceChapterExtractionRequest input,
         ReferenceChapterExtractionRound round,
@@ -491,14 +451,8 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
         return new ReferenceChapterExtractionResult(result.Materials, Math.Max(1, result.CallCount));
     }
 
-    /// <summary>
-    /// 一趟提取的推进方式：
-    /// 健康路径一次请求就是一趟（行为与不做续跑时完全相同，不额外花钱）；
-    /// 整章输入原样发出（上下文不切），每次请求只收一批，收完把已收摘录作为
-    /// already_collected 回传再续下一批，直到模型给不满预算或到达单趟上限。
-    /// 掐流时把每次请求的条数减半再续——生成变短，但镜头（material_types/focus）
-    /// 与单趟上限都不变，因此覆盖与选样标准不动，质量不降。
-    /// </summary>
+    // 一批通常只请求一次。重试后仍中断时，将条数减半，带上已收集的摘录继续请求。
+    // 续跑保留整章输入和原定素材类型，达到输出预算或请求次数上限即结束。
     private async ValueTask<(IReadOnlyList<ReferenceChapterExtractedMaterial> Materials, int CallCount)> ExtractRoundWithContinuationAsync(
         ReferenceChapterExtractionRequest input,
         ReferenceChapterExtractionRound round,
@@ -525,14 +479,12 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
                 !cancellationToken.IsCancellationRequested &&
                 perRequestLimit > 1)
             {
-                // 依然被掐：这次生成还是太多，减半后再续（输入与镜头都不变）。
                 perRequestLimit = Math.Max(1, perRequestLimit / 2);
                 continue;
             }
 
             if (batch.Count == 0)
             {
-                // 模型认为整章里这几类已经没有更值得收的了：正常收尾。
                 break;
             }
 
@@ -546,8 +498,6 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
                 }
             }
 
-            // 健康路径：一次请求就是一趟，与不做续跑时完全一致，不额外发请求。
-            // 只有被掐小预算之后才靠续跑把这一趟收满。
             if (perRequestLimit == MaxMaterialsPerRequest)
             {
                 break;
@@ -555,7 +505,6 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
 
             if (batch.Count < perRequestLimit)
             {
-                // 小预算也没给满：整章里这几类确实没有了。
                 break;
             }
         }
@@ -646,12 +595,7 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
         return taken;
     }
 
-    // 供应商的突发保护按"流量增长"判定：材料化分趟把每章放大成多次大请求，
-    // 全局 2 秒启动间隔仍会触发冷却窗口（DeepSeek/Ark 风控：System protection
-    // triggered by request burst），且冷却期内重试会延长窗口。无人值守的批处理
-    // 用节奏换稳定：相邻材料化请求保持间隔；交互聊天不受影响。
-    // 间隔自适应（AIMD，保守向）：连续成功逐步收缩（×0.8、下限 10 秒），
-    // 任何供应商失败立即回到 MinRequestGap 保守档；外部取消不调整。
+    // 材料化另设请求间隔。每次成功后缩短 20%，最低 10 秒，失败后恢复初始值。
     internal static TimeSpan MinRequestGap { get; set; } = TimeSpan.FromSeconds(30);
     private static readonly object PaceGate = new();
     // 惰性初始化：首次使用时取当时的 MinRequestGap（运行期可被调小，如测试），
@@ -681,8 +625,6 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
             _lastRequestCompletedAt = DateTimeOffset.UtcNow;
             if (!succeeded)
             {
-                // 供应商失败（含限流）：回到保守档。run 已失败，用户冷却后重试时
-                // 从安全间隔重新起步，而不是带着已收缩的激进间隔撞回冷却窗口。
                 _adaptiveRequestGap = MinRequestGap;
                 return;
             }
@@ -694,9 +636,7 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
         }
     }
 
-    // 流式消费共用于打分与提取：正文/思考增量一律忽略，结果只认工具调用实参。
-    // 单个请求设总时限：材料化无人值守，活着但极慢的流（如 max 推理力度下
-    // 65K 输出预算的长生成）不允许无限占用批次；超时报错由用户重试，而不是整夜挂在 running。
+    // 只消费工具调用。另设总时限，避免持续输出的慢流长期占用批次。
     internal static TimeSpan RequestDeadline { get; set; } = TimeSpan.FromMinutes(20);
 
     private async ValueTask<ChatToolCall> ReceiveRequiredToolCallAsync(
@@ -1199,9 +1139,7 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
         var spans = new Dictionary<string, ReferenceMaterializationQualificationSpan>(StringComparer.Ordinal);
         foreach (var spanElement in spansElement.EnumerateArray())
         {
-            // 与标签同理（290f45f）：证据区间是描述性元数据，模型偶尔会写错偏移或带上未知节点。
-            // 丢这一条好过让整章材料化失败——而丢弃是安全的，因为候选文本由候选自身记录的
-            // 节点证据拼出（晋升读 reference_material_candidate_nodes），这些 span 只用于复核展示。
+            // 证据区间仅用于复核展示。候选正文来自已存节点，保留每个节点的首个有效区间。
             if (!TryReadSpan(spanElement, nodes, out var span) || spans.ContainsKey(span.NodeId))
             {
                 continue;
@@ -1210,8 +1148,7 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
             spans[span.NodeId] = span;
         }
 
-        // 覆盖补齐：模型漏给或写坏的节点，回落到该节点自身的完整区间（构造候选时就已校验过），
-        // 这样"被采纳的候选一定带可引用证据"，同时不会因为一个偏移写错就废掉整章。
+        // 缺失或无效的区间回退到已校验过的节点全文。
         foreach (var node in candidate.SourceNodes)
         {
             if (spans.ContainsKey(node.NodeId) || string.IsNullOrEmpty(node.Text))
@@ -1226,7 +1163,7 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
             .Where(node => spans.ContainsKey(node.NodeId))
             .Select(node => spans[node.NodeId])
             .ToArray();
-        // 候选节点全为空文本是唯一救不回来的形态：没有任何区间可以回落到。
+        // 所有来源节点都为空时，没有可供复核的区间。
         if (ordered.Length == 0)
         {
             throw InvalidOutput("Material qualification response has invalid source span evidence.");
@@ -1235,8 +1172,7 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
         return ordered;
     }
 
-    // 单个 span 的可救性判定：对象形状、节点归属、偏移范围任意一项不成立就丢这一条。
-    // 不校验多余字段：多写一个 note 之类的字段不值得废掉整章。
+    // 只检查节点归属和偏移范围，忽略额外字段。
     private static bool TryReadSpan(
         JsonElement element,
         IReadOnlyDictionary<string, ReferenceMaterializationQualificationSourceNode> nodes,
@@ -1344,8 +1280,7 @@ public sealed class ReferenceMaterializationChatCompletionQualifier : IReference
         }
         catch (JsonException exception)
         {
-            // 绝大多数不是模型跑偏而是生成在提交工具调用前被掐断：实参只写了一半。
-            // JsonException 保留为 InnerException，趟路径按中断类故障重试。
+            // 保留原始异常，供调用方识别参数截断并按中断策略重试。
             throw InvalidOutput("Chapter extraction tool arguments were cut off before the tool call completed.", exception);
         }
     }

@@ -185,6 +185,28 @@ public sealed class WebToolServiceTests
         Assert.Equal("https://docs.deepseek.com/web-search", source.Url);
     }
 
+    [Theory]
+    [InlineData("chat", "/team", "/team/anthropic/v1/messages")]
+    [InlineData("anthropic", "/team/v1", "/team/v1/messages")]
+    public async Task SearchUsesOnlyEnabledGateway(string format, string prefix, string path)
+    {
+        const string origin = "https://gateway.invalid:9443";
+        var provider = DeepSeekProvider("gateway-key") with { BaseUrl = origin + prefix, EndpointType = format };
+        var handler = new RecordingHttpMessageHandler(_ => new(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"content":[{"type":"text","text":"ok"}]}""")
+        });
+        using var http = new HttpClient(handler);
+        using var disabled = new DeepSeekWebSearchService(new FixedLlmConfigurationService(provider with { Enabled = false }), http);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => disabled.SearchAsync("test", default).AsTask());
+        Assert.Empty(handler.Requests);
+        using var search = new DeepSeekWebSearchService(new FixedLlmConfigurationService(provider), http);
+        await search.SearchAsync("test", default);
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(origin + path, request.RequestUri!.AbsoluteUri);
+        Assert.Equal("gateway-key", Assert.Single(request.Headers.GetValues("x-api-key")));
+    }
+
     [Fact]
     public async Task DeepSeekWebSearchRequiresDeepSeekConfigurationAndRedactsProviderErrors()
     {

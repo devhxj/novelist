@@ -1,0 +1,66 @@
+@using ArcIcons = AwA.Arc.ArcIcons
+@using AwAUI.Shadcn
+@using Novelist.App.UI.State
+@using Novelist.Contracts.App
+
+<div class="fixed inset-0 flex items-center justify-center p-5" style="background: rgba(0, 0, 0, 0.42); z-index: 65;">
+    <div class="w-full max-w-lg rounded-xl border border-border bg-card p-5 flex flex-col gap-3" style="max-height: 100%;">
+        <div class="flex items-center justify-between">
+            <span class="font-semibold text-base text-foreground">选择模型</span>
+            <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" Disabled="@Models.Busy" OnClick="@(_ => Models.OpenCell.Value = false)">取消</Button>
+        </div>
+        <span class="text-xs text-muted-foreground">写作助手和语料共用此选择。拆章、画像和作者包需要支持工具调用的模型。</span>
+        @if (Models.Items.Count > 6)
+        {
+            <AwAUI.Shadcn.Input Placeholder="搜索供应商、模型名称或 ID" Value="@Query" ValueChanged="@(v => Query = v)" />
+        }
+        <div class="novelist-scroll min-h-0 flex flex-col gap-1" style="max-height: 320px;">
+            @foreach (var model in Matches)
+            {
+                var active = Models.Current?.Key == model.Key;
+                <div @key="model.Key" class="@(active ? "bg-accent text-primary rounded-lg p-2 flex items-center gap-2 shrink-0 cursor-pointer" : "novelist-option rounded-lg p-2 flex items-center gap-2 shrink-0 cursor-pointer")"
+                     @onclick="@(_ => Pick(model.Key))">
+                    <div class="flex-1 min-w-0 flex flex-col gap-1">
+                        <span class="text-sm font-medium truncate">@model.ModelName</span>
+                        <span class="text-xs text-muted-foreground truncate">@model.ProviderName · @(LlmModelKey.Split(model).ModelId)</span>
+                    </div>
+                    @if (!model.SupportsTools)
+                    {
+                        <span class="text-xs text-muted-foreground">仅对话</span>
+                    }
+                    @if (active)
+                    {
+                        <IconView Document="ArcIcons.Check" Size="16" Class="text-primary" />
+                    }
+                </div>
+            }
+            @if (!Matches.Any())
+            {
+                <span class="text-muted-foreground text-xs py-3">未找到匹配的模型</span>
+            }
+        </div>
+        <div class="flex items-center justify-between gap-2">
+            <Button Size="ButtonSize.Sm" Variant="ButtonVariant.Outline" Disabled="@Models.Busy" OnClick="@(_ => Models.Configure())">管理供应商</Button>
+            <span class="text-xs text-muted-foreground">@(Models.Busy ? "请稍候…" : "点击模型即可保存选择")</span>
+        </div>
+    </div>
+</div>
+
+@code {
+    private ModelSelection Models => Use<AppState>().Models;
+    [State] private string _query = "";
+
+    private IEnumerable<AvailableModelPayload> Matches
+    {
+        get
+        {
+            var query = Query.Trim();
+            return query.Length == 0 ? Models.Items : Models.Items.Where(m =>
+                m.ProviderName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                m.ModelName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                m.Key.Contains(query, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    private void Pick(string key) => _ = Models.SelectAsync(key);
+}

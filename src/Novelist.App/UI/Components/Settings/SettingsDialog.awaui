@@ -1,4 +1,3 @@
-@using System.Globalization
 @using ArcIcons = AwA.Arc.ArcIcons
 @using AwAUI.Shadcn
 @using Novelist.App.UI.Components.Common
@@ -24,14 +23,17 @@
             <div class="flex-1 min-h-0 flex overflow-hidden">
                 <!-- 左侧设置导航 -->
                 <div class="w-40 shrink-0 border-r border-border bg-sidebar p-2 flex flex-col gap-1">
-                    <div class="@NavBtnClass("general")" @onclick="@(_ => SelectTab("general"))">通用与数据</div>
+                    <div class="@NavBtnClass("general")" @onclick="@(_ => SelectTab("general"))">通用设置</div>
                     <div class="@NavBtnClass("appearance")" @onclick="@(_ => SelectTab("appearance"))">外观主题</div>
-                    <div class="@NavBtnClass("llm")" @onclick="@(_ => SelectTab("llm"))">大模型服务商</div>
+                    <div class="@NavBtnClass("llm")" @onclick="@(_ => SelectTab("llm"))">文本模型</div>
                     <div class="@NavBtnClass("embedding")" @onclick="@(_ => SelectTab("embedding"))">向量检索</div>
                 </div>
 
                 <!-- 右侧设置表单 -->
-                <div class="flex-1 min-w-0 min-h-0 novelist-scroll p-6 flex flex-col gap-4">
+                <div class="flex-1 min-w-0 min-h-0 flex flex-col" style="@(ActiveTab == "llm" ? "" : "display: none;")">
+                    <TextModels />
+                </div>
+                <div class="flex-1 min-w-0 min-h-0 novelist-scroll p-6 flex flex-col gap-4" style="@(ActiveTab == "llm" ? "display: none;" : "")">
                     @if (!string.IsNullOrWhiteSpace(ErrorMessage))
                     {
                         <ErrorCallout Title="设置操作失败" Message="@ErrorMessage" OnClose="@(() => ErrorMessage = string.Empty)" />
@@ -39,7 +41,7 @@
 
                     @if (ActiveTab == "general")
                     {
-                        <span class="text-base font-semibold text-foreground">通用与数据</span>
+                        <span class="text-base font-semibold text-foreground">通用设置</span>
                         <div class="flex flex-col gap-2">
                             <span class="text-sm font-medium text-foreground">创作数据目录</span>
                             <div class="flex gap-2">
@@ -116,146 +118,6 @@
                             </div>
                         </div>
                     }
-                    else if (ActiveTab == "llm")
-                    {
-                        <div class="flex items-center justify-between gap-2">
-                            <span class="text-base font-semibold text-foreground">大模型服务商</span>
-                            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" OnClick="@(_ => ShowAddProvider = !ShowAddProvider)">
-                                @(ShowAddProvider ? "收起新增" : "新增服务商")
-                            </Button>
-                        </div>
-
-                        @if (ShowAddProvider)
-                        {
-                            <div class="rounded-lg border border-primary bg-background p-3.5 flex flex-col gap-2">
-                                <span class="text-xs font-semibold text-foreground">新增自定义服务商</span>
-                                <div class="grid grid-cols-2 gap-2">
-                                    <AwAUI.Shadcn.Input Placeholder="标识 Key（如 local-ollama）" Value="@NewProviderKey" ValueChanged="@(v => NewProviderKey = v)" />
-                                    <AwAUI.Shadcn.Input Placeholder="显示名称（如 本地 Ollama）" Value="@NewProviderName" ValueChanged="@(v => NewProviderName = v)" />
-                                </div>
-                                <AwAUI.Shadcn.Input Placeholder="Base URL（如 https://api.openai.com/v1）" Value="@NewProviderBaseUrl" ValueChanged="@(v => NewProviderBaseUrl = v)" />
-                                <AwAUI.Shadcn.Input Placeholder="API Key（本地服务可留空）" Value="@NewProviderApiKey" ValueChanged="@(v => NewProviderApiKey = v)" />
-                                <div class="flex items-center justify-between gap-2">
-                                    <div class="flex items-center gap-1.5">
-                                        <span class="text-xs text-muted-foreground">接口模式：</span>
-                                        <Button Variant="@(NewProviderEndpointType != "responses" ? ButtonVariant.Secondary : ButtonVariant.Outline)" Size="ButtonSize.Xs" OnClick="@(_ => NewProviderEndpointType = "chat_completions")">Chat Completions</Button>
-                                        <Button Variant="@(NewProviderEndpointType == "responses" ? ButtonVariant.Secondary : ButtonVariant.Outline)" Size="ButtonSize.Xs" OnClick="@(_ => NewProviderEndpointType = "responses")">Responses</Button>
-                                    </div>
-                                    <div class="flex items-center gap-1.5">
-                                        <span class="text-xs text-muted-foreground">温度：</span>
-                                        <AwAUI.Shadcn.Input Class="w-20" Placeholder="0.7" Value="@NewProviderTemperature" ValueChanged="@(v => NewProviderTemperature = v)" />
-                                    </div>
-                                </div>
-                                <div class="flex justify-end gap-2">
-                                    <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" OnClick="@(_ => ShowAddProvider = false)">取消</Button>
-                                    <Button Size="ButtonSize.Xs" Disabled="@(string.IsNullOrWhiteSpace(NewProviderKey) || string.IsNullOrWhiteSpace(NewProviderBaseUrl))" OnClick="AddCustomProvider">添加到列表</Button>
-                                </div>
-                            </div>
-                        }
-
-                        @foreach (var p in Providers)
-                        {
-                            var providerKey = p.Key;
-                            var isExpanded = ExpandedProviderKey == providerKey;
-                            var isCustomProvider = string.Equals(p.Source, "custom", StringComparison.OrdinalIgnoreCase);
-
-                            <div @key="@($"provider-{providerKey}")" class="rounded-lg border border-border bg-background p-3.5 flex flex-col gap-2">
-                                <div class="flex items-center justify-between gap-2">
-                                    <div class="flex items-center gap-2 min-w-0">
-                                        <span class="text-xs font-semibold text-foreground truncate">@p.Name (@p.Key)</span>
-                                        @if (isCustomProvider)
-                                        {
-                                            <span class="px-1.5 py-0.5 rounded bg-muted text-muted-foreground" style="font-size: 10px;">自定义</span>
-                                        }
-                                    </div>
-                                    <div class="flex items-center gap-2 shrink-0">
-                                        <span class="text-xs text-muted-foreground">模型：@(p.BuiltinModels.Count + p.CustomModels.Count)</span>
-                                        <div class="text-xs text-primary cursor-pointer" @onclick="@(_ => ToggleExpandProvider(providerKey))">
-                                            @(isExpanded ? "收起模型" : "管理模型")
-                                        </div>
-                                        @if (isCustomProvider)
-                                        {
-                                            <div class="novelist-btn-ghost p-1 text-destructive" @onclick="@(_ => ConfirmRemoveProvider(p))">
-                                                <IconView Document="ArcIcons.Trash2" Size="12" />
-                                            </div>
-                                        }
-                                    </div>
-                                </div>
-
-                                <AwAUI.Shadcn.Input Placeholder="Base URL" Value="@p.BaseUrl" ValueChanged="@(v => UpdateProviderUrl(providerKey, v))" />
-                                <AwAUI.Shadcn.Input Placeholder="API Key" Value="@p.ApiKey" ValueChanged="@(v => UpdateProviderKey(providerKey, v))" />
-
-                                <div class="flex items-center justify-between gap-2 flex-wrap">
-                                    <div class="flex items-center gap-1.5">
-                                        <span class="text-xs text-muted-foreground">接口：</span>
-                                        <Button Variant="@(p.EndpointType != "responses" ? ButtonVariant.Secondary : ButtonVariant.Outline)" Size="ButtonSize.Xs" OnClick="@(_ => UpdateProviderEndpointType(providerKey, "chat_completions"))">Chat</Button>
-                                        <Button Variant="@(p.EndpointType == "responses" ? ButtonVariant.Secondary : ButtonVariant.Outline)" Size="ButtonSize.Xs" OnClick="@(_ => UpdateProviderEndpointType(providerKey, "responses"))">Responses</Button>
-                                    </div>
-                                    <div class="flex items-center gap-1.5">
-                                        <span class="text-xs text-muted-foreground">温度：</span>
-                                        <AwAUI.Shadcn.Input
-                                            Class="w-20"
-                                            Placeholder="0.7"
-                                            Value="@GetTemperatureDraft(providerKey, p.Temperature)"
-                                            ValueChanged="@(v => UpdateProviderTemperature(providerKey, v))" />
-                                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="Busy" OnClick="@(_ => DiscoverModels(p))">拉取模型</Button>
-                                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="Busy" OnClick="@(_ => TestProvider(p))">测试连接</Button>
-                                    </div>
-                                </div>
-
-                                @if (isExpanded)
-                                {
-                                    <div class="border-t border-border pt-2.5 mt-1 flex flex-col gap-2">
-                                        @if (p.BuiltinModels.Count > 0)
-                                        {
-                                            <div class="flex flex-col gap-1">
-                                                <span class="text-muted-foreground" style="font-size: 11px;">内置模型 (@p.BuiltinModels.Count)</span>
-                                                <div class="flex flex-wrap gap-1">
-                                                    @foreach (var bm in p.BuiltinModels)
-                                                    {
-                                                        <span @key="@($"bm-{providerKey}-{bm.Id}")" class="px-2 py-0.5 rounded bg-muted text-foreground" style="font-size: 11px;">@bm.Name (@bm.Id)</span>
-                                                    }
-                                                </div>
-                                            </div>
-                                        }
-
-                                        <div class="flex flex-col gap-1">
-                                            <span class="text-muted-foreground" style="font-size: 11px;">自定义 / 拉取模型 (@p.CustomModels.Count)</span>
-                                            @if (p.CustomModels.Count == 0)
-                                            {
-                                                <span class="text-xs text-muted-foreground">暂无自定义模型，可点击「拉取模型」或在下方手动添加。</span>
-                                            }
-                                            else
-                                            {
-                                                <div class="flex flex-col gap-1">
-                                                    @foreach (var cm in p.CustomModels)
-                                                    {
-                                                        var modelId = cm.Id;
-                                                        <div @key="@($"cm-{providerKey}-{modelId}")" class="flex items-center justify-between px-2 py-1 rounded bg-muted text-xs">
-                                                            <span class="text-foreground truncate">@cm.Name (@cm.Id)</span>
-                                                            <div class="novelist-btn-ghost p-0.5 text-destructive cursor-pointer" @onclick="@(_ => RemoveCustomModel(providerKey, modelId))">
-                                                                <IconView Document="ArcIcons.X" Size="11" />
-                                                            </div>
-                                                        </div>
-                                                    }
-                                                </div>
-                                            }
-                                        </div>
-
-                                        <div class="flex items-center gap-2 pt-1">
-                                            <AwAUI.Shadcn.Input Class="flex-1" Placeholder="新增模型 ID（如 deepseek-chat）" Value="@NewCustomModelId" ValueChanged="@(v => NewCustomModelId = v)" />
-                                            <AwAUI.Shadcn.Input Class="w-36" Placeholder="显示名（可选）" Value="@NewCustomModelName" ValueChanged="@(v => NewCustomModelName = v)" />
-                                            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="@string.IsNullOrWhiteSpace(NewCustomModelId)" OnClick="@(_ => AddCustomModel(providerKey))">添加模型</Button>
-                                        </div>
-                                    </div>
-                                }
-                            </div>
-                        }
-
-                        <div class="flex justify-end">
-                            <Button Size="ButtonSize.Sm" Disabled="Busy" OnClick="SaveLlmConfig">保存所有模型配置</Button>
-                        </div>
-                    }
                     else if (ActiveTab == "embedding")
                     {
                         <div class="flex items-center justify-between gap-2">
@@ -319,7 +181,7 @@
 @code {
     private AppState App => Use<AppState>();
 
-    [State] private string _activeTab = "general";
+    private string ActiveTab => App.SettingsTabCell.Value;
     [State] private bool _busy;
     [State] private string _errorMessage = string.Empty;
 
@@ -329,19 +191,6 @@
     [State] private bool _updateEnabled;
     [State] private string _updateEndpoint = string.Empty;
     [State] private string _updateDismissedVersion = string.Empty;
-
-    [State] private List<ProviderViewPayload> _providers = [];
-    [State] private Dictionary<string, string> _temperatureDrafts = new(StringComparer.Ordinal);
-    [State] private string _expandedProviderKey = string.Empty;
-    [State] private bool _showAddProvider;
-    [State] private string _newProviderKey = string.Empty;
-    [State] private string _newProviderName = string.Empty;
-    [State] private string _newProviderBaseUrl = string.Empty;
-    [State] private string _newProviderApiKey = string.Empty;
-    [State] private string _newProviderEndpointType = "chat_completions";
-    [State] private string _newProviderTemperature = "0.7";
-    [State] private string _newCustomModelId = string.Empty;
-    [State] private string _newCustomModelName = string.Empty;
 
     [State] private SqliteVecStatusPayload? _sqliteVecStatus;
     [State] private string _embProviderKey = "openai";
@@ -402,12 +251,12 @@
         base.OnUnmount();
     }
 
-    internal void SelectTab(string tab) => ActiveTab = tab;
+    internal void SelectTab(string tab) => App.SettingsTabCell.Value = tab;
 
     private string NavBtnClass(string tab)
         => ActiveTab == tab
             ? "w-full px-3 py-2 rounded-md bg-sidebar-accent text-sidebar-primary font-medium text-sm text-left cursor-pointer"
-            : "w-full px-3 py-2 rounded-md text-muted-foreground hover:bg-sidebar-accent text-sm text-left cursor-pointer";
+            : "w-full px-3 py-2 rounded-md text-muted-foreground hover:bg-muted text-sm text-left cursor-pointer";
 
     private async Task LoadSettingsAsync()
     {
@@ -416,15 +265,8 @@
             var cfg = await App.Runtime.Initialization.GetAppConfigAsync(CancellationToken.None);
             var git = await App.Runtime.Phase15Settings.GetGitAuthorSettingsAsync(CancellationToken.None);
             var upd = await App.Runtime.Phase15Settings.GetUpdateCheckSettingsAsync(CancellationToken.None);
-            var llm = await App.Runtime.Llm.GetConfigAsync(CancellationToken.None);
             var emb = await App.Runtime.Embedding.GetConfigAsync(CancellationToken.None);
             var vec = await App.Runtime.Embedding.GetSqliteVecStatusAsync(CancellationToken.None);
-
-            var drafts = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var p in llm.Providers)
-            {
-                drafts[p.Key] = p.Temperature.ToString("0.##", CultureInfo.InvariantCulture);
-            }
 
             App.PostUi(() =>
             {
@@ -435,8 +277,6 @@
                 UpdateEndpoint = upd.EndpointUrl;
                 UpdateDismissedVersion = upd.DismissedVersion;
                 App.UpdateDismissedVersionCell.Value = upd.DismissedVersion;
-                Providers = llm.Providers.ToList();
-                TemperatureDrafts = drafts;
                 SqliteVecStatus = vec;
                 EmbProviderKey = emb.ProviderKey;
                 EmbProviderType = string.IsNullOrWhiteSpace(emb.ProviderType) ? "onnx" : emb.ProviderType;
@@ -597,207 +437,6 @@
                 else app.Toasts.Success("检索索引重建完成");
             });
         }
-    }
-
-    private string GetTemperatureDraft(string key, double fallback)
-        => TemperatureDrafts.TryGetValue(key, out var text)
-            ? text
-            : fallback.ToString("0.##", CultureInfo.InvariantCulture);
-
-    private void ToggleExpandProvider(string key)
-    {
-        ExpandedProviderKey = ExpandedProviderKey == key ? string.Empty : key;
-        NewCustomModelId = string.Empty;
-        NewCustomModelName = string.Empty;
-    }
-
-    private void UpdateProviderUrl(string key, string value)
-        => Providers = Providers.Select(p => p.Key == key ? p with { BaseUrl = value } : p).ToList();
-
-    private void UpdateProviderKey(string key, string value)
-        => Providers = Providers.Select(p => p.Key == key ? p with { ApiKey = value } : p).ToList();
-
-    private void UpdateProviderEndpointType(string key, string endpointType)
-        => Providers = Providers.Select(p => p.Key == key ? p with { EndpointType = endpointType } : p).ToList();
-
-    private void UpdateProviderTemperature(string key, string value)
-    {
-        var nextDrafts = new Dictionary<string, string>(TemperatureDrafts, StringComparer.Ordinal)
-        {
-            [key] = value
-        };
-        TemperatureDrafts = nextDrafts;
-
-        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed))
-        {
-            var clamped = Math.Clamp(parsed, 0.0, 2.0);
-            Providers = Providers.Select(p => p.Key == key ? p with { Temperature = clamped } : p).ToList();
-        }
-    }
-
-    private void AddCustomProvider(PointerEvent e)
-    {
-        var key = NewProviderKey.Trim().ToLowerInvariant();
-        var name = string.IsNullOrWhiteSpace(NewProviderName) ? key : NewProviderName.Trim();
-        var baseUrl = NewProviderBaseUrl.Trim();
-        if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(baseUrl))
-        {
-            ErrorMessage = "请填写自定义服务商的标识 Key 与 Base URL。";
-            return;
-        }
-
-        if (Providers.Any(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase)))
-        {
-            ErrorMessage = $"服务商标识「{key}」已存在，请更换。";
-            return;
-        }
-
-        var temp = double.TryParse(NewProviderTemperature, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedTemp)
-            ? Math.Clamp(parsedTemp, 0.0, 2.0)
-            : 0.7;
-
-        var created = new ProviderViewPayload(
-            Key: key,
-            Name: name,
-            BaseUrl: baseUrl,
-            EndpointType: NewProviderEndpointType,
-            ChatUrl: string.Empty,
-            ApiKey: NewProviderApiKey.Trim(),
-            PlatformUrl: string.Empty,
-            HelpText: string.Empty,
-            Temperature: temp,
-            Source: "custom",
-            BuiltinModels: Array.Empty<ModelInfoPayload>(),
-            CustomModels: Array.Empty<ModelInfoPayload>());
-
-        Providers = [.. Providers, created];
-        var nextDrafts = new Dictionary<string, string>(TemperatureDrafts, StringComparer.Ordinal)
-        {
-            [key] = temp.ToString("0.##", CultureInfo.InvariantCulture)
-        };
-        TemperatureDrafts = nextDrafts;
-        ExpandedProviderKey = key;
-        ShowAddProvider = false;
-        NewProviderKey = string.Empty;
-        NewProviderName = string.Empty;
-        NewProviderBaseUrl = string.Empty;
-        NewProviderApiKey = string.Empty;
-        NewProviderEndpointType = "chat_completions";
-        NewProviderTemperature = "0.7";
-        ErrorMessage = string.Empty;
-        App.Toasts.Info($"已添加服务商「{name}」，请点击「保存所有模型配置」生效");
-    }
-
-    private void ConfirmRemoveProvider(ProviderViewPayload provider)
-    {
-        App.RequestConfirm(
-            "删除自定义服务商",
-            $"确定要从配置列表中移除自定义服务商「{provider.Name} ({provider.Key})」吗？",
-            () =>
-            {
-                App.PostUi(() =>
-                {
-                    Providers = Providers.Where(p => p.Key != provider.Key).ToList();
-                    if (ExpandedProviderKey == provider.Key)
-                    {
-                        ExpandedProviderKey = string.Empty;
-                    }
-                    App.Toasts.Info($"已移除服务商「{provider.Name}」，保存后生效");
-                });
-                return Task.CompletedTask;
-            });
-    }
-
-    private void AddCustomModel(string providerKey)
-    {
-        var modelId = NewCustomModelId.Trim();
-        if (string.IsNullOrWhiteSpace(modelId))
-        {
-            return;
-        }
-
-        var modelName = string.IsNullOrWhiteSpace(NewCustomModelName) ? modelId : NewCustomModelName.Trim();
-        Providers = Providers.Select(p =>
-        {
-            if (p.Key != providerKey) return p;
-            if (p.CustomModels.Any(m => string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase)) ||
-                p.BuiltinModels.Any(m => string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase)))
-            {
-                return p;
-            }
-
-            var nextCustom = p.CustomModels.Append(new ModelInfoPayload(modelId, modelName, 128000, 8192, false, null, false)).ToArray();
-            return p with { CustomModels = nextCustom };
-        }).ToList();
-
-        NewCustomModelId = string.Empty;
-        NewCustomModelName = string.Empty;
-    }
-
-    private void RemoveCustomModel(string providerKey, string modelId)
-    {
-        Providers = Providers.Select(p =>
-        {
-            if (p.Key != providerKey) return p;
-            return p with { CustomModels = p.CustomModels.Where(m => m.Id != modelId).ToArray() };
-        }).ToList();
-    }
-
-    private async void DiscoverModels(ProviderViewPayload p)
-    {
-        if (Busy) return;
-        Busy = true;
-        ErrorMessage = string.Empty;
-        try
-        {
-            var discovered = await App.Runtime.Llm.DiscoverModelsAsync(p.BaseUrl, p.ApiKey, CancellationToken.None);
-            var existingIds = new HashSet<string>(
-                p.BuiltinModels.Select(m => m.Id).Concat(p.CustomModels.Select(m => m.Id)),
-                StringComparer.OrdinalIgnoreCase);
-            var added = discovered.Where(m => !string.IsNullOrWhiteSpace(m.Id) && existingIds.Add(m.Id)).ToArray();
-
-            App.PostUi(() =>
-            {
-                if (added.Length > 0)
-                {
-                    Providers = Providers.Select(item =>
-                        item.Key == p.Key
-                            ? item with { CustomModels = item.CustomModels.Concat(added).ToArray() }
-                            : item).ToList();
-                }
-
-                ExpandedProviderKey = p.Key;
-                App.Toasts.Success($"从 {p.Name} 拉取到 {discovered.Count} 个模型（新增 {added.Length} 个，记得保存配置）");
-            });
-        }
-        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
-        finally { App.PostUi(() => Busy = false); }
-    }
-
-    private async void TestProvider(ProviderViewPayload p)
-    {
-        Busy = true;
-        try
-        {
-            var modelId = p.BuiltinModels.FirstOrDefault()?.Id ?? p.CustomModels.FirstOrDefault()?.Id ?? string.Empty;
-            await App.Runtime.Llm.TestConnectionAsync(new TestConnectionPayload(p.Key, p.BaseUrl, p.EndpointType, p.ChatUrl, p.ApiKey, modelId), CancellationToken.None);
-            App.PostUi(() => App.Toasts.Success($"{p.Name} 连接测试成功"));
-        }
-        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
-        finally { App.PostUi(() => Busy = false); }
-    }
-
-    private async void SaveLlmConfig(PointerEvent e)
-    {
-        Busy = true;
-        try
-        {
-            await App.Runtime.Llm.SaveConfigAsync(new LlmConfigViewPayload(Providers), CancellationToken.None);
-            App.NotifyLlmModelsChanged();
-            App.PostUi(() => App.Toasts.Success("大模型配置已保存"));
-        }
-        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
-        finally { App.PostUi(() => Busy = false); }
     }
 
     private string SourceClass(bool local) => (EmbProviderType == "onnx") == local

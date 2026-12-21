@@ -349,6 +349,15 @@ public sealed class Wave2CorpusPipelineIntegrationTests : IDisposable
             new ReferenceMaterializationProgressEventPayload(0, anchor.AnchorId, "run-1", "completed", "l2_completed", 3, 3, 6, 0, 6, ActiveJobCount: 0),
             CancellationToken.None);
         Assert.Equal(0, appState.MaterializationActiveCountCell.Value);
+        // 进度广播还会触发总览和制作页的异步读取，等待实际任务结束后才能释放临时工作区。
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        while (!corpus.PendingLoads.IsCompleted && elapsed.Elapsed < TimeSpan.FromSeconds(15))
+        {
+            host.RunFrame();
+            Thread.Sleep(10);
+        }
+        Assert.True(corpus.PendingLoads.IsCompletedSuccessfully);
+        host.RunFrame();
 
         using var shot = host.CaptureSnapshot(1.0f);
         Assert.NotNull(shot);

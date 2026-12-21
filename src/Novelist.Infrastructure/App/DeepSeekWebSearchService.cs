@@ -10,8 +10,6 @@ namespace Novelist.Infrastructure.App;
 
 public sealed class DeepSeekWebSearchOptions
 {
-    public Uri Endpoint { get; init; } = new("https://api.deepseek.com/anthropic/v1/messages", UriKind.Absolute);
-
     public string DefaultModel { get; init; } = "deepseek-v4-flash";
 
     public string AnthropicVersion { get; init; } = "2023-06-01";
@@ -41,7 +39,7 @@ public sealed class DeepSeekWebSearchService : IWebSearchService, IDisposable
         DeepSeekWebSearchOptions? options = null)
     {
         _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
-        _httpClient = httpClient ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        _httpClient = httpClient ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
         _ownsHttpClient = httpClient is null;
         _options = options ?? new DeepSeekWebSearchOptions();
     }
@@ -76,7 +74,8 @@ public sealed class DeepSeekWebSearchService : IWebSearchService, IDisposable
             }
         };
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, _options.Endpoint)
+        var endpoint = LlmEndpoint.BuildSearchUrl(provider.BaseUrl, provider.EndpointType);
+        using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
             Content = new StringContent(AotJson.Serialize(payload), Encoding.UTF8, "application/json")
         };
@@ -89,7 +88,7 @@ public sealed class DeepSeekWebSearchService : IWebSearchService, IDisposable
 
         using var response = await SendAsync(request, timeout.Token);
         var body = await ReadContentLimitedAsync(response.Content, _options.MaxResponseBytes, timeout.Token);
-        if ((int)response.StatusCode >= 400)
+        if (!response.IsSuccessStatusCode)
         {
             throw new InvalidOperationException(FormatProviderError(response.StatusCode, body, provider.ApiKey));
         }
@@ -110,9 +109,9 @@ public sealed class DeepSeekWebSearchService : IWebSearchService, IDisposable
         var config = await _configuration.GetConfigAsync(cancellationToken);
         var provider = config.Providers.FirstOrDefault(item =>
             string.Equals(item.Key, "deepseek", StringComparison.Ordinal));
-        if (provider is null || string.IsNullOrWhiteSpace(provider.ApiKey))
+        if (provider is null || !provider.Enabled || string.IsNullOrWhiteSpace(provider.ApiKey))
         {
-            throw new InvalidOperationException("网络搜索未启用：请先在 LLM 设置中配置 DeepSeek");
+            throw new InvalidOperationException("网络搜索未启用，请先在「文本模型」中配置 DeepSeek");
         }
 
         return provider;

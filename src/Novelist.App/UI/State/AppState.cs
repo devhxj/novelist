@@ -124,6 +124,7 @@ public sealed class AppState
     public AppState(DesktopAppRuntime runtime, string? localSettingsDirectory = null)
     {
         _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
+        Models = new ModelSelection(this);
         ThemePrefPath = Path.Combine(
             localSettingsDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Novelist"),
             "ui-theme.json");
@@ -205,6 +206,7 @@ public sealed class AppState
     public AppSignal<PendingSearchHighlight?> PendingHighlightCell { get; } = new((PendingSearchHighlight?)null);
     public AppSignal<int> ChapterListRefreshVersionCell { get; } = new(0);
     public AppSignal<int> LlmModelsVersionCell { get; } = new(0);
+    internal ModelSelection Models { get; }
     public AppSignal<int> PlanVersionCell { get; } = new(0);
 
     public event Action<Guid, bool>? ToolApprovalResolved;
@@ -226,6 +228,7 @@ public sealed class AppState
 
     // 弹窗开关
     public AppSignal<bool> ShowSettingsCell { get; } = new(false);
+    internal AppSignal<string> SettingsTabCell { get; } = new("general");
     public AppSignal<bool> ShowHelpCell { get; } = new(false);
     public AppSignal<bool> ShowCreateNovelCell { get; } = new(false);
     public AppSignal<NovelPayload?> EditingNovelCell { get; } = new((NovelPayload?)null);

@@ -99,6 +99,9 @@ public sealed partial class FileSystemChatSessionService
         async ValueTask CheckInputsAsync(CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
+            if (_turnVersion.Value is { } expected &&
+                await _completion.CaptureAsync(context.ProviderName, context.ModelId, ct) != expected)
+                throw new InvalidOperationException("模型配置已变化，本次未写入。请核对后重新启动创作。");
             await _authorPacks!.EnsureCurrentAsync(novel, chapter, guide, ct);
             if (await AppDataDirectoryResolver.ResolveAsync(_options, ct) != directory ||
                 (await _chapterContent.GetChaptersAsync(novel, ct)).SingleOrDefault(c => c.ChapterNumber == chapter)?.Id != file.Id ||

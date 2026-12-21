@@ -16,7 +16,7 @@
                     <IconView Document="ArcIcons.X" Size="15" />
                 </div>
             </div>
-            <div class="flex-1 min-h-0 novelist-scroll px-6 py-5 flex flex-col gap-4">
+            <div class="flex-1 min-h-0 novelist-scroll px-6 py-4 flex flex-col gap-3">
                 <div class="flex flex-col gap-3 shrink-0">
                     <span class="text-base font-semibold text-foreground">开始写作</span>
                     @foreach (var step in Steps)
@@ -32,7 +32,7 @@
                         </div>
                     }
                 </div>
-                <div class="flex flex-col gap-2.5 pt-4 border-t border-border shrink-0">
+                <div class="flex flex-col gap-2.5 pt-3 border-t border-border shrink-0">
                     <span class="text-sm font-semibold text-foreground">常用快捷键</span>
                     <div class="help-key flex items-center justify-between gap-2">
                         <span class="text-sm text-muted-foreground">保存正文或本章细纲</span>
@@ -62,7 +62,7 @@
     private static readonly (string Number, string Title, string Body)[] Steps =
     [
         ("1", "创建作品", "在「书籍」中新建或导入小说。打开章节，点「Aa」调字号，点「专注」隐藏两侧面板。"),
-        ("2", "连接写作助手", "在「设置 → 大模型服务商」测试并保存模型，再到作品右侧选择模型。"),
+        ("2", "连接写作助手", "在「设置 → 文本模型」测试并保存配置，再选择已开启工具调用的模型。"),
         ("3", "制作作者包", "到「语料」添加参考书，确认拆章并建立画像。保存署名后即可制作作者包。"),
         ("4", "生成与审阅", "选好作者包，保存当前章后点「按作者包创作」。手动审批可在写入前核对差异。")
     ];

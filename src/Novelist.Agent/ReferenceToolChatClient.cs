@@ -1,25 +1,28 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using Novelist.Contracts.App;
 using Novelist.Core.App;
 
 namespace Novelist.Agent;
 
 /// <summary>将模型响应交给 Harness，每轮只接受一次已注册的工具调用。</summary>
 internal sealed class ReferenceToolChatClient(
-    IChatCompletionClient completion, string provider, string model, string reasoningEffort,
+    IChatCompletionClient completion, StoryAnalysisModel model,
     string task, int toolCount, Func<CancellationToken, ValueTask>? ensureCurrent = null,
     Action<long?>? recordUsage = null) : IChatClient
 {
     // 拆章、画像和写法归纳使用同一套模型键解析规则，模型名本身可以含斜杠。
     internal static async ValueTask<StoryAnalysisModel> SelectModelAsync(
-        IAppSettingsService settings, CancellationToken cancellationToken)
+        IAppSettingsService settings, IChatCompletionClient completion, CancellationToken cancellationToken)
     {
         var config = await settings.GetSettingsAsync(cancellationToken);
-        var parts = config.SelectedModelKey?.Split('/', 2, StringSplitOptions.TrimEntries);
-        if (parts is not [{ Length: > 0 }, { Length: > 0 }])
-            throw new InvalidOperationException("请先选择支持工具调用的模型。");
-        return new(parts[0].ToLowerInvariant(), parts[1], config.ReasoningEffort ?? "");
+        var (provider, model) = LlmModelKey.Split(config.SelectedModelKey);
+        if (string.IsNullOrWhiteSpace(provider) || string.IsNullOrWhiteSpace(model))
+            throw new ReferenceMaterializationException(ReferenceMaterializationErrorCodes.LlmNotConfigured,
+                "尚未选择文本模型。请在「语料 → 制作」选择支持工具调用的模型。");
+        var selected = new StoryAnalysisModel(provider.Trim().ToLowerInvariant(), model.Trim(), config.ReasoningEffort ?? "");
+        return selected with { Version = await completion.CaptureAsync(selected.Provider, selected.Model, cancellationToken) };
     }
 
     public object? GetService(Type serviceType, object? serviceKey = null) => null;
@@ -57,9 +60,9 @@ internal sealed class ReferenceToolChatClient(
             history.Add(new(message.Role.Value, message.Text, thinking, calls.Length == 0 ? null : calls));
         }
 
-        var request = new ChatCompletionRequest(provider, model, reasoningEffort, history, tools,
+        var request = new ChatCompletionRequest(model.Provider, model.Model, model.Reasoning, history, tools,
             MaxOutputTokens: options!.MaxOutputTokens, TemperatureOverride: 0, RequireToolCall: true,
-            AllowParallelToolCalls: false);
+            AllowParallelToolCalls: false) { Version = model.Version };
         ChatToolCall? call = null;
         long? tokens = null;
         var size = 0;

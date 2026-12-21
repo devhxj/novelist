@@ -47,6 +47,12 @@
 
 目录迁移先复制并保留来源，写入迁移清单。数据库结构变更需验证旧数据与关联。章节方案升级由 [ReferenceCorpusSchemaProvisioner](../../src/Novelist.Infrastructure/App/ReferenceCorpusSchemaProvisioner.cs) 在同一事务中备份方案表并移除过时列。保留方案 ID、来源、原文哈希、确认状态、章节边界及材料化关联，提交后记录清单。旧来源在 UI 中显示为「历史方案」。旧库的 `chapter_batch_size` 白名单通过备份和重建表移除，已有批大小原样保留。
 
+## 文本模型版本
+
+[模型配置](../../src/Novelist.Contracts/App/LlmPayloads.cs) 中的 `chat_url` 仅为兼容字段。请求地址由 `base_url`、`endpoint_type` 和需要时的模型 ID 构造。已保存的配置缺少 `supports_tools` 时按启用读取，界面添加和自动发现的新模型显式关闭工具。
+
+[ModelVersion](../../src/Novelist.Core/App/IChatCompletionClient.cs) 包含两份摘要。公开配置摘要覆盖供应商键、模型 ID、地址、协议、温度、上下文窗口、输出上限、工具、推理等级与能力、视觉能力。拆章进度、画像草稿和单书摘要的复用键包含该摘要及独立的推理强度。调整 [ModelProfile](../../src/Novelist.Infrastructure/App/StandardChatCompletionClient.cs) 序列化字段或顺序时需核对已有进度能否复用。密钥摘要只在运行中的任务内比较，不写入进度、日志或会话。
+
 ## 契约定义
 
 | 领域 | 修改时查阅 |
