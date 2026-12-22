@@ -1,29 +1,47 @@
 **中文** · [English](README_EN.md)
 
-<p align="center">
-  <img src="assets/logo-dark.svg#gh-dark-mode-only" alt="Novelist" />
-  <img src="assets/logo-light.svg#gh-light-mode-only" alt="Novelist" />
-</p>
-
-# Novelist
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg" />
+    <img src="assets/logo-light.svg" alt="Novelist" />
+  </picture>
+</h1>
 
 Novelist 是本地优先的长篇小说写作桌面应用。你可以在同一部作品里管理正文、细纲、人物关系和伏笔，让 AI 查阅前文、审稿或提出修改，再对照差异决定是否写入。
 
-[下载 Windows x64 安装包](https://github.com/devhxj/novelist/releases) · [使用指南](docs/architecture/03-ux-information-architecture-and-workflows.md) · [从源码运行](docs/build-setup.md) · [开发文档](docs/architecture/README.md)
+[下载 Windows x64 安装包](https://github.com/devhxj/novelist/releases) · [界面导览](docs/screenshots.md) · [使用指南](docs/architecture/03-ux-information-architecture-and-workflows.md) · [从源码运行](docs/build-setup.md) · [开发文档](docs/architecture/README.md)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/writing-dark.png" />
+  <img src="assets/screenshots/writing-light.png" alt="《雾港夜话》第 4 章「雨落码头」，左侧是章节目录，右侧是写作助手对悬念的建议" />
+</picture>
+
+《雾港夜话》第 4 章「雨落码头」，书稿与助手回复均为示例。 [浅色](assets/screenshots/writing-light.png) · [深色](assets/screenshots/writing-dark.png) · [六套主题](docs/screenshots.md#外观主题)
 
 ## 开始写作
 
 1. 选择本地数据目录，在「书籍」新建作品或导入 EPUB、TXT、Markdown。编辑章节、管理设定和查看 Git 历史都能离线完成。
 2. 在「设置 → [文本模型](docs/architecture/03-ux-information-architecture-and-workflows.md#配置文本模型)」配置 DeepSeek 或添加供应商，核对请求地址并测试连接。新加模型默认仅对话。拆章、画像或使用作者包创作前，在「编辑 → 展开高级配置」检测或开启工具调用。保存模型和配置后，在写作助手或「语料 → 制作」选择模型。
-3. 打开章节，试试「先查前文里林岚何时得知失火的真相，再审阅这一章，列出矛盾和依据」。保留「手动审批」可在写入前核对差异。
+3. 打开章节，试试「帮我查查前文，林深第一次看到船票背面的警告是在什么时候？这一章和前文有矛盾吗？」保留「手动审批」可在写入前核对差异。
 
 **数据与费用**　书稿和索引保存在本机。对话、拆章、画像和创作会把所需文本发送给所选模型，可能多次计费。在线向量服务也会接收待索引或检索的文本。请确认有权处理和发送这些内容。
+
+| 专注写作，收起目录和助手 | 版本历史，逐行查看修改 |
+|:---:|:---:|
+| [![暖纸主题下的「雨落码头」正文，目录和助手已收起](assets/screenshots/focus.png)](assets/screenshots/focus.png) | [![选中第四章的提交和文件，查看下方的只读正文差异](assets/screenshots/history.png)](assets/screenshots/history.png) |
 
 ## 用参考书辅助创作
 
 1. 在「语料 → 添加参考书」登记 UTF-8 的 `.txt` 或 `.md` 文件。到「制作」选择「全书拆章」，核对章节后点「确认并建立画像」。
 2. 在「作者画像」保存署名。到「语料 → 作者包」选择同一作者的作品，建立作者包。已有 `.authorpack` 文件也可直接安装。
 3. 在写作助手的「作者包」中保存作品默认或单章选择。保存当前章，输入要求，点「按作者包创作」。助手规划、起草、审查并修订后，按审批设置提交整章修改。
+
+「阿七收起信，没回答。」[作者画像](docs/screenshots.md#参考书与作者包)把这句归为「用动作代替回答」。想在新章里借鉴这种写法，可以在作者包里调高「对白」的参考强度。
+
+<p align="center">
+  <a href="assets/screenshots/author-profile.png"><img src="assets/screenshots/author-profile.png" width="58%" alt="作者画像中的对白写法和第一章原文依据" /></a>
+  <a href="assets/screenshots/author-pack.png"><img src="assets/screenshots/author-pack.png" width="38%" alt="作者包的作品默认值和单章设置，可分别调整笔触、人物、剧情、对白和节奏" /></a>
+</p>
 
 [画像查询与续跑](docs/architecture/03-ux-information-architecture-and-workflows.md#参考书画像) · [作者包设置](docs/architecture/03-ux-information-architecture-and-workflows.md#用作者包创作) · [本地搜索与向量模型](docs/architecture/03-ux-information-architecture-and-workflows.md#配置向量检索)
 
@@ -40,9 +58,9 @@ dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop
 
 ## 最新更新
 
-### 2026-12-21
+### 2026-12-22
 
-写作区支持[专注写作、正文字号和六套配色](docs/architecture/03-ux-information-architecture-and-workflows.md#外观与帮助)。作者包支持增量更新和单章覆盖。本地向量检索统一使用 512 维 BGE Small。[查看更新记录](docs/releases/release-notes.md)
+[写作区](docs/architecture/03-ux-information-architecture-and-workflows.md#写作与审阅) 在切书和关窗前检查正文、细纲的保存状态。窄窗下可以同时查看提交、文件和差异。[查看更新记录](docs/releases/release-notes.md)
 
 ## 许可与来源
 
