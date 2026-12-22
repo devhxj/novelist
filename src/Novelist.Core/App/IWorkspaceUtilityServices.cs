@@ -38,7 +38,8 @@ public interface IStoryMemorySearchService
 
 public interface INovelExportService
 {
-    ValueTask ExportNovelAsync(long novelId, string format, CancellationToken cancellationToken);
+    /// <returns>实际写出文件时为 true，用户取消选择目标位置时为 false。</returns>
+    ValueTask<bool> ExportNovelAsync(long novelId, string format, CancellationToken cancellationToken);
 }
 
 public interface INovelExportDestinationPicker

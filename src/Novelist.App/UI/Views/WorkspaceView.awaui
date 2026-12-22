@@ -130,9 +130,9 @@
         }
 
         <div @key="@("main")" class="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-background">
-            @if (InBook || Editing)
+            @if (App.ActiveNovelIdCell.Value > 0 || Editing)
             {
-                <!-- 查看设定、历史或搜索时保留编辑器的选区、撤销栈和待保存内容。 -->
+                <!-- 暂回书架或查看其他面板时保留编辑器、选区、撤销栈和待保存任务。 -->
                 <div @key="@("writing")" class="flex-1 min-h-0 flex flex-col" style="@(Editing ? "" : "display: none;")">
                     <ContentPanel />
                 </div>
@@ -171,7 +171,7 @@
             }
             else if (App.ActivePanelCell.Value == "git-history")
             {
-                <GitHistoryView />
+                <GitHistoryView Compact="@(MainWidth < 860)" />
             }
             else if (App.ActivePanelCell.Value == "profile")
             {
@@ -252,6 +252,7 @@
         Math.Max(180, WindowWidth - EditorMinWidth - (InBook && ChatVisible ? 280 : 0)));
     private int ChatWidth => Math.Min(App.ChatPanelWidthCell.Value,
         Math.Max(280, WindowWidth - EditorMinWidth - (SideVisible ? SideWidth : 0)));
+    private int MainWidth => WindowWidth - (SideVisible ? SideWidth + 4 : 0) - (ChatVisible ? ChatWidth + 4 : 0);
 
     protected override void OnMount()
     {

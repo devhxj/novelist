@@ -84,7 +84,9 @@
 
 ## UI、资源与 NativeAOT
 
-- 组件在 `OnMount` 订阅状态，在 `OnUnmount` 取消请求并释放订阅。跨作品和切页更新需核对请求版本，避免只依赖 `AdoptProps` 触发加载。正文和细纲按文件分别延迟保存。到期时核对作品和标签，再读取该文件的内容和保存基线。
+- 组件在 `OnMount` 订阅状态，在 `OnUnmount` 取消请求并释放订阅。跨作品和切页更新需核对请求版本，避免只依赖 `AdoptProps` 触发加载。作品变更时清空旧标签、撤销快照、搜索定位和助手草稿。
+- 正文和细纲按文件分别延迟保存。[编辑器保存逻辑](../../src/Novelist.App/UI/State/EditorDrafts.cs) 串行执行自动、手动和离开前的保存，每次重新读取标签内容和对应哈希。覆盖冲突时校验作者确认的磁盘版本。切书、关窗和迁移目录前若仍有未保存的文件，返回对应标签。
+- `INovelExportService.ExportNovelAsync` 写出成功返回 `true`，取消选择目标返回 `false`。桌面只在写出成功后提示，桥接层维持原有空响应。
 - `.awaui` 列表使用稳定 `@key`。用受支持的 `div`、`span` 和 Shadcn 控件。Arc 与 Shadcn 名称冲突时使用别名，别名组件的字符串属性用显式表达式。[主题配置](../../src/Novelist.App/UI/Theme/NovelistTheme.cs) 为窗口、Arc 和 Shadcn 设置语义色，[app.css](../../src/Novelist.App/Styles/app.css) 定义样式与状态色。自绘表面订阅 `PaletteCell`，同一明暗模式下换色也需更新 `PaintVersion`。
 - `ui-theme.json` 在本机设置目录保存当前明暗模式、两套最近选择的配色和正文字号。旧文件只有 `dark` 时保留明暗偏好。Arc Markdown 的 `LineHeight` 使用实际行高，例如 16 像素正文配 28 像素行高。
 - [正文编辑区](../../src/Novelist.App/UI/Components/Content/Manuscript.cs) 使用 AwAUI 多行文本输入，源码与细纲使用 Arc CodeEditor。检索偏移按 Unicode 码点计算，选区需扣除折叠的标题和 CRLF 转换造成的差值。

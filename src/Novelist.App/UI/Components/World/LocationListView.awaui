@@ -7,13 +7,13 @@
 @using Novelist.Contracts.App
 
 <div class="flex-1 min-w-0 flex flex-col overflow-hidden bg-background">
-    <div class="px-5 pt-4 pb-2 border-b border-border flex items-center justify-between shrink-0">
+    <div class="px-5 pt-4 pb-2 border-b border-border flex flex-wrap gap-2 items-center justify-between shrink-0">
         <div class="flex items-center gap-1.5">
             <Button Variant="@(ViewTab == "list" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => ViewTab = "list")">列表 (@Locations.Count)</Button>
             <Button Variant="@(ViewTab == "relations" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => ViewTab = "relations")">空间边 (@Relations.Count)</Button>
             <Button Variant="@(ViewTab == "graph" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => ViewTab = "graph")">空间图</Button>
         </div>
-        <div class="flex items-center gap-2">
+        <div id="entity-actions" class="flex items-center gap-2">
             <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Sm" OnClick="@(_ => Refresh())">刷新</Button>
             <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="@(Locations.Count < 2)" OnClick="StartCreateRelation">+ 空间边</Button>
             <Button Size="ButtonSize.Sm" OnClick="StartCreate">

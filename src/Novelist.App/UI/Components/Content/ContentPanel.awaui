@@ -9,7 +9,6 @@
 @using Novelist.Contracts.App
 @using Novelist.Contracts.Bridge
 @using Novelist.Core.App
-@using Novelist.Core.Bridge
 
 <div class="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-background">
     @if (!Focused && (App.EditorTabsCell.Value.Count > 1 || App.ActiveTab?.Kind == "diff"))
@@ -76,7 +75,7 @@
                 {
                     <div class="flex h-full gap-5 items-center">
                         <div class="@ModeClass(activeTab.ViewMode != "outline")" @onclick="@(_ => SetViewMode(activeTab, "content"))">正文</div>
-                        <div class="@ModeClass(activeTab.ViewMode == "outline")" @onclick="@(_ => SetViewMode(activeTab, "outline"))">细纲</div>
+                        <div id="edit-outline" class="@ModeClass(activeTab.ViewMode == "outline")" @onclick="@(_ => SetViewMode(activeTab, "outline"))">细纲</div>
                     </div>
                 }
                 else
@@ -141,30 +140,33 @@
         }
 
         <!-- 保存失败提示 -->
-        @if (!string.IsNullOrWhiteSpace(SaveErrorMessage) && SaveErrorTabId == activeTab.Id)
+        @if (activeTab.CurrentError is { } error)
         {
             <div class="px-4 py-2 border-b border-border">
                 <ErrorCallout
                     Title="保存失败"
-                    Message="@SaveErrorMessage"
+                    Message="@error"
                     RetryLabel="重试保存"
                     OnRetry="@(() => SaveActiveViewNow(activeTab))"
-                    OnClose="@(() => SaveErrorMessage = string.Empty)" />
+                    OnClose="@(() => DismissError(activeTab))" />
+                <div class="flex justify-end mt-1">
+                    <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Ghost" OnClick="@(_ => RequestDiscard(activeTab))">放弃本页修改</Button>
+                </div>
             </div>
         }
 
         <!-- 外部文件改动冲突条（三选一） -->
-        @if (activeTab.ConflictIncoming is not null)
+        @if (activeTab.CurrentConflict is not null)
         {
             <div class="px-4 py-2 border-b border-border bg-tool-amber flex flex-wrap items-center justify-between gap-3 shrink-0">
                 <div class="flex items-center gap-2 min-w-0">
                     <IconView Document="ArcIcons.TriangleAlert" Size="15" Class="text-tag-amber-foreground" />
-                    <span class="text-xs text-foreground">磁盘内容已被外部修改（如 AI 工具落盘），请选择保留版本：</span>
+                    <span class="text-xs text-foreground">@(activeTab.ViewMode == "outline" ? "磁盘上的细纲已更改" : "磁盘上的文件已更改")，请选择保留版本</span>
                 </div>
                 <div class="flex items-center gap-1.5 shrink-0">
                     <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" OnClick="@(_ => OpenConflictDiff(activeTab))">查看差异</Button>
-                    <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" OnClick="@(_ => AcceptIncomingConflict(activeTab))">采用磁盘版本</Button>
-                    <Button Size="ButtonSize.Xs" OnClick="@(_ => KeepMineConflict(activeTab))">保留我的并覆盖</Button>
+                    <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" OnClick="@(_ => App.ResolveConflict(activeTab, false))">采用磁盘版本</Button>
+                    <Button Size="ButtonSize.Xs" OnClick="@(_ => App.ResolveConflict(activeTab, true))">保留我的并覆盖</Button>
                 </div>
             </div>
         }
@@ -193,7 +195,11 @@
             }
             else if (activeTab.ViewMode == "outline")
             {
-                @if (OutlinePreviewMode)
+                @if (activeTab.OutlineContent is null)
+                {
+                    <span class="p-6 text-sm text-muted-foreground">正在加载细纲…</span>
+                }
+                else if (OutlinePreviewMode)
                 {
                     <div class="flex-1 novelist-scroll p-6">
                         @if (string.IsNullOrWhiteSpace(activeTab.OutlineContent))
@@ -208,7 +214,7 @@
                 }
                 else
                 {
-                    <CodeEditor
+                    <CodeEditor @key="activeTab.OutlinePath"
                         Text="@(activeTab.OutlineContent ?? string.Empty)"
                         LanguageId="@("markdown")"
                         IsReadOnly="false"
@@ -230,7 +236,7 @@
             }
             else
             {
-                <CodeEditor
+                <CodeEditor @key="activeTab.Id"
                     Text="@activeTab.Content"
                     LanguageId="@("markdown")"
                     IsReadOnly="activeTab.ReadOnly"
@@ -329,8 +335,6 @@
         SetViewMode(tab, tab.ViewMode == "preview" ? editMode : "preview");
     }
 
-    [State] private string _saveErrorMessage = string.Empty;
-    [State] private string _saveErrorTabId = string.Empty;
     [State] private bool _outlinePreviewMode;
 
     private CodeEditor? _editor;
@@ -432,12 +436,7 @@
                     pending.Dispose();
                 }
                 if (app.ActiveNovelIdCell.Peek() != novelId) return;
-                var tab = app.EditorTabsCell.Peek().FirstOrDefault(t => t.Id == tabId);
-                if (tab is null || tab.ReadOnly) return;
-                if (outline && tab.IsOutlineDirty)
-                    _ = SaveOutlineCoreAsync(novelId, tabId, path, tab.OutlineContent ?? "", tab.OutlineSavedHash, CancellationToken.None);
-                else if (!outline && tab.IsDirty && tab.ConflictIncoming is null)
-                    _ = SaveContentCoreAsync(novelId, tabId, path, tab.Content, tab.SavedHash, CancellationToken.None);
+                _ = app.SaveDraftAsync(novelId, tabId, outline);
             });
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -487,98 +486,15 @@
         }
     }
 
-    private void SaveTabNow(EditorTabState tab)
-    {
-        CancelPendingAutosave(tab.Path);
-        var novelId = App.ActiveNovelIdCell.Peek();
-        if (novelId <= 0)
-        {
-            return;
-        }
-
-        _ = SaveContentCoreAsync(novelId, tab.Id, tab.Path, tab.Content, tab.SavedHash, CancellationToken.None);
-    }
-
-    private async Task SaveContentCoreAsync(
-        long novelId,
-        string tabId,
-        string path,
-        string content,
-        string? baselineHash,
-        CancellationToken ct)
-    {
-        if (novelId <= 0)
-        {
-            return;
-        }
-
-        try
-        {
-            await App.Runtime.Chapters.SaveContentAsync(
-                new SaveContentPayload(novelId, path, content, baselineHash),
-                ct);
-
-            var nextHash = ChapterContentBaselineHash.Compute(content);
-            App.PostUi(() =>
-            {
-                if (App.ActiveNovelIdCell.Peek() != novelId)
-                {
-                    return;
-                }
-
-                if (SaveErrorTabId == tabId)
-                {
-                    SaveErrorMessage = string.Empty;
-                }
-
-                App.UpdateTab(tabId, t => t with
-                {
-                    IsDirty = t.Content != content,
-                    SavedHash = nextHash,
-                    ConflictIncoming = null,
-                    ConflictTarget = null
-                });
-            });
-        }
-        catch (BridgeRequestException conflictEx) when (conflictEx.Code == BridgeErrorCodes.ContentConflict)
-        {
-            try
-            {
-                var fresh = await App.Runtime.Chapters.GetContentAsync(novelId, path, CancellationToken.None) ?? string.Empty;
-                App.PostUi(() =>
-                {
-                    if (App.ActiveNovelIdCell.Peek() != novelId) return;
-                    App.UpdateTab(tabId, t => t with { ConflictIncoming = fresh, ConflictTarget = "content" });
-                });
-            }
-            catch (Exception ex)
-            {
-                App.PostUi(() =>
-                {
-                    SaveErrorTabId = tabId;
-                    SaveErrorMessage = "检测到文件冲突，且读取最新磁盘版本失败：" + ex.Message;
-                });
-            }
-        }
-        catch (Exception ex)
-        {
-            App.PostUi(() =>
-            {
-                SaveErrorTabId = tabId;
-                SaveErrorMessage = ex.Message;
-            });
-        }
-    }
-
     private void HandleOutlineTextChanged(string tabId, string newText)
     {
         var tab = App.EditorTabsCell.Peek().FirstOrDefault(t => t.Id == tabId);
-        if (tab is null || tab.ReadOnly || string.Equals(tab.OutlineContent ?? string.Empty, newText, StringComparison.Ordinal))
+        if (tab is null || tab.ReadOnly || tab.OutlineSavedHash is null || tab.OutlineContent == newText)
         {
             return;
         }
 
-        var outlinePath = TryResolveOutlinePathForChapter(tab.Path);
+        var outlinePath = tab.OutlinePath;
         if (outlinePath is null)
         {
             return;
@@ -595,67 +511,30 @@
 
     private void SaveActiveViewNow(EditorTabState tab)
     {
-        if (tab.ViewMode == "outline")
-        {
-            if (!tab.IsOutlineDirty) return;
-            var outlinePath = TryResolveOutlinePathForChapter(tab.Path);
-            var novelId = App.ActiveNovelIdCell.Peek();
-            if (outlinePath is null || novelId <= 0) return;
-            CancelPendingAutosave(outlinePath);
-            _ = SaveOutlineCoreAsync(novelId, tab.Id, outlinePath, tab.OutlineContent ?? string.Empty, tab.OutlineSavedHash, CancellationToken.None);
-            return;
-        }
-
-        if (tab.IsDirty && tab.ConflictIncoming is null)
-        {
-            SaveTabNow(tab);
-        }
+        var outline = tab.ViewMode == "outline";
+        var path = outline ? tab.OutlinePath : tab.Path;
+        if (path is null) return;
+        CancelPendingAutosave(path);
+        _ = App.SaveDraftAsync(App.ActiveNovelIdCell.Peek(), tab.Id, outline);
     }
 
-    private async Task SaveOutlineCoreAsync(
-        long novelId,
-        string tabId,
-        string outlinePath,
-        string content,
-        string? baselineHash,
-        CancellationToken ct)
-    {
-        try
-        {
-            await App.Runtime.Chapters.SaveContentAsync(
-                new SaveContentPayload(novelId, outlinePath, content, baselineHash),
-                ct);
+    private void DismissError(EditorTabState tab) =>
+        App.UpdateTab(tab.Id, t => tab.ViewMode == "outline" ? t with { OutlineSaveError = null } : t with { SaveError = null });
 
-            var nextHash = ChapterContentBaselineHash.Compute(content);
-            App.PostUi(() =>
+    private void RequestDiscard(EditorTabState tab)
+    {
+        var app = App;
+        app.RequestConfirm("放弃未保存的修改", $"将关闭「{tab.Title}」并放弃此标签内所有未保存的修改，包括细纲。此操作无法撤销。",
+            () =>
             {
-                if (App.ActiveNovelIdCell.Peek() != novelId) return;
-                if (SaveErrorTabId == tabId) SaveErrorMessage = string.Empty;
-                App.UpdateTab(tabId, t => t with
+                if (ReferenceEquals(tab, app.ActiveTab))
                 {
-                    OutlineSavedHash = nextHash,
-                    IsOutlineDirty = t.OutlineContent != content
-                });
-                App.BumpPlanVersion();
-            });
-        }
-        catch (Exception ex)
-        {
-            App.PostUi(() =>
-            {
-                SaveErrorTabId = tabId;
-                SaveErrorMessage = "保存细纲失败：" + ex.Message;
-            });
-        }
-    }
-
-    private static string? TryResolveOutlinePathForChapter(string chapterPath)
-    {
-        if (!chapterPath.StartsWith("chapters/", StringComparison.Ordinal)) return null;
-        var numText = chapterPath["chapters/".Length..].Replace(".md", string.Empty, StringComparison.Ordinal);
-        return int.TryParse(numText, out var chapterNum) && chapterNum > 0
-            ? $"outlines/{chapterNum:D3}.md"
-            : null;
+                    CancelPendingAutosave(tab.Path);
+                    if (tab.OutlinePath is { } path) CancelPendingAutosave(path);
+                    app.CloseTab(tab.Id);
+                }
+                return Task.CompletedTask;
+            }, "放弃并关闭");
     }
 
     private static string? TryResolveChapterPathForOutline(string outlinePath)
@@ -667,70 +546,27 @@
             : null;
     }
 
-    private async void SetViewMode(EditorTabState tab, string mode)
+    private void SetViewMode(EditorTabState tab, string mode)
     {
         ShowTools = ShowType = false;
         App.FocusModeCell.Value = false;
         App.UpdateTab(tab.Id, t => t with { ViewMode = mode });
         if (mode == "outline" && tab.OutlineContent is null)
-        {
-            var outlinePath = TryResolveOutlinePathForChapter(tab.Path);
-            if (outlinePath is not null)
-            {
-                try
-                {
-                    var outline = await App.Runtime.Chapters.GetContentAsync(App.ActiveNovelIdCell.Peek(), outlinePath, CancellationToken.None) ?? string.Empty;
-                    var hash = ChapterContentBaselineHash.Compute(outline);
-                    App.PostUi(() => App.UpdateTab(tab.Id, t => t.IsOutlineDirty ? t : t with { OutlineContent = outline, OutlineSavedHash = hash }));
-                }
-                catch
-                {
-                    App.PostUi(() => App.UpdateTab(tab.Id, t => t.IsOutlineDirty ? t : t with { OutlineContent = string.Empty, OutlineSavedHash = ChapterContentBaselineHash.Compute(string.Empty) }));
-                }
-            }
-        }
+            _ = App.LoadOutlineAsync(App.ActiveNovelIdCell.Peek(), tab);
     }
 
     private void OpenConflictDiff(EditorTabState tab)
     {
-        App.OpenDiffTab(
-            tab.Path,
-            $"{tab.Title} · 外部改动对比",
-            tab.Content,
-            tab.ConflictIncoming ?? string.Empty,
-            "conflict:" + tab.Path,
-            "文件在编辑期间被外部改动");
-    }
-
-    private void AcceptIncomingConflict(EditorTabState tab)
-    {
-        var incoming = tab.ConflictIncoming ?? string.Empty;
-        App.UpdateTab(tab.Id, t => t with
-        {
-            Content = incoming,
-            IsDirty = false,
-            SavedHash = ChapterContentBaselineHash.Compute(incoming),
-            ConflictIncoming = null,
-            ConflictTarget = null
-        });
-        if (_editor is { IsMounted: true } && !InManuscript) _editor.SetText(incoming);
-        App.CloseTab("diff:conflict:" + tab.Path);
-    }
-
-    private void KeepMineConflict(EditorTabState tab)
-    {
-        App.UpdateTab(tab.Id, t => t with
-        {
-            SavedHash = null,
-            ConflictIncoming = null,
-            ConflictTarget = null
-        });
-        App.CloseTab("diff:conflict:" + tab.Path);
-        SaveTabNow(tab with { SavedHash = null });
+        var outline = tab.ViewMode == "outline";
+        var path = outline ? tab.OutlinePath : tab.Path;
+        if (path is null || tab.CurrentConflict is not { } disk) return;
+        App.OpenDiffTab(path, $"{tab.Title} · {(outline ? "细纲" : "文件")}改动对比",
+            outline ? tab.OutlineContent ?? "" : tab.Content, disk, "conflict:" + path, "文件在编辑期间被外部改动");
     }
 
     private async void ResolveDiffApproval(EditorTabState diffTab, bool approved)
     {
+        var novelId = App.ActiveNovelIdCell.Peek();
         if (string.IsNullOrWhiteSpace(diffTab.DiffToolId))
         {
             return;
@@ -757,7 +593,7 @@
             });
 
             // W1-04：拒绝时不强行打开目标文件；批准 outlines/NNN.md 时切回对应章节的细纲视图并刷新缓存
-            if (!approved)
+            if (!approved || App.ActiveNovelIdCell.Peek() != novelId)
             {
                 return;
             }
@@ -765,7 +601,6 @@
             if (TryResolveChapterPathForOutline(diffTab.Path) is { } chapterPath)
             {
                 await App.OpenFileTabAsync(chapterPath, initialViewMode: "outline");
-                await RefreshChapterOutlineCacheAsync(App.ActiveNovelIdCell.Peek(), chapterPath, diffTab.Path);
                 App.BumpPlanVersion();
             }
             else
@@ -776,31 +611,6 @@
         catch (Exception ex)
         {
             App.PostUi(() => App.Toasts.Error("提交审批失败", ex.Message));
-        }
-    }
-
-    private async Task RefreshChapterOutlineCacheAsync(long novelId, string chapterPath, string outlinePath)
-    {
-        var tab = App.EditorTabsCell.Peek().FirstOrDefault(t => t.Kind == "file" && t.Path == chapterPath);
-        if (tab is null || tab.IsOutlineDirty || novelId <= 0)
-        {
-            return;
-        }
-
-        try
-        {
-            var fresh = await App.Runtime.Chapters.GetContentAsync(novelId, outlinePath, CancellationToken.None) ?? string.Empty;
-            var hash = ChapterContentBaselineHash.Compute(fresh);
-            App.PostUi(() => App.UpdateTab(tab.Id, t => t.IsOutlineDirty ? t : t with
-            {
-                OutlineContent = fresh,
-                OutlineSavedHash = hash,
-                IsOutlineDirty = false
-            }));
-        }
-        catch (Exception ex)
-        {
-            DesktopLaunchLog.Write($"RefreshChapterOutlineCacheAsync failed for {outlinePath}.", ex);
         }
     }
 
@@ -818,7 +628,8 @@
         if (TryResolveChapterPathForOutline(path) is { } linkedChapterPath)
         {
             App.BumpPlanVersion();
-            await RefreshChapterOutlineCacheAsync(novelId, linkedChapterPath, path);
+            var linked = App.EditorTabsCell.Peek().FirstOrDefault(t => t.Kind == "file" && t.Path == linkedChapterPath);
+            if (linked is not null) await App.LoadOutlineAsync(novelId, linked);
             return;
         }
 
@@ -834,7 +645,8 @@
             App.PostUi(() =>
             {
                 if (App.ActiveNovelIdCell.Peek() != novelId ||
-                    App.EditorTabsCell.Peek().FirstOrDefault(t => t.Id == tab.Id) is not { } current) return;
+                    App.EditorTabsCell.Peek().FirstOrDefault(t => t.Id == tab.Id) is not { } current ||
+                    current.SavedHash != tab.SavedHash) return;
                 if (!current.IsDirty)
                 {
                     App.UpdateTab(tab.Id, t => t with
@@ -843,7 +655,7 @@
                         SavedHash = ChapterContentBaselineHash.Compute(fresh),
                         ConflictIncoming = null
                     });
-                    if (App.ActiveTabIdCell.Value == tab.Id && !InManuscript && _editor is { IsMounted: true })
+                    if (App.ActiveTabIdCell.Value == tab.Id && current.ViewMode is ("source" or "edit") && _editor is { IsMounted: true })
                     {
                         _editor.SetText(fresh);
                     }
@@ -853,8 +665,7 @@
                     CancelPendingAutosave(path);
                     App.UpdateTab(tab.Id, t => t with
                     {
-                        ConflictIncoming = fresh,
-                        ConflictTarget = "content"
+                        ConflictIncoming = fresh
                     });
                 }
             });

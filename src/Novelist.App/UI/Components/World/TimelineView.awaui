@@ -12,7 +12,7 @@
             <span class="text-xs text-muted-foreground">三层滚动规划（细纲 / 部纲 / 大纲）与伏笔/指令追踪</span>
         </div>
         <div class="flex items-center gap-2">
-            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" OnClick="AdvancePlan">推进下一章计划</Button>
+            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="SavingPlan" OnClick="AdvancePlan">推进下一章计划</Button>
             <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Sm" OnClick="@(_ => Refresh())">刷新</Button>
         </div>
     </div>
@@ -33,11 +33,15 @@
                 </div>
                 <Button Size="ButtonSize.Xs" Disabled="SavingPlan" OnClick="SaveActivePlan">@(SavingPlan ? "保存中..." : "保存计划")</Button>
             </div>
-            <AwAUI.Shadcn.Textarea
+            <AwAUI.Shadcn.Textarea @key="ActiveScope"
                 Placeholder="编写当前层级的剧情节拍、人物目标与情绪推进..."
                 Value="@ActivePlanContent"
-                ValueChanged="@(v => ActivePlanContent = v)"
+                ValueChanged="EditPlan"
                 Class="min-h-36 bg-background" />
+            @if (Drafts.Count > 0)
+            {
+                <span class="text-xs text-tag-amber-foreground">有未保存的计划，请在离开前逐项保存。</span>
+            }
         </div>
 
         <!-- 伏笔与时间线条目 -->
@@ -129,7 +133,8 @@
     private AppState App => Use<AppState>();
 
     [State] private string _activeScope = "next";
-    [State] private string _activePlanContent = string.Empty;
+    [State] private Dictionary<string, string> _drafts = new(StringComparer.Ordinal);
+    private string ActivePlanContent => Drafts.GetValueOrDefault(ActiveScope) ?? PlansByScope.GetValueOrDefault(ActiveScope, "");
     [State] private bool _savingPlan;
     [State] private string _errorMessage = string.Empty;
     [State] private Dictionary<string, string> _plansByScope = new(StringComparer.Ordinal);
@@ -145,6 +150,7 @@
     [State] private string _formEntryChapter = "1";
 
     private long _lastNovelId = -1;
+    private int _loadVersion;
     private readonly List<IDisposable> _subs = [];
 
     protected override void OnMount()
@@ -176,11 +182,22 @@
         base.OnUnmount();
     }
 
-    private void Refresh() { _lastNovelId = App.ActiveNovelIdCell.Peek(); _ = LoadAsync(_lastNovelId); }
+    private void Refresh()
+    {
+        var id = App.ActiveNovelIdCell.Peek();
+        if (_lastNovelId != id)
+        {
+            Drafts = new(StringComparer.Ordinal);
+            PlansByScope = new(StringComparer.Ordinal);
+            _lastNovelId = id;
+        }
+        _ = LoadAsync(id);
+    }
 
     private async Task LoadAsync(long novelId)
     {
-        if (novelId <= 0) return;
+        if (novelId <= 0 || novelId != App.ActiveNovelIdCell.Peek()) return;
+        var version = ++_loadVersion;
         try
         {
             var plans = await App.Runtime.Planning.GetChapterPlansAsync(novelId, CancellationToken.None);
@@ -188,32 +205,48 @@
             var map = plans.ToDictionary(p => p.Scope, p => p.Content, StringComparer.Ordinal);
             App.PostUi(() =>
             {
+                if (!IsMounted || version != _loadVersion || novelId != App.ActiveNovelIdCell.Peek()) return;
                 PlansByScope = map;
-                ActivePlanContent = map.GetValueOrDefault(ActiveScope, string.Empty);
                 Entries = entries;
             });
         }
         catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
     }
 
-    private void SwitchScope(string scope)
+    private void SwitchScope(string scope) => ActiveScope = scope;
+
+    private void EditPlan(string text)
     {
-        ActiveScope = scope;
-        ActivePlanContent = PlansByScope.GetValueOrDefault(scope, string.Empty);
+        // 切换层级或刷新伏笔列表时，保留每个层级尚未保存的输入。
+        var drafts = new Dictionary<string, string>(Drafts, StringComparer.Ordinal);
+        if (text == PlansByScope.GetValueOrDefault(ActiveScope, "") && !SavingPlan)
+            drafts.Remove(ActiveScope);
+        else
+            drafts[ActiveScope] = text;
+        Drafts = drafts;
     }
 
     private async void SaveActivePlan(PointerEvent _)
     {
         var novelId = App.ActiveNovelIdCell.Value;
         if (novelId <= 0 || SavingPlan) return;
+        var scope = ActiveScope;
+        var text = ActivePlanContent;
         SavingPlan = true;
         try
         {
-            await App.Runtime.Planning.UpdateChapterPlanAsync(novelId, new UpdateChapterPlanPayload(ActiveScope, ActivePlanContent), CancellationToken.None);
-            var nextMap = new Dictionary<string, string>(PlansByScope, StringComparer.Ordinal) { [ActiveScope] = ActivePlanContent };
+            await App.Runtime.Planning.UpdateChapterPlanAsync(novelId, new UpdateChapterPlanPayload(scope, text), CancellationToken.None);
             App.PostUi(() =>
             {
-                PlansByScope = nextMap;
+                if (novelId != App.ActiveNovelIdCell.Peek()) return;
+                _loadVersion++;
+                PlansByScope = new Dictionary<string, string>(PlansByScope, StringComparer.Ordinal) { [scope] = text };
+                if (Drafts.GetValueOrDefault(scope) == text)
+                {
+                    var remaining = new Dictionary<string, string>(Drafts, StringComparer.Ordinal);
+                    remaining.Remove(scope);
+                    Drafts = remaining;
+                }
                 App.BumpPlanVersion();
                 App.Toasts.Success("章节计划已保存");
             });
@@ -225,18 +258,32 @@
     private async void AdvancePlan(PointerEvent _)
     {
         var novelId = App.ActiveNovelIdCell.Value;
-        if (novelId <= 0) return;
+        if (novelId <= 0 || SavingPlan) return;
+        if (Drafts.Count > 0)
+        {
+            SwitchScope(Drafts.Keys.First());
+            App.Toasts.Warning("请先保存各层计划，再推进下一章。");
+            return;
+        }
+        SavingPlan = true;
         try
         {
-            await App.Runtime.Planning.AdvanceChapterPlanAsync(new AdvanceChapterPlanPayload(novelId), CancellationToken.None);
+            var result = await App.Runtime.Planning.AdvanceChapterPlanAsync(new AdvanceChapterPlanPayload(novelId), CancellationToken.None);
             App.PostUi(() =>
             {
+                if (novelId != App.ActiveNovelIdCell.Peek()) return;
+                if (!result.NextPlanCleared)
+                {
+                    App.Toasts.Info("下一章细纲为空，无需推进。");
+                    return;
+                }
                 App.BumpPlanVersion();
                 App.Toasts.Success("已推进章节滚动计划");
             });
             await LoadAsync(novelId);
         }
         catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+        finally { App.PostUi(() => SavingPlan = false); }
     }
 
     private void StartCreateEntry(PointerEvent _)

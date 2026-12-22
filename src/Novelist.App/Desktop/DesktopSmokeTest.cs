@@ -11,6 +11,9 @@ namespace Novelist.App.Desktop;
 /// <summary>发布包自检。只使用进程新建的临时书库，不读取用户配置或执行旧版迁移。</summary>
 internal static class DesktopSmokeTest
 {
+    private const string Written = "夜色沉入海面。灯塔远了。";
+    private const string ClosingDraft = Written + "海风渐起。";
+
     public static int Run(string[] args)
     {
         var root = Directory.CreateTempSubdirectory("novelist-smoke-");
@@ -42,11 +45,19 @@ internal static class DesktopSmokeTest
                         host.RunFrame();
                         passed = mode == RootViewMode.Workspace && state.ActiveNovelIdCell.Peek() == novelId;
                         DesktopLaunchLog.Write($"Smoke test reached {mode} in {timer.ElapsedMilliseconds} ms (passed={passed}).");
+                        if (passed)
+                        {
+                            // 在防抖触发前关闭真实窗口，验证最后一次修改也能落盘。
+                            const string path = "chapters/001.md";
+                            state.EditorTabsCell.Value = [new("file:" + path, "file", path, "启航", ClosingDraft, true,
+                                ChapterContentBaselineHash.Compute(Written))];
+                            state.ActiveTabIdCell.Value = "file:" + path;
+                        }
                         state.CloseWindow();
                     });
                 }, fireImmediately: true);
             }, CancellationToken.None);
-            return passed ? 0 : 1;
+            return passed && CheckClosingDraftAsync(options, novelId).GetAwaiter().GetResult() ? 0 : 1;
         }
         catch (Exception ex)
         {
@@ -75,6 +86,12 @@ internal static class DesktopSmokeTest
                 }
             }
         }
+    }
+
+    private static async Task<bool> CheckClosingDraftAsync(AppInitializationOptions options, long novelId)
+    {
+        await using var runtime = DesktopAppRuntime.Create(options, completion: new OfflineChatClient());
+        return await runtime.Chapters.GetContentAsync(novelId, "chapters/001.md", default) == ClosingDraft;
     }
 
     private static async Task CheckLocalEmbeddingsAsync(DesktopAppRuntime runtime, long novelId)
@@ -238,7 +255,7 @@ internal static class DesktopSmokeTest
             { AuthorWriting = true }, timeout.Token);
         if (!written.FinalText.Contains("已保存") ||
             !completed.SequenceEqual(["author_plan", "author_draft", "author_review", "author_revision"]) ||
-            await runtime.Chapters.GetContentAsync(novel.Id, chapter.FilePath, timeout.Token) != "夜色沉入海面。灯塔远了。")
+            await runtime.Chapters.GetContentAsync(novel.Id, chapter.FilePath, timeout.Token) != Written)
             throw new InvalidOperationException("作者包创作与审批自检失败。");
         return novel.Id;
     }

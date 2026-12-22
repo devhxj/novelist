@@ -209,11 +209,29 @@ public sealed class NovelistAwApplication : Application
             _workerStartup = Task.Run(StartWorkersAsync);
         }
 
+        var closing = false;
         window.Closing += () =>
         {
+            if (appState.HasDrafts)
+            {
+                if (!closing) _ = SaveAndCloseAsync();
+                return false;
+            }
             PersistWindowBounds(window);
             return true;
         };
+
+        async Task SaveAndCloseAsync()
+        {
+            closing = true;
+            var saved = await appState.FlushDraftsAsync();
+            // 先取消本次关闭，等保存完成后在下一轮消息中重新检查是否又有输入。
+            appState.Host!.Dispatcher!.Post(() =>
+            {
+                closing = false;
+                if (saved) window.Close();
+            });
+        }
 
         window.Content = rootContent;
         desktop.MainWindow = window;

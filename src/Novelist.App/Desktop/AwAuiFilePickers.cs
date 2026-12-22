@@ -23,9 +23,7 @@ public sealed class AwAuiFileDialogHost :
 
     private static readonly WorkspaceFileFilter[] ReferenceSourceFilters =
     [
-        new("Markdown 文件 (*.md;*.markdown)", ["*.md", "*.markdown"]),
-        new("文本文件 (*.txt)", ["*.txt"]),
-        new("所有文件 (*.*)", ["*.*"])
+        new("参考书 (*.txt;*.md)", ["*.txt", "*.md"])
     ];
 
     private static readonly WorkspaceFileFilter[] CorpusPackageOpenFilters =

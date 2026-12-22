@@ -35,7 +35,7 @@ public sealed class FileSystemNovelExportService : INovelExportService
         _destinationPicker = destinationPicker;
     }
 
-    public async ValueTask ExportNovelAsync(long novelId, string format, CancellationToken cancellationToken)
+    public async ValueTask<bool> ExportNovelAsync(long novelId, string format, CancellationToken cancellationToken)
     {
         ValidateNovelId(novelId);
         var normalizedFormat = NormalizeFormat(format);
@@ -50,6 +50,13 @@ public sealed class FileSystemNovelExportService : INovelExportService
             throw new ArgumentException("Novel has no chapters to export.", nameof(novelId));
         }
 
+        var extension = normalizedFormat == "markdown" ? "md" : normalizedFormat;
+        var fileName = SafeFileName(novel.Title) + "." + extension;
+        var destination = await _destinationPicker.PickSaveFileAsync(
+            new NovelExportDestinationRequest(fileName, normalizedFormat, ExportFilters[normalizedFormat]),
+            cancellationToken);
+        if (string.IsNullOrWhiteSpace(destination)) return false;
+
         var chapterContents = new List<ChapterWithContent>();
         foreach (var chapter in chapters)
         {
@@ -59,24 +66,17 @@ public sealed class FileSystemNovelExportService : INovelExportService
         }
 
         var settings = await _settings.GetSettingsAsync(cancellationToken);
-        var (data, fileName) = normalizedFormat switch
+        var data = normalizedFormat switch
         {
-            "epub" => (BuildEpub(novel, chapterContents, settings.UserName), SafeFileName(novel.Title) + ".epub"),
-            "markdown" => (Encoding.UTF8.GetBytes(BuildMarkdown(novel, chapterContents)), SafeFileName(novel.Title) + ".md"),
-            "txt" => (Encoding.UTF8.GetBytes(BuildTxt(novel, chapterContents)), SafeFileName(novel.Title) + ".txt"),
+            "epub" => BuildEpub(novel, chapterContents, settings.UserName),
+            "markdown" => Encoding.UTF8.GetBytes(BuildMarkdown(novel, chapterContents)),
+            "txt" => Encoding.UTF8.GetBytes(BuildTxt(novel, chapterContents)),
             _ => throw new ArgumentException($"Unsupported export format '{format}'.", nameof(format))
         };
 
-        var destination = await _destinationPicker.PickSaveFileAsync(
-            new NovelExportDestinationRequest(fileName, normalizedFormat, ExportFilters[normalizedFormat]),
-            cancellationToken);
-        if (string.IsNullOrWhiteSpace(destination))
-        {
-            return;
-        }
-
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(destination))!);
         await File.WriteAllBytesAsync(destination, data, cancellationToken);
+        return true;
     }
 
     private static string BuildMarkdown(NovelPayload novel, IReadOnlyList<ChapterWithContent> chapters)

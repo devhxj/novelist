@@ -1,7 +1,7 @@
 @using AwAUI.Shadcn
 @using DiffEditor = AwA.Arc.DiffEditor
 
-<div class="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+<div id="review-diff" class="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
     <div class="flex items-center gap-1 px-2 py-1 border-b border-border shrink-0">
         <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Ghost" OnClick="@(_ => Move(false))">上一处</Button>
         <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Ghost" OnClick="@(_ => Move(true))">下一处</Button>

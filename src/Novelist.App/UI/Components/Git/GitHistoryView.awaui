@@ -6,15 +6,15 @@
 @using Novelist.Contracts.App
 
 <div class="flex-1 min-w-0 flex flex-col overflow-hidden bg-background">
-    <div class="px-5 py-3.5 border-b border-border flex items-center justify-between gap-3 shrink-0">
+    <div class="px-4 py-3 border-b border-border flex items-center justify-between gap-2 shrink-0">
         <div class="flex flex-col gap-0.5">
-            <span class="text-sm font-semibold text-foreground">Git 版本历史（只读）</span>
-            <span class="text-xs text-muted-foreground">由内置 LibGit2Sharp 读取本地提交记录与差异 · 已加载 @Commits.Count / @TotalCommits 条</span>
+            <span class="text-sm font-semibold text-foreground">版本历史（只读）</span>
+            <span class="text-xs text-muted-foreground">已加载 @Commits.Count / @TotalCommits 条</span>
         </div>
         <div class="flex items-center gap-2">
             <AwAUI.Shadcn.Input
                 Class="w-52"
-                Placeholder="按提交信息/作者/哈希过滤..."
+                Placeholder="搜索提交、作者或哈希"
                 Value="@SearchQuery"
                 ValueChanged="@(v => SearchQuery = v)" />
             <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Sm" Disabled="Loading" OnClick="@(_ => Refresh())">刷新</Button>
@@ -28,9 +28,10 @@
         </div>
     }
 
-    <div class="flex-1 min-h-0 flex overflow-hidden">
-        <!-- 左列：提交记录 -->
-        <div class="w-72 shrink-0 border-r border-border novelist-scroll p-2 flex flex-col gap-1">
+    <div class="@(Compact ? "flex-1 min-h-0 flex flex-col overflow-hidden" : "flex-1 min-h-0 flex overflow-hidden")">
+      <!-- 主区较窄时将两个列表并排放到上方，给差异视图留出整行。 -->
+      <div class="@(Compact ? "flex h-40 shrink-0 border-b border-border" : "flex w-[480px] shrink-0")">
+        <div class="flex-1 min-w-0 border-r border-border novelist-scroll p-2 flex flex-col gap-1">
             @if (FilteredCommits.Count == 0 && !Loading)
             {
                 <span class="text-xs text-muted-foreground text-center py-6">
@@ -44,9 +45,9 @@
                     class="@(c.CommitId == SelectedCommitId ? "w-full p-2.5 rounded-lg bg-accent text-left flex flex-col gap-1 cursor-pointer" : "w-full p-2.5 rounded-lg hover:bg-accent text-left flex flex-col gap-1 cursor-pointer")"
                     @onclick="@(_ => SelectCommit(c.CommitId))">
                     <span class="text-xs font-medium text-foreground truncate">@c.Message</span>
-                    <div class="flex items-center justify-between text-muted-foreground" style="font-size: 10px;">
-                        <span>@c.ShortCommitId · @c.AuthorName</span>
-                        <span>@c.CommittedAt.ToLocalTime().ToString("MM-dd HH:mm")</span>
+                    <div class="flex items-center justify-between gap-1 text-muted-foreground" style="font-size: 10px;">
+                        <span class="truncate">@c.ShortCommitId · @c.AuthorName</span>
+                        <span class="shrink-0">@c.CommittedAt.ToLocalTime().ToString("MM-dd HH:mm")</span>
                     </div>
                 </div>
             }
@@ -61,8 +62,7 @@
             }
         </div>
 
-        <!-- 中列：变更文件 -->
-        <div class="w-56 shrink-0 border-r border-border novelist-scroll p-2 flex flex-col gap-1">
+        <div class="flex-1 min-w-0 border-r border-border novelist-scroll p-2 flex flex-col gap-1">
             <span class="text-xs font-semibold text-muted-foreground px-2 py-1">变更文件 (@Files.Count)</span>
             @foreach (var f in Files)
             {
@@ -75,19 +75,21 @@
             }
         </div>
 
-        <!-- 右列：Diff 视图 -->
-        <div class="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+      </div>
+
+        <div id="history-diff" class="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
             @if (ActiveDiff is null)
             {
-                <div class="flex-1 flex items-center justify-center text-xs text-muted-foreground">选择左侧提交与文件以查看差异</div>
+                <div class="flex-1 flex items-center justify-center text-xs text-muted-foreground">选择提交与文件以查看差异</div>
             }
             else if (ActiveDiff.Binary)
             {
                 <div class="flex-1 flex items-center justify-center text-xs text-muted-foreground">二进制文件，不展示文本差异</div>
             }
-            else if (ActiveDiff.OriginalContent is not null && ActiveDiff.ModifiedContent is not null)
+            else if ((ActiveDiff.OriginalContent is not null || ActiveDiff.ChangeType == "added") &&
+                     (ActiveDiff.ModifiedContent is not null || ActiveDiff.ChangeType == "deleted"))
             {
-                <ReviewDiff @key="@((SelectedCommitId, SelectedFilePath))" Original="@ActiveDiff.OriginalContent" Modified="@ActiveDiff.ModifiedContent" />
+                <ReviewDiff @key="@((SelectedCommitId, SelectedFilePath))" Original="@(ActiveDiff.OriginalContent ?? "")" Modified="@(ActiveDiff.ModifiedContent ?? "")" />
             }
             else
             {
@@ -101,6 +103,14 @@
 
 @code {
     private const int PageSize = 50;
+
+    public bool Compact { get; set; }
+
+    protected override void AdoptProps(Component other)
+    {
+        base.AdoptProps(other);
+        if (other is GitHistoryView view) Compact = view.Compact;
+    }
 
     private AppState App => Use<AppState>();
 
@@ -213,12 +223,14 @@
             app.PostUi(() =>
             {
                 if (token.IsCancellationRequested || novelId != app.ActiveNovelIdCell.Peek()) return;
-                Commits = append
+                var items = append
                     ? Commits.Concat(result.Items).DistinctBy(c => c.CommitId, StringComparer.Ordinal).ToArray()
                     : result.Items;
+                Commits = items;
                 CurrentPage = page;
-                TotalCommits = Math.Max((int)result.Total, Commits.Count);
-                if (!append && Commits.Count > 0) SelectCommit(Commits[0].CommitId);
+                TotalCommits = Math.Max((int)result.Total, items.Count);
+                // 直接使用本轮结果，避免渲染队列尚未应用 Commits 时漏选首条。
+                if (!append && items.Count > 0) SelectCommit(items[0].CommitId);
             });
         }
         catch (Exception ex) { app.PostUi(() => { if (!token.IsCancellationRequested) ErrorMessage = ex.Message; }); }

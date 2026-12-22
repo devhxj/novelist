@@ -373,7 +373,11 @@ public sealed class WorkspaceUtilityServiceTests : IDisposable
         var picker = new RecordingExportDestinationPicker(Path.Combine(_root, "exports"));
         var service = new FileSystemNovelExportService(novelService, chapterService, settings, picker);
 
-        await service.ExportNovelAsync(novel.Id, "markdown", CancellationToken.None);
+        picker.Cancel = true;
+        Assert.False(await service.ExportNovelAsync(novel.Id, "epub", CancellationToken.None));
+        Assert.Null(picker.LastSavedPath);
+        picker.Cancel = false;
+        Assert.True(await service.ExportNovelAsync(novel.Id, "markdown", CancellationToken.None));
         var markdown = await File.ReadAllTextAsync(picker.LastSavedPath!, CancellationToken.None);
         Assert.Contains("# 长夜档案", markdown);
         Assert.Contains("## 第1章 雾中来信", markdown);
@@ -573,11 +577,13 @@ public sealed class WorkspaceUtilityServiceTests : IDisposable
         }
 
         public string? LastSavedPath { get; private set; }
+        public bool Cancel { get; set; }
 
         public ValueTask<string?> PickSaveFileAsync(
             NovelExportDestinationRequest request,
             CancellationToken cancellationToken)
         {
+            if (Cancel) return ValueTask.FromResult<string?>(null);
             Directory.CreateDirectory(_directory);
             LastSavedPath = Path.Combine(_directory, request.DefaultFileName);
             return ValueTask.FromResult<string?>(LastSavedPath);

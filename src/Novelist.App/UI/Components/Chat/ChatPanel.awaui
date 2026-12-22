@@ -434,7 +434,8 @@
     [State] private string _sessionTitle = "新对话";
     [State] private string _tokenUsageText = string.Empty;
     [State] private string _compressionStatus = string.Empty;
-    [State] private string _draftInput = string.Empty;
+    // 返回书架会卸载助手，未发送的文字由当前作品持有。
+    private string DraftInput { get => App.ChatDraftCell.Value; set => App.ChatDraftCell.Value = value; }
     [State] private bool _isStreaming;
     [State] private bool _showHistory;
     [State] private bool _optionsOpen;
@@ -585,6 +586,10 @@
             TokenUsageText = string.Empty;
             CompressionStatus = string.Empty;
             Messages = [];
+            Sessions = [];
+            SlashCommands = [];
+            HistorySearch = "";
+            ShowSlashMenu = false;
             ShowHistory = false;
             IsStreaming = false;
         });
@@ -670,7 +675,7 @@
             {
                 if (!Current()) return;
                 SlashCommands = cmds;
-                Sessions = sessions.Items;
+                if (HistorySearch.Length == 0) Sessions = sessions.Items;
                 if (revision == _sessionRevision && !IsStreaming && string.IsNullOrWhiteSpace(SessionId) &&
                     !string.IsNullOrWhiteSpace(_persistedLastSessionId) &&
                     sessions.Items.Any(s => string.Equals(s.SessionId, _persistedLastSessionId, StringComparison.Ordinal)))
@@ -775,13 +780,20 @@
 
     private async Task RefreshSessionsAsync(string q)
     {
-        var novelId = App.ActiveNovelIdCell.Peek();
+        var app = App;
+        var novelId = app.ActiveNovelIdCell.Peek();
+        var token = _panelToken;
         if (novelId <= 0) return;
         try
         {
-            var page = await App.Runtime.Chat.GetSessionsAsync(new GetSessionsPayload(novelId, 1, 30, q), CancellationToken.None);
-            App.PostUi(() => Sessions = page.Items);
+            var page = await app.Runtime.Chat.GetSessionsAsync(new GetSessionsPayload(novelId, 1, 30, q), token);
+            app.PostUi(() =>
+            {
+                if (!token.IsCancellationRequested && novelId == app.ActiveNovelIdCell.Peek() && HistorySearch == q)
+                    Sessions = page.Items;
+            });
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
         catch (Exception ex)
         {
             DesktopLaunchLog.Write("RefreshSessionsAsync failed.", ex);

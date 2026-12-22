@@ -328,10 +328,19 @@
     private async void ConfirmDeleteNovel(PointerEvent e)
     {
         var deleting = App.DeletingNovelCell.Value;
-        if (deleting is null || Busy) return;
+        if (deleting is null || Busy || DeleteConfirmInput.Trim() != deleting.Title) return;
         Busy = true;
         try
         {
+            if (deleting.Id == App.ActiveNovelIdCell.Peek() && !await App.FlushDraftsAsync())
+            {
+                App.PostUi(() =>
+                {
+                    DeleteConfirmInput = "";
+                    App.DeletingNovelCell.Value = null;
+                });
+                return;
+            }
             await App.Runtime.Novels.DeleteNovelAsync(deleting.Id, CancellationToken.None);
             App.PostUi(() =>
             {
@@ -357,7 +366,12 @@
         Busy = true;
         try
         {
-            await App.Runtime.Export.ExportNovelAsync(novelId, format, CancellationToken.None);
+            if (novelId == App.ActiveNovelIdCell.Peek() && !await App.FlushDraftsAsync())
+            {
+                App.PostUi(() => App.ExportNovelIdCell.Value = null);
+                return;
+            }
+            if (!await App.Runtime.Export.ExportNovelAsync(novelId, format, CancellationToken.None)) return;
             App.PostUi(() =>
             {
                 App.ExportNovelIdCell.Value = null;

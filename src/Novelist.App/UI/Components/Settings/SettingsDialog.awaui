@@ -146,7 +146,7 @@
                         else
                         {
                             <AwAUI.Shadcn.Input Placeholder="Endpoint URL" Value="@EmbEndpointUrl" ValueChanged="@(v => EmbEndpointUrl = v)" />
-                            <AwAUI.Shadcn.Input Placeholder="API Key" Value="@EmbApiKey" ValueChanged="@(v => EmbApiKey = v)" />
+                            <AwAUI.Shadcn.Input InputType="@("password")" Placeholder="API Key" Value="@EmbApiKey" ValueChanged="@(v => EmbApiKey = v)" />
                             <AwAUI.Shadcn.Input Placeholder="Model ID（如 text-embedding-3-small）" Value="@EmbModelId" ValueChanged="@(v => EmbModelId = v)" />
                         }
 
@@ -205,6 +205,7 @@
     private CancellationTokenSource? _rebuild;
     private EmbeddingConfigPayload? _savedEmbeddingDraft;
     private int _indexRevision;
+    private int _settingsRevision;
 
     private readonly List<IDisposable> _subs = [];
 
@@ -215,12 +216,16 @@
         {
             if (open)
             {
+                ErrorMessage = "";
                 _savedEmbeddingDraft = null;
                 _ = LoadSettingsAsync();
                 _ = LoadIndexSummaryAsync();
             }
             else
             {
+                _settingsRevision++;
+                EmbApiKey = "";
+                _savedEmbeddingDraft = null;
                 _indexRevision++;
                 _rebuild?.Cancel();
             }
@@ -241,6 +246,7 @@
 
     protected override void OnUnmount()
     {
+        _settingsRevision++;
         _indexRevision++;
         _rebuild?.Cancel();
         foreach (var sub in _subs)
@@ -260,6 +266,7 @@
 
     private async Task LoadSettingsAsync()
     {
+        var revision = ++_settingsRevision;
         try
         {
             var cfg = await App.Runtime.Initialization.GetAppConfigAsync(CancellationToken.None);
@@ -270,6 +277,7 @@
 
             App.PostUi(() =>
             {
+                if (revision != _settingsRevision || !App.ShowSettingsCell.Peek()) return;
                 DataDir = cfg.DataDir ?? string.Empty;
                 GitAuthorName = git.Name;
                 GitAuthorEmail = git.Email;
@@ -288,7 +296,10 @@
                 _savedEmbeddingDraft = BuildEmbeddingPayload();
             });
         }
-        catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }
+        catch (Exception ex)
+        {
+            App.PostUi(() => { if (revision == _settingsRevision) ErrorMessage = ex.Message; });
+        }
     }
 
     private async void BrowseDataDir(PointerEvent e)
@@ -303,6 +314,11 @@
         Busy = true;
         try
         {
+            if (!await App.FlushDraftsAsync())
+            {
+                App.PostUi(() => App.ShowSettingsCell.Value = false);
+                return;
+            }
             await App.Runtime.RunExclusiveAsync(async () =>
             {
                 await App.Runtime.Initialization.UpdateDataDirectoryAsync(DataDir.Trim(), CancellationToken.None);

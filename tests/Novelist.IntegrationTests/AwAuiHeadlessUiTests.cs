@@ -181,6 +181,7 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
         using var builder = CreateHeadlessBuilder(1366, 860);
         var root = Context.Provide(runtime, Context.Provide(state, new NovelistRootView()));
         using var host = builder.CreateHost(root);
+        state.AttachHost(new Window(), host);
         ArcTheme.Attach(host.Root);
         NovelistTheme.Apply(host.Root, isDark: false);
 
@@ -296,11 +297,19 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
         {
             state.ActivePanelCell.Value = panel;
             host.RunFrame();
+            if (panel == "chapters")
+                PumpUntil(host, () => Descendants(tree).Count(e => e.HasClass("chapter-label")) == 7);
+            if (panel == "characters")
+                PumpUntil(host, () => Descendants(tree).Any(e => e.TextContent == "林岚"));
+            if (panel == "git-history")
+                PumpUntil(host, () => Descendants(tree).Any(e => e.Id == "review-diff"));
+            host.RunFrame();
             using var frame = host.CaptureSnapshot(1.0f);
             Assert.NotNull(frame);
             Assert.Equal(1366, frame.Width);
             Assert.Equal(860, frame.Height);
             Assert.True(HasNonUniformPixels(frame), $"Panel '{panel}' rendered blank frame.");
+            SaveSnapshot(frame, "panel-" + panel);
         }
 
         // 4. 打开设置与帮助弹窗验证浮层渲染
@@ -387,6 +396,9 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
         host.Root.Input.DispatchClick(Find("chapter-history"));
         host.RunFrame();
         Assert.Equal("git-history", state.ActivePanelCell.Peek());
+        host.RunFrame();
+        var diff = Find("history-diff");
+        Assert.True(diff.BoundingRect.Width >= 360 && diff.BoundingRect.Height >= 180, diff.BoundingRect.ToString());
         PumpUntil(host, () => state.EditorTabsCell.Peek().All(t => !t.IsDirty));
         state.ActivePanelCell.Value = "chapters";
         host.RunFrame();
@@ -399,9 +411,9 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
         host.RunFrame();
         host.Root.Input.DispatchPointer(new RawPointerEvent(RawPointerEventType.Wheel, PointerType.Mouse, 1,
             new Point(380, 400), default, default, default, TimeSpan.Zero, wheelDeltaY: -360, preciseWheel: true));
-        host.RunFrame();
-        host.RunFrame();
         var scroll = Find("page-scroll").ScrollController!;
+        // 平滑滚动按帧间隔推进，繁忙机器和空闲机器的两帧位移不同。
+        PumpUntil(host, () => scroll.OffsetY >= 100);
         Assert.InRange(scroll.OffsetY, 100, 600);
         Assert.NotNull(host.Root.Input.TextInputMethod?.Client);
         next.SetSelectionRange(longText.Length, longText.Length);
@@ -410,6 +422,274 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
         Assert.InRange(scroll.OffsetY, scroll.MaxOffset.Y - 3, scroll.MaxOffset.Y + 3);
         Assert.Equal(expected, await runtime.Chapters.GetContentAsync(novel.Id, chapter.FilePath, CancellationToken.None));
         Assert.Equal("第二章", await runtime.Chapters.GetContentAsync(novel.Id, second.FilePath, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task NarrowPanelsRemainUsableWithBothSidebarsOpen()
+    {
+        NovelistAwApplication.EnsureLibrariesRegistered();
+        var options = CreateOptions();
+        await using var runtime = DesktopAppRuntime.Create(options);
+        await runtime.Initialization.InitializeAsync(options.DefaultDataDirectory, CancellationToken.None);
+        var novel = await runtime.Novels.CreateNovelAsync(new("海潮", "", ""), CancellationToken.None);
+        var chapter = await runtime.Chapters.CreateChapterAsync(new(novel.Id, "旧船票"), CancellationToken.None);
+        await runtime.Chapters.SaveContentAsync(new(novel.Id, chapter.FilePath, "第一句\n第二句"), CancellationToken.None);
+        var state = HeadlessAppState.Create(runtime);
+        await state.EnterWorkspaceAsync(false);
+        await state.OpenFileTabAsync(chapter.FilePath, chapter.Title);
+        using var builder = CreateHeadlessBuilder(960, 640);
+        using var host = builder.CreateHost(Context.Provide(runtime, Context.Provide(state, new NovelistRootView())));
+        // 异步加载提交、文件、差异时与桌面端共用 UI 线程调度方式。
+        state.AttachHost(new Window(), host);
+        ArcTheme.Attach(host.Root);
+        NovelistTheme.Apply(host.Root, false);
+        host.RunFrame();
+        var root = host.Root.RootElement!;
+        Element Find(string id) => Assert.Single(Descendants(root), e => e.Id == id);
+        foreach (var panel in new[] { "characters", "locations", "storyarcs", "reader", "preferences", "timeline", "search", "skills", "reference", "profile", "novels", "git-history" })
+        {
+            state.ActivePanelCell.Value = panel;
+            host.RunFrame();
+            if (panel == "git-history")
+                PumpUntil(host, () => Descendants(root).Any(e => e.Id == "review-diff"));
+            if (panel is "characters" or "locations")
+            {
+                var actions = Find("entity-actions");
+                Assert.True(actions.BoundingRect.Right <= Find("chat-panel").BoundingRect.Left, actions.BoundingRect.ToString());
+            }
+            host.RunFrame();
+            using var snapshot = host.CaptureSnapshot(1f);
+            Assert.NotNull(snapshot);
+            SaveSnapshot(snapshot, "narrow-" + panel);
+            Assert.True(HasNonUniformPixels(snapshot), panel);
+        }
+        var diff = Find("history-diff");
+        Assert.True(diff.BoundingRect.Width >= 360 && diff.BoundingRect.Height >= 180, diff.BoundingRect.ToString());
+        Assert.True(diff.BoundingRect.Right <= Find("chat-panel").BoundingRect.Left);
+    }
+
+    [Fact]
+    public async Task PlanScopesKeepSeparateDraftsAndSaveTheRequestedScope()
+    {
+        NovelistAwApplication.EnsureLibrariesRegistered();
+        var options = CreateOptions();
+        await using var runtime = DesktopAppRuntime.Create(options);
+        await runtime.Initialization.InitializeAsync(options.DefaultDataDirectory, default);
+        var book = await runtime.Novels.CreateNovelAsync(new("潮汐", "", ""), default);
+        var state = HeadlessAppState.Create(runtime);
+        await state.EnterWorkspaceAsync(false);
+        state.ActivePanelCell.Value = "timeline";
+        using var builder = CreateHeadlessBuilder(960, 640);
+        using var host = builder.CreateHost(Context.Provide(runtime, Context.Provide(state, new NovelistRootView())));
+        state.AttachHost(new Window(), host);
+        ArcTheme.Attach(host.Root);
+        NovelistTheme.Apply(host.Root, false);
+        host.RunFrame();
+        var root = host.Root.RootElement!;
+        InputElement Plan() => Assert.Single(Descendants(root).OfType<InputElement>(), e => e.Placeholder?.StartsWith("编写当前层级") == true);
+        void Click(string label)
+        {
+            host.Root.Input.DispatchClick(Descendants(root).First(e => e.TextContent == label && !e.Children.Any()));
+            host.RunFrame();
+        }
+        Plan().Focus();
+        host.Root.Input.DispatchTextInput("旧船票");
+        host.RunFrame();
+        Click("部纲（近期）");
+        Assert.Empty(Plan().Value);
+        Plan().Focus();
+        host.Root.Input.DispatchTextInput("回港");
+        host.RunFrame();
+        Assert.Equal("回港", Plan().Value);
+        Click("细纲（下一章）");
+        Assert.Equal("旧船票", Plan().Value);
+        Click("保存计划");
+        Click("部纲（近期）");
+        PumpUntil(host, () => state.PlanVersionCell.Peek() > 0);
+        Assert.Equal("回港", Plan().Value);
+        Click("推进下一章计划");
+        Assert.Equal("回港", Plan().Value);
+        var plans = await runtime.Planning.GetChapterPlansAsync(book.Id, default);
+        Assert.Equal("旧船票", plans.Single(p => p.Scope == "next").Content);
+        Assert.Empty(plans.Single(p => p.Scope == "near").Content);
+    }
+
+    [Fact]
+    public async Task LeavingEditorForShelfKeepsAutosaveAndAssistantDraft()
+    {
+        NovelistAwApplication.EnsureLibrariesRegistered();
+        var options = CreateOptions();
+        await using var runtime = DesktopAppRuntime.Create(options);
+        await runtime.Initialization.InitializeAsync(options.DefaultDataDirectory, CancellationToken.None);
+        var novel = await runtime.Novels.CreateNovelAsync(new("潮汐", "", ""), CancellationToken.None);
+        var chapter = await runtime.Chapters.CreateChapterAsync(new(novel.Id, "旧船票"), CancellationToken.None);
+        var state = HeadlessAppState.Create(runtime);
+        await state.EnterWorkspaceAsync(false);
+        await state.OpenFileTabAsync(chapter.FilePath, chapter.Title);
+        using var builder = CreateHeadlessBuilder(960, 640);
+        using var host = builder.CreateHost(Context.Provide(runtime, Context.Provide(state, new NovelistRootView())));
+        ArcTheme.Attach(host.Root);
+        NovelistTheme.Apply(host.Root, false);
+        host.RunFrame();
+        Element Find(string id) => Assert.Single(Descendants(host.Root.RootElement!), e => e.Id == id);
+        var draft = Assert.Single(Descendants(Find("chat-panel")).OfType<InputElement>(), e => e.IsMultiline);
+        draft.Focus();
+        host.Root.Input.DispatchTextInput("待发的问题");
+        host.RunFrame();
+        var input = Assert.IsType<InputElement>(Find("manuscript"));
+        input.Focus();
+        host.Root.Input.DispatchTextInput("刚写的一句");
+        Assert.True(state.ActiveTab!.IsDirty);
+        state.ActivePanelCell.Value = "novels";
+        host.RunFrame();
+        PumpUntil(host, () => !state.ActiveTab!.IsDirty);
+        state.ActivePanelCell.Value = "chapters";
+        host.RunFrame();
+        Assert.Same(input, Find("manuscript"));
+        Assert.Equal("待发的问题", Assert.Single(Descendants(Find("chat-panel")).OfType<InputElement>(), e => e.IsMultiline).Value);
+        Assert.Equal("刚写的一句", await runtime.Chapters.GetContentAsync(novel.Id, chapter.FilePath, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task SwitchingNovelsSavesAllDraftsOnceAndLeavesConflictingVersionsIntact()
+    {
+        var options = CreateOptions();
+        await using var runtime = DesktopAppRuntime.Create(options);
+        await runtime.Initialization.InitializeAsync(options.DefaultDataDirectory, CancellationToken.None);
+        var first = await runtime.Novels.CreateNovelAsync(new("雾", "", ""), CancellationToken.None);
+        var second = await runtime.Novels.CreateNovelAsync(new("海", "", ""), CancellationToken.None);
+        var chapter = await runtime.Chapters.CreateChapterAsync(new(first.Id, "雾"), CancellationToken.None);
+        var other = await runtime.Chapters.CreateChapterAsync(new(first.Id, "雨"), CancellationToken.None);
+        const string outline = "outlines/001.md";
+        await runtime.Chapters.SaveContentAsync(new(first.Id, outline, "原细纲"), CancellationToken.None);
+        var state = HeadlessAppState.Create(runtime);
+        await state.ReloadNovelsAsync();
+        await state.SelectNovelAsync(first.Id);
+        await state.OpenFileTabAsync(chapter.FilePath, chapter.Title, initialViewMode: "outline");
+        var id = state.ActiveTab!.Id;
+        Assert.Equal("原细纲", state.ActiveTab.OutlineContent);
+        state.UpdateTab(id, t => t with { Content = "我的正文", IsDirty = true, OutlineContent = "我的细纲", IsOutlineDirty = true });
+        await runtime.Chapters.SaveContentAsync(new(first.Id, chapter.FilePath, "外部正文"), CancellationToken.None);
+        await runtime.Chapters.SaveContentAsync(new(first.Id, outline, "外部细纲"), CancellationToken.None);
+        await state.OpenFileTabAsync(other.FilePath, other.Title);
+        var otherId = state.ActiveTab!.Id;
+        state.UpdateTab(otherId, t => t with { Content = "雨里", IsDirty = true });
+        state.ActivePanelCell.Value = "novels";
+        await state.SelectNovelAsync(second.Id);
+        Assert.Equal(first.Id, state.ActiveNovelIdCell.Peek());
+        Assert.Equal("chapters", state.ActivePanelCell.Peek());
+        Assert.Equal(id, state.ActiveTab!.Id);
+        Assert.Equal("外部正文", state.ActiveTab.CurrentConflict);
+        Assert.Equal("外部细纲", state.ActiveTab.OutlineConflict);
+        Assert.Equal("雨里", await runtime.Chapters.GetContentAsync(first.Id, other.FilePath, CancellationToken.None));
+
+        state.ResolveConflict(state.ActiveTab, keepMine: false);
+        Assert.Equal("外部正文", state.ActiveTab.Content);
+        Assert.False(await state.FlushDraftsAsync());
+        Assert.Equal("outline", state.ActiveTab.ViewMode);
+        // 查看差异后若磁盘又被修改，第一次确认只对看过的版本有效。
+        await runtime.Chapters.SaveContentAsync(new(first.Id, outline, "第二次修改"), CancellationToken.None);
+        state.ResolveConflict(state.ActiveTab, keepMine: true);
+        Assert.False(await state.FlushDraftsAsync());
+        Assert.Equal("第二次修改", state.ActiveTab.CurrentConflict);
+        Assert.Equal("我的细纲", state.ActiveTab.OutlineContent);
+        Assert.Equal("第二次修改", await runtime.Chapters.GetContentAsync(first.Id, outline, CancellationToken.None));
+        state.ResolveConflict(state.ActiveTab, keepMine: true);
+        await Task.WhenAll(state.SaveDraftAsync(first.Id, id, true), state.FlushDraftsAsync());
+        Assert.False(state.HasDrafts);
+        Assert.Null(state.ActiveTab.CurrentConflict);
+        state.ChatDraftCell.Value = "不要带到下一本";
+        state.UpdateTab(otherId, t => t with { Content = "切换前输入", IsDirty = true });
+        await state.SelectNovelAsync(second.Id);
+        Assert.Equal(second.Id, state.ActiveNovelIdCell.Peek());
+        Assert.Empty(state.EditorTabsCell.Peek());
+        Assert.Empty(state.ChatDraftCell.Peek());
+        Assert.Equal("我的细纲", await runtime.Chapters.GetContentAsync(first.Id, outline, CancellationToken.None));
+        Assert.Equal("外部正文", await runtime.Chapters.GetContentAsync(first.Id, chapter.FilePath, CancellationToken.None));
+        Assert.Equal("切换前输入", await runtime.Chapters.GetContentAsync(first.Id, other.FilePath, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task FailedSaveKeepsDraftUntilDiscardIsConfirmed()
+    {
+        NovelistAwApplication.EnsureLibrariesRegistered();
+        var options = CreateOptions();
+        await using var runtime = DesktopAppRuntime.Create(options);
+        await runtime.Initialization.InitializeAsync(options.DefaultDataDirectory, default);
+        var book = await runtime.Novels.CreateNovelAsync(new("潮汐", "", ""), default);
+        var chapter = await runtime.Chapters.CreateChapterAsync(new(book.Id, "旧船票"), default);
+        var state = HeadlessAppState.Create(runtime);
+        await state.EnterWorkspaceAsync(false);
+        await state.OpenFileTabAsync(chapter.FilePath, chapter.Title);
+        await runtime.Chapters.DeleteChapterAsync(new(book.Id, chapter.Id), default);
+        state.UpdateTab(state.ActiveTab!.Id, t => t with { Content = "待恢复", IsDirty = true });
+        Assert.False(await state.FlushDraftsAsync());
+        Assert.Contains("章节", state.ActiveTab.CurrentError);
+        using var builder = CreateHeadlessBuilder(960, 640);
+        using var host = builder.CreateHost(Context.Provide(runtime, Context.Provide(state, new NovelistRootView())));
+        ArcTheme.Attach(host.Root);
+        NovelistTheme.Apply(host.Root, false);
+        host.RunFrame();
+        void Click(string label)
+        {
+            var target = Descendants(host.Root.RootElement!).First(e => e.TextContent == label && !e.Children.Any());
+            host.Root.Input.DispatchClick(target);
+            host.RunFrame();
+        }
+        using var error = host.CaptureSnapshot(1f);
+        SaveSnapshot(error!, "save-error");
+        Click("放弃本页修改");
+        Assert.NotNull(state.ConfirmRequestCell.Peek());
+        Click("取消");
+        Assert.Equal("待恢复", state.ActiveTab!.Content);
+        Assert.True(state.HasDrafts);
+        Click("放弃本页修改");
+        Click("放弃并关闭");
+        Assert.False(state.HasDrafts);
+        Assert.Empty(state.EditorTabsCell.Peek());
+        Assert.Empty(await runtime.Chapters.GetChaptersAsync(book.Id, default));
+    }
+
+    [Fact]
+    public async Task RemovingActiveNovelClearsOldTabsNavigationAndUndoEvenWithMatchingPaths()
+    {
+        var options = CreateOptions();
+        await using var runtime = DesktopAppRuntime.Create(options);
+        await runtime.Initialization.InitializeAsync(options.DefaultDataDirectory, CancellationToken.None);
+        var first = await runtime.Novels.CreateNovelAsync(new("雾", "", ""), CancellationToken.None);
+        var second = await runtime.Novels.CreateNovelAsync(new("海", "", ""), CancellationToken.None);
+        var a = await runtime.Chapters.CreateChapterAsync(new(first.Id, "雾"), CancellationToken.None);
+        var b = await runtime.Chapters.CreateChapterAsync(new(second.Id, "海"), CancellationToken.None);
+        Assert.Equal(a.FilePath, b.FilePath);
+        await runtime.Chapters.SaveContentAsync(new(first.Id, a.FilePath, "雾里"), CancellationToken.None);
+        await runtime.Chapters.SaveContentAsync(new(second.Id, b.FilePath, "海上"), CancellationToken.None);
+        var state = HeadlessAppState.Create(runtime);
+        await state.ReloadNovelsAsync();
+        await state.SelectNovelAsync(first.Id);
+        await state.OpenFileTabAsync(a.FilePath, a.Title);
+        state.UndoDeletedChapterCell.Value = new(first.Id, 2, "船票", "正文", "细纲");
+        state.NavigateToEntity("characters", 42);
+        state.PendingHighlightCell.Value = new(a.FilePath, 0, 1);
+        state.ActiveReferenceAnchorIdCell.Value = 7;
+        await state.ReloadNovelsAsync();
+        Assert.Equal("雾里", state.ActiveTab!.Content);
+        await runtime.Novels.DeleteNovelAsync(first.Id, CancellationToken.None);
+        await state.ReloadNovelsAsync();
+        Assert.Equal(second.Id, state.ActiveNovelIdCell.Peek());
+        Assert.Empty(state.EditorTabsCell.Peek());
+        Assert.Empty(state.ActiveContentCell.Peek());
+        Assert.Null(state.ActiveTabIdCell.Peek());
+        Assert.Null(state.UndoDeletedChapterCell.Peek());
+        Assert.Null(state.NavigationIntentCell.Peek());
+        Assert.Null(state.PendingHighlightCell.Peek());
+        Assert.Null(state.ActiveReferenceAnchorIdCell.Peek());
+        Assert.Equal(0, state.CharacterFocusIdCell.Peek());
+        await state.OpenFileTabAsync(b.FilePath, b.Title);
+        Assert.Equal("海上", state.ActiveTab!.Content);
+        await runtime.Novels.DeleteNovelAsync(second.Id, CancellationToken.None);
+        await state.ReloadNovelsAsync();
+        Assert.Empty(state.EditorTabsCell.Peek());
+        Assert.Equal("novels", state.ActivePanelCell.Peek());
     }
 
     [Theory]
@@ -455,6 +735,7 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
         var container = new Div { Class = "novelist-root", Children = { settings, new HelpDialog() } };
         using var builder = CreateHeadlessBuilder(960, 640);
         using var host = builder.CreateHost(Context.Provide(runtime, Context.Provide(state, container)));
+        state.AttachHost(new Window(), host);
         ArcTheme.Attach(host.Root);
         var root = host.Root.RootElement!;
         ulong Capture(string name)
@@ -494,10 +775,15 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
             Assert.Equal(palette.Accent, root.GetStyleOverride("--primary"));
         }
         settings.SelectTab("embedding");
+        PumpUntil(host, () => Descendants(root).Any(e => e.TextContent?.Contains("sqlite-vec") == true));
         Capture("embedding");
         Assert.DoesNotContain(Descendants(root), e => e.TextContent?.Contains("1024 维") == true);
         Assert.Contains(Descendants(root), e => e.TextContent == "在线向量服务");
         Assert.Contains(Descendants(root), e => e.TextContent?.Contains("512 维") == true);
+        host.Root.Input.DispatchClick(Descendants(root).First(e => e.TextContent == "在线向量服务"));
+        Capture("embedding-online");
+        Assert.Contains(Descendants(root), e => e.HasClass("novelist-selected") && e.TextContent == "在线向量服务");
+        Assert.True(Assert.Single(Descendants(root).OfType<InputElement>(), e => e.Placeholder == "API Key").IsPassword);
 
         settings.SelectTab("general");
         Capture("general");
@@ -721,7 +1007,8 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
         var dispatcher = host.Dispatcher!;
         var drain = dispatcher.GetType().GetMethod("Drain")!.CreateDelegate<Action>(dispatcher);
         var wait = dispatcher.GetType().GetMethod("WaitForWork")!.CreateDelegate<Action<TimeSpan>>(dispatcher);
-        for (var i = 0; i < 200 && !ready(); i++)
+        var timeout = System.Diagnostics.Stopwatch.StartNew();
+        while (!ready() && timeout.Elapsed < TimeSpan.FromSeconds(5))
         {
             wait(TimeSpan.FromMilliseconds(10));
             drain();

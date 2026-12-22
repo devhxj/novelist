@@ -273,6 +273,9 @@
             if (novelId != _lastLoadedNovelId)
             {
                 Chapters = Array.Empty<ChapterPayload>();
+                Skills = [];
+                NewChapterTitle = NewSkillName = "";
+                ShowNewSkill = false;
                 MenuChapter = RenamingChapterId = 0;
                 ShowNewChapter = false;
             }
@@ -381,6 +384,7 @@
             await App.Runtime.Chapters.UpdateChapterTitleAsync(novelId, ch.ChapterNumber, nextTitle, CancellationToken.None);
             App.PostUi(() =>
             {
+                if (novelId != App.ActiveNovelIdCell.Peek()) return;
                 RenamingChapterId = 0;
                 RenameChapterTitle = string.Empty;
                 var tab = App.EditorTabsCell.Value.FirstOrDefault(t => t.Kind == "file" && t.Path == ch.FilePath);
@@ -409,17 +413,17 @@
             $"确定要删除「第{ch.ChapterNumber}章 {ch.Title}」及其细纲吗？删除后可通过底部提示条撤销恢复。",
             async () =>
             {
-                // W3-06：删除前预读正文与细纲，提供撤销恢复能力
-                string content = string.Empty;
-                string outlineContent = string.Empty;
-                try { content = await App.Runtime.Chapters.GetContentAsync(novelId, ch.FilePath, CancellationToken.None); } catch { }
-                try { outlineContent = await App.Runtime.Chapters.GetContentAsync(novelId, $"outlines/{ch.ChapterNumber:D3}.md", CancellationToken.None); } catch { }
+                if (novelId != App.ActiveNovelIdCell.Peek() || !await App.FlushDraftsAsync()) return;
+                // 只有正文和细纲均可读取时才允许删除，避免撤销时恢复出空文件。
+                var content = await App.Runtime.Chapters.GetContentAsync(novelId, ch.FilePath, CancellationToken.None);
+                var outlineContent = await App.Runtime.Chapters.GetContentAsync(novelId, $"outlines/{ch.ChapterNumber:D3}.md", CancellationToken.None);
 
                 await App.Runtime.Chapters.DeleteChapterAsync(
                     new DeleteChapterPayload(novelId, ch.Id),
                     CancellationToken.None);
                 App.PostUi(() =>
                 {
+                    if (novelId != App.ActiveNovelIdCell.Peek()) return;
                     App.CloseTabsByPaths([ch.FilePath, $"outlines/{ch.ChapterNumber:D3}.md"]);
                     App.UndoDeletedChapterCell.Value = new DeletedChapterSnapshot(novelId, ch.ChapterNumber, ch.Title, content, outlineContent);
                     App.Toasts.Info($"已删除第{ch.ChapterNumber}章，可点击底部「撤销删除」恢复");
@@ -438,9 +442,11 @@
             $"确定要删除技能「{sk.Name}」吗？此操作无法撤销。",
             async () =>
             {
+                if (novelId != App.ActiveNovelIdCell.Peek() || !await App.FlushDraftsAsync()) return;
                 await App.Runtime.Skills.DeleteSkillAsync(new DeleteSkillPayload(novelId, sk.Name, sk.Source), CancellationToken.None);
                 App.PostUi(() =>
                 {
+                    if (novelId != App.ActiveNovelIdCell.Peek()) return;
                     App.CloseTabsByPaths([SkillPath(sk)]);
                     App.Toasts.Success($"已删除技能「{sk.Name}」");
                 });
@@ -471,7 +477,10 @@
         }
         finally
         {
-            App.PostUi(() => LoadingChapters = false);
+            App.PostUi(() =>
+            {
+                if (IsMounted && novelId == App.ActiveNovelIdCell.Peek()) LoadingChapters = false;
+            });
         }
     }
 
@@ -486,7 +495,10 @@
         try
         {
             var list = await App.Runtime.Skills.ListSkillsAsync(new ListSkillsPayload(novelId), CancellationToken.None);
-            App.PostUi(() => Skills = list);
+            App.PostUi(() =>
+            {
+                if (IsMounted && novelId == App.ActiveNovelIdCell.Peek()) Skills = list;
+            });
         }
         catch (Exception ex)
         {
@@ -502,6 +514,7 @@
             var list = await App.Runtime.ReferenceAnchors.GetAnchorsAsync(queryNovelId, CancellationToken.None);
             App.PostUi(() =>
             {
+                if (!IsMounted || novelId != App.ActiveNovelIdCell.Peek()) return;
                 App.ReferenceAnchorsCell.Value = list;
                 if (list.Count == 0)
                 {
@@ -540,11 +553,12 @@
                 CancellationToken.None);
             App.PostUi(() =>
             {
+                if (novelId != App.ActiveNovelIdCell.Peek()) return;
                 NewChapterTitle = string.Empty;
                 ShowNewChapter = false;
             });
             await LoadChaptersAsync(novelId);
-            await App.OpenFileTabAsync(created.FilePath, created.Title);
+            if (novelId == App.ActiveNovelIdCell.Peek()) await App.OpenFileTabAsync(created.FilePath, created.Title);
         }
         catch (Exception ex)
         {
@@ -570,15 +584,20 @@
         try
         {
             await App.Runtime.Chapters.SaveContentAsync(
-                new SaveContentPayload(novelId, path, template),
+                new SaveContentPayload(novelId, path, template, Novelist.Core.App.ChapterContentBaselineHash.Compute("")),
                 CancellationToken.None);
             App.PostUi(() =>
             {
+                if (novelId != App.ActiveNovelIdCell.Peek()) return;
                 NewSkillName = string.Empty;
                 ShowNewSkill = false;
             });
             await LoadSkillsAsync(novelId);
-            await App.OpenFileTabAsync(path, $"技能: {name}", false, "edit");
+            if (novelId == App.ActiveNovelIdCell.Peek()) await App.OpenFileTabAsync(path, $"技能: {name}", false, "edit");
+        }
+        catch (Novelist.Core.Bridge.BridgeRequestException ex) when (ex.Code == Novelist.Contracts.Bridge.BridgeErrorCodes.ContentConflict)
+        {
+            App.PostUi(() => App.Toasts.Warning($"已存在技能「{name}」，请更换名称或直接编辑。"));
         }
         catch (Exception ex)
         {
