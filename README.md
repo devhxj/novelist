@@ -60,6 +60,8 @@ dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop
 
 ### 2026-12-22
 
+Windows x64 提供安装版、完整便携版和可按需补充本地检索的核心包。[选择下载文件](docs/releases/release-process.md#安装包和便携包)
+
 [写作区](docs/architecture/03-ux-information-architecture-and-workflows.md#写作与审阅) 在切书和关窗前检查正文、细纲的保存状态。窄窗下可以同时查看提交、文件和差异。[查看更新记录](docs/releases/release-notes.md)
 
 ## 许可与来源

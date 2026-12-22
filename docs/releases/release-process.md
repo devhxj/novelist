@@ -2,7 +2,7 @@
 
 [开发环境](../build-setup.md) · [验收要求](../architecture/05-development-roadmap-and-acceptance-gates.md) · [更新记录](release-notes.md)
 
-[Release 工作流](../../.github/workflows/release.yml) 生成 Windows x64 安装程序及 `sha256sums.txt`。便携包和其他平台的构建需单独执行。以下命令从仓库根目录运行。
+[Release 工作流](../../.github/workflows/release.yml) 使用 [C# 单文件工具](../../scripts/Package.cs) 生成 Windows x64 安装程序、四个便携包及 `sha256sums.txt`。其他平台需单独构建。以下命令从仓库根目录运行。
 
 ## Windows x64 原生发布
 
@@ -12,7 +12,7 @@
 bash scripts/novelist-publish.sh win-x64
 ```
 
-[发布脚本](../../scripts/novelist-publish.sh) 先在暂存目录生成文件，成功后**替换整个输出目录**。默认位置为 `build/bin/novelist/`。只把 `PUBLISH_DIR` 指向专用构建目录。交付时保留可执行文件旁的原生库和资源。
+[发布脚本](../../scripts/novelist-publish.sh) 先在暂存目录生成文件，附带 `LICENSE` 和 `NOTICE`，成功后**替换整个输出目录**。默认位置为 `build/bin/novelist/`。只把 `PUBLISH_DIR` 指向专用构建目录。交付时保留可执行文件旁的原生库和资源。
 
 Windows x64 的 Release 原生编译选项统一在[桌面项目](../../src/Novelist.App/Novelist.App.csproj)中设置。常规发布、安装程序和便携包均默认使用 `OptimizationPreference=Size`，合并相同方法体，保留异常堆栈和中文资源。
 
@@ -44,28 +44,23 @@ foreach ($arguments in @('--smoke-test', '--smoke-test --software')) {
 
 ### 安装包和便携包
 
-安装 Inno Setup 6，确保 Git Bash 能找到 `iscc`。安装路径、快捷方式和打包范围由[安装脚本](../../build/package/windows/setup.iss)定义。安装程序用 LZMA2 的 `ultra` 档固实压缩。设置 `PUBLISH_DIR` 时，脚本将该目录的绝对路径传给 Inno Setup。下列命令会重新发布，再生成 `build/dist/novelist-v1.2.3-windows-amd64.exe`。版本号仅作示范。
+在 Windows 上安装 Git Bash、7-Zip 和 Inno Setup 6。便携版 Inno Setup 可放在 `build/runtime/tools/inno/`。若工具安装在自定义位置，可将环境变量 `GIT_BASH`、`SEVEN_ZIP`、`ISCC_PATH` 分别设为可执行文件的路径。传入不带 `v` 的版本号。
 
-```bash
-VERSION=1.2.3 bash scripts/novelist-package-windows.sh
+```sh
+dotnet run --file scripts/Package.cs -- 1.2.3
 ```
 
-在 Windows 上用 PowerShell 7、Git Bash 和 7-Zip 生成便携包。可以用 `-GitBash` 和 `-SevenZip` 指定程序路径。使用默认的 NativeAOT 和模型打包设置。
-
-```powershell
-pwsh -File scripts/novelist-package-portable.ps1
-```
-
-[便携包脚本](../../scripts/novelist-package-portable.ps1) 在隔离目录重新发布，验证完整包、启动解压后的核心包，再组合运行库和模型，逐文件比较哈希并再次自检。产物位于 `build/dist/`。
+[打包工具](../../scripts/Package.cs) 在独立的临时目录执行一次 NativeAOT 发布，核对主程序版本和依赖，解压核心包做启动自检。补齐运行库和模型后、单独解压完整包后，分别与发布目录逐文件比对 SHA-256 并运行软件渲染自检。安装程序使用同一份发布目录和 [Inno Setup 配置](../../build/package/windows/setup.iss)。通过检查后将以下文件和 `sha256sums.txt` 写入 `build/dist/v1.2.3/`。
 
 | 文件名 | 使用方法 |
 |---|---|
+| `novelist-v1.2.3-windows-amd64.exe` | 安装完整版，包含本地检索运行库和模型 |
 | `novelist-win-x64-aot-full.7z` | 直接解压整个目录，包含以下三部分 |
 | `novelist-win-x64-aot-core.7z` | 主程序、SQLite、sqlite-vec 和 libgit2，可独立启动 |
 | `novelist-win-x64-aot-onnx-runtime.7z` | 将 ONNX 运行库解压到核心包同一目录 |
 | `novelist-win-x64-aot-bge-small-zh.7z` | 将 Small 模型、词表和许可按原目录结构合并到上面两部分 |
 
-安装程序编译、自检与实际安装是三个不同的验证步骤。
+仅构建安装程序时，运行 `VERSION=1.2.3 bash scripts/novelist-package-windows.sh`，输出到 `build/dist/`。安装程序编译、自检与实际安装是三个不同的验证步骤。
 
 ## 其他平台
 
@@ -87,8 +82,8 @@ Linux 脚本需要 appimagetool，macOS 脚本使用 hdiutil。两个包装脚�
 
 1. 核对 `git status` 和 `git log master..dev --format=full`，向维护者确认发布范围。以 `master` 为目标创建 PR，英文标题不超过 60 字符，正文包含 Summary 和 Test plan。合并保留完整提交历史及 `dev` 分支，采用 `--no-ff`。
 2. 检查最近标签。手动运行 Release 时选择待发布提交，输入 `1.2.3` 或 `v1.2.3`，按需选择草稿或预发布。也可推送指向目标提交的 `vMAJOR.MINOR.PATCH` 标签，允许预发布后缀。带后缀的版本会标为预发布。
-3. 工作流在 Windows 构建，执行软件渲染自检，再调用 Inno Setup。标签触发时要求 MinVer 与标签一致。手动触发时工作流可创建缺失的标签，已有同名标签必须指向当前提交。
-4. 核对安装包、校验值和自动生成的发布说明。面向用户的发布内容用中文概括新增功能和问题修复。同步[更新记录](release-notes.md)及两个首页的最新日期块。
+3. 工作流在 Windows 打包并自检，发布任务下载产物后再次校验 SHA-256。标签触发时要求 MinVer 与标签一致。手动触发时工作流可创建缺失的标签，已有同名标签必须指向当前提交。
+4. 核对安装包、四个便携包、校验值和自动生成的发布说明。面向用户的发布内容用中文概括新增功能和问题修复。同步[更新记录](release-notes.md)及两个首页的最新日期块。
 
 ## 更新检查
 

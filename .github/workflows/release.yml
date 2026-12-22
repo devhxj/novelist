@@ -27,6 +27,9 @@ permissions:
 jobs:
   build-windows:
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
@@ -106,33 +109,17 @@ jobs:
           echo "draft=$draft" >> "$GITHUB_OUTPUT"
           echo "Release/build version: $tag"
 
-      - name: Publish Novelist
-        shell: bash
-        run: bash scripts/novelist-publish.sh win-x64
-
-      - name: Verify NativeAOT desktop startup and local storage
-        shell: pwsh
-        timeout-minutes: 2
-        run: |
-          $app = Start-Process -FilePath build/bin/novelist/novelist.exe -ArgumentList '--smoke-test','--software' -WindowStyle Hidden -PassThru -Wait
-          if ($app.ExitCode -ne 0) {
-            Get-Content -LiteralPath "$env:LOCALAPPDATA/Novelist/logs/desktop.log" -Tail 40
-            throw "Novelist smoke test failed ($($app.ExitCode))"
-          }
-
       - name: Install Inno Setup
         run: choco install innosetup -y --limit-output
 
-      - name: Package Windows installer
-        shell: bash
-        run: |
-          export PATH="/c/Program Files (x86)/Inno Setup 6:$PATH"
-          iscc build/package/windows/setup.iss
+      - name: Build and verify NativeAOT installer and portable packages
+        run: dotnet run --file scripts/Package.cs -- "$VERSION"
 
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: build/dist/*.exe
+          path: build/dist/${{ steps.version.outputs.tag }}/
+          if-no-files-found: error
 
   release:
     needs: [build-windows]
@@ -149,6 +136,10 @@ jobs:
         with:
           name: windows
           path: dist
+
+      - name: Verify downloaded packages
+        working-directory: dist
+        run: sha256sum --check --strict sha256sums.txt
 
       - name: Ensure release tag
         env:
@@ -171,11 +162,6 @@ jobs:
             git tag -a "$TAG" -m "release: $TAG"
             git push origin "$TAG"
           fi
-
-      - name: Generate checksums
-        run: |
-          cd dist
-          sha256sum *.exe > sha256sums.txt
 
       - name: Create GitHub Release
         env:

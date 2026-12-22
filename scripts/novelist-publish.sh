@@ -64,6 +64,7 @@ else
 fi
 
 dotnet "${publish_args[@]}"
+cp LICENSE NOTICE "$STAGING_DIR/"
 
 if [ -d build/runtime/onnx ]; then
     mkdir -p "$STAGING_DIR/runtime"

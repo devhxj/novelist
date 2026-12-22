@@ -60,6 +60,8 @@ dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop
 
 ### 2026-12-22
 
+Windows x64 builds include an installer, a full portable archive and a smaller core package with optional local search components. [Compare downloads](docs/releases/release-process.md#安装包和便携包)
+
 The [writing workspace](docs/architecture/03-ux-information-architecture-and-workflows.md#写作与审阅) checks for unsaved chapters and outlines before switching books or closing the window. On narrow screens, Git history shows the diff below the commit and file lists. [Release notes in Chinese](docs/releases/release-notes.md)
 
 ## License and attribution

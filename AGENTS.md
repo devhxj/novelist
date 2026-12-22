@@ -6,6 +6,8 @@ Novelist is a pure C# **.NET 11 + AwAUI** cross-platform self-drawn desktop app 
 
 ## Build, Test, and Development Commands
 
+Do not create or run PowerShell script files (`.ps1`). Use single-file C# apps for automation, including temporary helpers. Run them from the repository root with `dotnet run --file scripts/Name.cs -- <arguments>`.
+
 - `dotnet restore Novelist.slnx`: restore all .NET 11 and AwAUI packages.
 - `dotnet build Novelist.slnx --no-restore`: compile all projects, `.awaui` source generators, and Tailwind CSS stylesheets.
 - `dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop`: run the .NET 11 + AwAUI desktop app.
@@ -14,7 +16,7 @@ Novelist is a pure C# **.NET 11 + AwAUI** cross-platform self-drawn desktop app 
 - `dotnet test Novelist.slnx --no-restore -v minimal`: run all .NET unit, integration, and `AwAUI.Headless` UI tests used by CI.
 - `bash scripts/novelist-publish.sh win-x64` publishes NativeAOT to `build/bin/novelist/` on Windows with the .NET 11 SDK, MSVC x64 tools and Windows SDK. Set `NATIVE_AOT=0` for a self-contained CoreCLR build.
 - `build/bin/novelist/novelist.exe --smoke-test --software` checks the published desktop app against a temporary workspace. Wait for exit code 0. Keep the native libraries alongside the executable.
-- `pwsh -File scripts/novelist-package-portable.ps1` builds and verifies separate Windows x64 core, ONNX runtime, BGE Small model and full 7z packages under `build/dist/`. Requires PowerShell 7, Git Bash and 7-Zip.
+- `dotnet run --file scripts/Package.cs -- 1.2.3` builds and verifies the Windows x64 installer, portable archives and SHA-256 checksums under `build/dist/v1.2.3/`. Requires Git Bash, 7-Zip and Inno Setup 6.
 - `VERSION=1.2.3 bash scripts/novelist-package-windows.sh`: build the Windows installer into `build/dist/`.
 
 ## Authoritative Architecture & Roadmap Docs
