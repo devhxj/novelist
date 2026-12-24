@@ -70,4 +70,6 @@ Windows x64 提供安装版、完整便携版和可按需补充本地检索的�
 
 ## 许可与来源
 
-项目最初基于 [goink](https://github.com/sigpanic/goink) 的 MIT 许可版本。Novelist 使用 [MIT 许可](LICENSE)，不合并上游变更许可后的代码。分发时请保留版权与许可声明，参见 [NOTICE](NOTICE) 和[随包模型许可](build/package/bge-small-LICENSE.txt)。
+Novelist 有权授权的原创部分采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。第 2 条将 Anthropic 及条款列明的关联方等排除在授权范围外。其他用户可依照协议使用、修改、分发和商用。v0.1.1 及更早版本沿用发布时的许可。
+
+本项目源自 [goink](https://github.com/sigpanic/goink) 的 MIT 许可版本，未合并上游变更许可后的代码。上游代码继续适用 MIT 许可。分发时请保留 [LICENSE](LICENSE)、含上游 MIT 全文的 [NOTICE](NOTICE) 及适用的第三方声明，包括[随包模型许可](build/package/bge-small-LICENSE.txt)。

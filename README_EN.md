@@ -70,4 +70,6 @@ The [writing workspace](docs/architecture/03-ux-information-architecture-and-wor
 
 ## License and attribution
 
-Novelist began as a fork of the MIT-licensed version of [goink](https://github.com/sigpanic/goink). It remains [MIT licensed](LICENSE) and does not incorporate upstream code published after the license change. Keep the copyright and permission notices when redistributing. See [NOTICE](NOTICE) and the [bundled model license](build/package/bge-small-LICENSE.txt).
+Original Novelist material is available under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) where authorized by its copyright holders. Section 2 excludes Anthropic and the other parties it defines. Other users may use, modify, redistribute and sell the work under the license terms. Releases through v0.1.1 retain their original terms.
+
+Novelist began as a fork of the MIT-licensed version of [goink](https://github.com/sigpanic/goink) and does not incorporate upstream code published after the license change. The original goink material remains under MIT. When redistributing, include [LICENSE](LICENSE), [NOTICE](NOTICE) with the full upstream MIT license, and applicable third-party notices, including the [bundled model license](build/package/bge-small-LICENSE.txt).

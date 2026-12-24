@@ -1,19 +1,41 @@
 Novelist
 ========
 
-Novelist is released under the MIT License. See LICENSE.
+The MIT + NO CLAUDE License (MITNC-1.0) in LICENSE applies to original
+Novelist material that its copyright holders have authorized for release
+under those terms. Earlier releases, including v0.1.1, retain the terms
+distributed with them.
 
-Origin and attribution
-----------------------
+Third-party code, models and other assets retain their respective licenses.
+When redistributing Novelist, include LICENSE, this NOTICE and all applicable
+third-party notices.
 
-This repository began as a fork of a MIT-licensed upstream writing project and
-has since been renamed and substantially rebuilt as Novelist, a .NET 11
-desktop app built with AwAUI. The specific upstream
-attribution is kept in README.
+Upstream attribution
+--------------------
 
-The upstream project later changed its license. Novelist does not merge
-post-relicense upstream code and remains distributed under the MIT License for
-the code in this repository.
+Novelist began as a fork of the MIT-licensed version of goink
+(https://github.com/sigpanic/goink). It does not incorporate upstream code
+published after goink changed its license. The original goink material
+remains under the following terms.
 
-The MIT copyright and permission notice in LICENSE must be preserved in copies
-or substantial portions of this software.
+MIT License
+
+Copyright (c) 2026 响滩
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
