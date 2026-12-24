@@ -24,7 +24,7 @@ Sample chapter and assistant feedback from *Fog Harbor at Night* · [Light](asse
 2. Under **设置 → 文本模型** ([Text models](docs/architecture/03-ux-information-architecture-and-workflows.md#配置文本模型)), configure DeepSeek or add a provider. Check the request URL and test the connection. New models start in chat-only mode. For chapter indexing, profiling or author packs, test or enable tool calling under **编辑 → 展开高级配置**. Save the model and configuration, then select it in the writing assistant or under **语料 → 制作**.
 3. Open a chapter and ask, “When did Lin Shen first see the warning on the back of the ticket? Does this chapter contradict the earlier scene?” Keep **手动审批** (Manual approval) enabled to review the diff before saving edits.
 
-**Privacy and costs** · Manuscripts and indexes stay on your device. Chat, chapter indexing, profiling and writing send relevant text to your chosen model and may incur multiple charges. An online embedding service also receives text for indexing or search. Only share material you have permission to process.
+**Privacy and costs** · Manuscripts and indexes stay on your device. Chat, chapter indexing, profiling and writing send relevant text to your chosen model and may incur multiple charges. An online embedding service receives text for indexing or search. If you enable online reranking, the service receives queries and candidate passages, including reference material, and may charge for requests. Only share material you have permission to process.
 
 | Focus mode hides both sidebars | Git history shows what changed |
 |:---:|:---:|
@@ -57,6 +57,10 @@ dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop
 [NativeAOT and packaging](docs/releases/release-process.md) · [Corpus benchmarks](docs/corpus-driven-writing/development-plan.md)
 
 ## Latest updates
+
+### Unreleased
+
+Under **设置 → [检索重排](docs/architecture/03-ux-information-architecture-and-workflows.md#检索重排)** (Settings → Reranking), choose a local model or online service and set the candidate and result limits independently. Reranking is off by default. When enabled, it returns up to 5 of 30 candidates by default and requires no index rebuild.
 
 ### 2026-12-24
 

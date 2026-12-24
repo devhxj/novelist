@@ -10,6 +10,7 @@ namespace Novelist.Infrastructure.App;
 /// </summary>
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, WriteIndented = true)]
 [JsonSerializable(typeof(AppSettingsPayload), TypeInfoPropertyName = "AppSettings")]
+[JsonSerializable(typeof(RerankConfigPayload))]
 [JsonSerializable(typeof(EmbeddingConfigPayload), TypeInfoPropertyName = "EmbeddingConfig")]
 [JsonSerializable(typeof(ModelInfoPayload), TypeInfoPropertyName = "ModelInfo")]
 [JsonSerializable(typeof(StyleSampleStatsPayload), TypeInfoPropertyName = "StyleSampleStats")]

@@ -10,7 +10,7 @@
         <div class="flex items-center justify-between">
             <div class="flex flex-col gap-0.5">
                 <span class="text-sm font-semibold text-foreground">全局搜索</span>
-                <span class="text-xs text-muted-foreground">搜索人物、地点、时间线、故事弧、读者视角、创作偏好与正文（支持关键词与本地 RAG 语义召回）</span>
+                <span class="text-xs text-muted-foreground">搜索人物、地点、时间线、故事弧、读者视角、创作偏好与正文（支持关键词和语义检索）</span>
             </div>
         </div>
         <div class="flex items-center gap-2">
@@ -55,7 +55,11 @@
                         <span class="px-1.5 py-0.5 rounded bg-tag-blue text-tag-blue-foreground shrink-0" style="font-size: 10px;">@NovelistDisplayLabels.SearchHitType(item.Type)</span>
                         <span class="text-sm font-medium text-foreground truncate">@item.Title</span>
                     </div>
-                    @if (item.Relevance > 0)
+                    @if (item.RerankScore is double rerank)
+                    {
+                        <span class="text-xs text-muted-foreground shrink-0">重排 @rerank.ToString("0.000") · 向量 @(Math.Round(item.Relevance * 100))%</span>
+                    }
+                    else if (item.Relevance > 0)
                     {
                         <span class="text-xs text-muted-foreground shrink-0">相关度 @(Math.Round(item.Relevance * 100))%</span>
                     }

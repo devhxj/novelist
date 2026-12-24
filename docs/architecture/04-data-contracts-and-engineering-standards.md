@@ -16,6 +16,12 @@
 | `rag/index.sqlite` | 作品索引和向量状态 |
 | `reference-anchor/index.sqlite` | 参考书来源、拆章检查点与预览、画像、作者包与选择、材料化任务、材料、观察和标本 |
 
+### 重排配置与分数
+
+配置目录中的 `rerank.enc` 独立保存加密的 [RerankConfigPayload](../../src/Novelist.Contracts/App/RerankConfigPayload.cs)，适用于所有作品。模式为 `off`、`onnx` 或 `api`。默认下载目录为配置目录下的 `models/bge-reranker-base-int8/`。数量和超时范围见[检索重排](03-ux-information-architecture-and-workflows.md#检索重排)。在线模式必须设置 `AllowOnline`。
+
+故事记忆和全局语义搜索保留原始 `relevance`，仅成功评分时附带 `rerank_score`。参考书素材保留融合分，在 `ScoreComponents` 中附加 `rerank`。重排分数不写入索引。
+
 ### 画像与分段进度
 
 [画像服务](../../src/Novelist.Infrastructure/App/SqliteReferenceMaterializationService.Story.cs) 在 `reference_story_profiles` 中为每个确认方案各保留一份草稿和已发布画像。在 `reference_story_notes` 中按版本、章节和原文区间保存已审查记录、排除计数和用量。

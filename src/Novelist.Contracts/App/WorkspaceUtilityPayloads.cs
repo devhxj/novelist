@@ -53,7 +53,8 @@ public sealed record SearchResultPayload(
     [property: JsonPropertyName("match_position")] int MatchPosition,
     [property: JsonPropertyName("match_len")] int MatchLen,
     [property: JsonPropertyName("relevance")] double Relevance,
-    [property: JsonPropertyName("panel_id")] string PanelId);
+    [property: JsonPropertyName("panel_id")] string PanelId,
+    [property: JsonPropertyName("rerank_score"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? RerankScore = null);
 
 // U4：语义检索故障降级必须与"没有结果"可区分，否则作者会误以为语料里没有相关内容。
 public sealed record SearchAllResultPayload(
@@ -74,7 +75,8 @@ public sealed record StoryMemoryHitPayload(
     [property: JsonPropertyName("chapter_title")] string ChapterTitle,
     [property: JsonPropertyName("chunk_type")] string ChunkType,
     [property: JsonPropertyName("relevance")] double Relevance,
-    [property: JsonPropertyName("content")] string Content);
+    [property: JsonPropertyName("content")] string Content,
+    [property: JsonPropertyName("rerank_score"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? RerankScore = null);
 
 public sealed record SearchStoryMemoryResultPayload(
     [property: JsonPropertyName("query")] string Query,

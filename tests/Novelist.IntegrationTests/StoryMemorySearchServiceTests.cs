@@ -12,6 +12,52 @@ public sealed class StoryMemorySearchServiceTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "novelist-tests", Guid.NewGuid().ToString("N"));
 
     [Fact]
+    public async Task RerankRespectsFiltersAndIndependentCandidateAndReturnCounts()
+    {
+        var options = CreateOptions();
+        await InitializeAsync(options);
+        var novels = new FileSystemNovelService(options);
+        var chapters = new FileSystemChapterContentService(options, novels);
+        var novel = await novels.CreateNovelAsync(new("旧城", "", ""), default);
+        var chapter = await chapters.CreateChapterAsync(new(novel.Id, "旧城来信"), default);
+        RagSearchHitPayload Hit(int index) => new($"c{index}", novel.Id, 1, "content", index, 0,
+            $"片段{index}", chapter.FilePath, chapter.Title, 0.01 * index, 1 - 0.01 * index);
+        var semantic = new RecordingSemanticSearchService([
+            Hit(0) with { NovelId = novel.Id + 1 }, Hit(1) with { ChunkType = "summary" },
+            Hit(2) with { ChapterNumber = 2 }, Hit(3) with { Relevance = 0.1 },
+            .. Enumerable.Range(4, 10).Select(Hit)
+        ]);
+        var handler = new RerankTests.RankingHandler();
+        using var rerank = new RerankService(options, handler);
+        await rerank.SaveConfigAsync(RerankTests.Online with { Candidates = 12, ReturnCount = 6 }, default);
+        var index = new ReadyRagIndexService(novel.Id);
+        var memory = new RagStoryMemorySearchService(options, novels, chapters, index, semantic, rerank);
+        var query = new SearchStoryMemoryPayload(novel.Id, "旧城", 0, 0.5, [1], ["content"]);
+        var results = (await memory.SearchAsync(query, default)).Results;
+        Assert.Equal(12, semantic.LastTopK);
+        Assert.Equal(6, results.Count);
+        Assert.Equal(Enumerable.Range(4, 10).Select(n => $"片段{n}"), handler.Documents);
+        Assert.Equal(10, handler.TopN);
+        Assert.Equal("Bearer " + RerankTests.Online.ApiKey, handler.Authorization);
+        Assert.Equal("片段13", results[0].Content);
+        Assert.Equal(0.87, results[0].Relevance);
+        Assert.Equal(0.09, results[0].RerankScore);
+        Assert.Single((await memory.SearchAsync(query with { TopK = 1 }, default)).Results);
+
+        await rerank.SaveConfigAsync(RerankTests.Online with { Candidates = 3, ReturnCount = 2 }, default);
+        var workspace = new FileSystemWorkspaceSearchService(options, novels, chapters,
+            ragIndex: index, semanticSearch: semantic, reranker: rerank);
+        var hits = await workspace.SearchAllAsync(novel.Id, "旧城", default);
+        Assert.Equal(3, semantic.LastTopK);
+        Assert.Equal(3, handler.TopN);
+        Assert.False(hits.SemanticDegraded);
+        var ranked = hits.Results.Where(item => item.Type == "rag").ToArray();
+        Assert.Equal(2, ranked.Length);
+        Assert.Equal(0.02, ranked[0].RerankScore);
+        Assert.Equal(0.96, ranked[0].Relevance);
+    }
+
+    [Fact]
     public async Task SearchStoryMemoryFormatsFilteredRagContexts()
     {
         var options = CreateOptions();

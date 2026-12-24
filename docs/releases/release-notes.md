@@ -2,6 +2,10 @@
 
 [使用指南](../architecture/03-ux-information-architecture-and-workflows.md) · [下载 Windows 安装包](https://github.com/devhxj/novelist/releases)
 
+### 未发布
+
+- **[检索重排](../architecture/03-ux-information-architecture-and-workflows.md#检索重排)**　故事记忆、全局语义搜索和参考书素材支持本地 BGE 或在线重排。候选数与返回数可分别配置，默认从最多 30 条中取前 5 条。重排默认关闭，无需重建索引。在线模式须确认允许发送查询和候选正文。
+
 ### 2026-12-24
 
 - **依赖更新**　升级 AwAUI 及 Arc 组件和 Markdig，更新关系图布局依赖，并移除已弃用的桌面启动与文件选择 API。

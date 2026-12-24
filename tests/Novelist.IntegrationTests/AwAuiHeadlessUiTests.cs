@@ -774,20 +774,41 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
             Assert.True(previews.Add(Capture("theme-" + palette.Id)));
             Assert.Equal(palette.Accent, root.GetStyleOverride("--primary"));
         }
+        void AssertEmbeddingActions()
+        {
+            var rerank = Descendants(root).First(e => e.TextContent == "设置重排").BoundingRect;
+            var test = Descendants(root).First(e => e.TextContent == "测试模型").BoundingRect;
+            Assert.Equal(test.Y, rerank.Y);
+            Assert.True(rerank.X + rerank.Width <= test.X);
+        }
+
         settings.SelectTab("embedding");
         PumpUntil(host, () => Descendants(root).Any(e => e.TextContent?.Contains("sqlite-vec") == true));
         Capture("embedding");
+        AssertEmbeddingActions();
         Assert.DoesNotContain(Descendants(root), e => e.TextContent?.Contains("1024 维") == true);
         Assert.Contains(Descendants(root), e => e.TextContent == "在线向量服务");
         Assert.Contains(Descendants(root), e => e.TextContent?.Contains("512 维") == true);
         host.Root.Input.DispatchClick(Descendants(root).First(e => e.TextContent == "在线向量服务"));
         Capture("embedding-online");
+        AssertEmbeddingActions();
         Assert.Contains(Descendants(root), e => e.HasClass("novelist-selected") && e.TextContent == "在线向量服务");
         Assert.True(Assert.Single(Descendants(root).OfType<InputElement>(), e => e.Placeholder == "API Key").IsPassword);
 
+        host.Root.Input.DispatchClick(Descendants(root).First(e => e.TextContent == "设置重排"));
+        PumpUntil(host, () => Descendants(root).Any(e => e.TextContent == "保存重排"));
+        host.Root.Input.DispatchClick(Descendants(root).First(e => e.TextContent == "本地重排"));
+        Capture("rerank-local");
+        Assert.Contains(Descendants(root), e => e.TextContent == "下载模型");
+        Assert.Contains(Descendants(root), e => e.TextContent == "候选数");
+        Assert.Contains(Descendants(root), e => e.TextContent == "返回数");
+        host.Root.Input.DispatchClick(Descendants(root).First(e => e.TextContent == "在线重排"));
+        Capture("rerank-online");
+        Assert.Contains(Descendants(root), e => e.TextContent?.Contains("候选正文") == true);
+        Assert.True(Assert.Single(Descendants(root).OfType<InputElement>(), e => e.Placeholder == "重排 API Key").IsPassword);
         settings.SelectTab("general");
         Capture("general");
-        string[] tabs = ["通用设置", "外观主题", "文本模型", "向量检索"];
+        string[] tabs = ["通用设置", "外观主题", "文本模型", "向量检索", "检索重排"];
         var nav = Descendants(root).Where(e => e.HasClass("text-left") && tabs.Contains(e.TextContent));
         Assert.Equal(tabs, nav.Select(e => e.TextContent));
         Assert.Contains(Descendants(root), e => e.HasClass("text-base") && e.TextContent == "通用设置");
@@ -796,6 +817,58 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
         Capture("text-models");
         Assert.Contains(Descendants(root), e => e.HasClass("text-base") && e.TextContent == "文本模型");
         Assert.Single(Descendants(root), e => e.HasClass("provider-toggle"));
+    }
+
+    [Fact]
+    public async Task RerankSettingsPersistCandidateAndReturnCountsIndependently()
+    {
+        NovelistAwApplication.EnsureLibrariesRegistered();
+        var options = CreateOptions();
+        await using var runtime = DesktopAppRuntime.Create(options);
+        await runtime.Initialization.InitializeAsync(options.DefaultDataDirectory, default);
+        var state = HeadlessAppState.Create(runtime);
+        state.SettingsTabCell.Value = "rerank";
+        state.ShowSettingsCell.Value = true;
+        var settings = new SettingsDialog();
+        using var builder = CreateHeadlessBuilder(960, 640);
+        using var host = builder.CreateHost(Context.Provide(runtime, Context.Provide(state, settings)));
+        state.AttachHost(new Window(), host);
+        ArcTheme.Attach(host.Root);
+        IEnumerable<Element> Elements() => Descendants(host.Root.RootElement!);
+        InputElement Field(string hint) => Elements().OfType<InputElement>().Single(e => e.Placeholder == hint);
+        void Fill(string hint, string value)
+        {
+            var field = Field(hint);
+            field.Focus();
+            field.SelectAll();
+            host.Root.Input.DispatchTextInput(value);
+            host.RunFrame();
+        }
+        void Click(string label)
+        {
+            host.Root.Input.DispatchClick(Elements().First(e => e.TextContent?.Contains(label) == true && !e.Children.Any()));
+            host.RunFrame();
+        }
+
+        PumpUntil(host, () => Elements().Any(e => e.TextContent == "保存重排"));
+        Click("在线重排");
+        Assert.Equal("30", Field("候选数").Value);
+        Assert.Equal("5", Field("返回数").Value);
+        Fill("https://api.cohere.com/v2/rerank", RerankTests.Online.Endpoint);
+        Fill("重排模型 ID", "offline-test");
+        Fill("候选数", "17");
+        Fill("返回数", "9");
+        Click("同意将所有作品");
+        Click("保存重排");
+        PumpUntil(host, () => File.Exists(Path.Combine(options.ConfigDirectory, "rerank.enc")) &&
+            Elements().Any(e => e.TextContent == "保存重排"));
+        settings.SelectTab("general");
+        host.RunFrame();
+        settings.SelectTab("rerank");
+        PumpUntil(host, () => Elements().OfType<InputElement>().Any(e => e.Placeholder == "候选数"));
+        Assert.Equal("17", Field("候选数").Value);
+        Assert.Equal("9", Field("返回数").Value);
+        Assert.Equal("10", Field("秒").Value);
     }
 
     [Fact]

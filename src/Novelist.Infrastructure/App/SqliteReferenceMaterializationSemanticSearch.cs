@@ -14,18 +14,21 @@ public sealed partial class SqliteReferenceMaterializationSemanticSearch : IRefe
     private readonly IEmbeddingConfigurationService _embeddingConfiguration;
     private readonly IEmbeddingClient _embeddings;
     private readonly ISqliteVecQueryProvider _vecQuery;
+    private readonly IRerankService? _reranker;
 
     public SqliteReferenceMaterializationSemanticSearch(
         AppInitializationOptions? options = null,
         IReferenceCorpusDatabasePathResolver? databasePathResolver = null,
         IEmbeddingConfigurationService? embeddingConfiguration = null,
         IEmbeddingClient? embeddings = null,
-        ISqliteVecQueryProvider? vecQuery = null)
+        ISqliteVecQueryProvider? vecQuery = null,
+        IRerankService? reranker = null)
     {
         var initializationOptions = options ?? new AppInitializationOptions();
         _databasePathResolver = databasePathResolver ?? new ReferenceCorpusDatabasePathResolver(initializationOptions);
         _embeddingConfiguration = embeddingConfiguration ?? new FileSystemEmbeddingSettingsService(initializationOptions);
         _embeddings = embeddings ?? new HybridEmbeddingClient();
+        _reranker = reranker;
         _vecQuery = vecQuery ?? new SqliteVecTableProvisioner();
     }
 
@@ -70,7 +73,9 @@ public sealed partial class SqliteReferenceMaterializationSemanticSearch : IRefe
 
         ValidateFrozenEmbedding(snapshot, embeddingOptions);
         var queryVector = await EmbedQueryAsync(normalizedQuery, embeddingOptions, snapshot, cancellationToken);
-        var routeLimit = Math.Min(MaxResults, checked(maxResults * 2));
+        var ranking = await SearchReranking.PrepareAsync(_reranker, cancellationToken);
+        var candidateLimit = ranking.FetchCount(maxResults);
+        var routeLimit = Math.Min(MaxResults, checked(candidateLimit * 2));
         IReadOnlyList<SqliteVecSearchRecord> vectorResults;
         try
         {
@@ -121,15 +126,29 @@ public sealed partial class SqliteReferenceMaterializationSemanticSearch : IRefe
                 "The active materialization generation changed while retrieving materials.");
         }
 
-        return await FuseRoutesAsync(
+        var fused = await FuseRoutesAsync(
             connection,
             snapshot,
             semanticRoute,
             lexicalRoute,
             tagRoutes.Structured,
             tagRoutes.Technique,
-            maxResults,
+            candidateLimit,
             cancellationToken);
+        if (!ranking.Enabled) return fused;
+        var ranked = await ranking.RankAsync(normalizedQuery, fused, hit => hit.Material.Text,
+            ranking.ReturnCount(maxResults, maxResults), cancellationToken);
+        if (await _databasePathResolver.ResolveAsync(cancellationToken) != databasePath ||
+            (await ReadActiveGenerationSnapshotAsync(connection, anchorId, cancellationToken))?.GenerationId != snapshot.GenerationId)
+            throw new ReferenceMaterializationException(ReferenceMaterializationErrorCodes.GenerationIncomplete,
+                "The active materialization generation changed while ranking materials.");
+        return ranked.Select(item => item.Score is double score
+            ? item.Hit with
+            {
+                ScoreComponents = new Dictionary<string, double>(item.Hit.ScoreComponents ?? new Dictionary<string, double>())
+                    { ["rerank"] = score }
+            }
+            : item.Hit).ToArray();
     }
 
     private static async ValueTask<ActiveGenerationSnapshot?> ReadActiveGenerationSnapshotAsync(

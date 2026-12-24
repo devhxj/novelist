@@ -20,6 +20,7 @@ public sealed class RagStoryMemorySearchService : IStoryMemorySearchService
         "content"
     };
 
+    private readonly IRerankService? _reranker;
     private readonly AppInitializationOptions _options;
     private readonly INovelService _novels;
     private readonly IChapterContentService _chapters;
@@ -31,8 +32,10 @@ public sealed class RagStoryMemorySearchService : IStoryMemorySearchService
         INovelService? novels = null,
         IChapterContentService? chapters = null,
         IRagIndexService? ragIndex = null,
-        IRagSemanticSearchService? semanticSearch = null)
+        IRagSemanticSearchService? semanticSearch = null,
+        IRerankService? reranker = null)
     {
+        _reranker = reranker;
         _options = options ?? new AppInitializationOptions();
         _novels = novels ?? new FileSystemNovelService(_options);
         _chapters = chapters ?? new FileSystemChapterContentService(_options, _novels);
@@ -50,7 +53,9 @@ public sealed class RagStoryMemorySearchService : IStoryMemorySearchService
         await EnsureNovelExistsAsync(request.NovelId, cancellationToken);
         await EnsureReadyIndexAsync(request.NovelId, cancellationToken);
 
-        var fetchK = Math.Min(request.TopK * 2, MaxFetchK);
+        var ranking = await SearchReranking.PrepareAsync(_reranker, cancellationToken);
+        var limit = ranking.ReturnCount(request.TopK, input.TopK == 0 ? MaxTopK : input.TopK);
+        var fetchK = ranking.FetchCount(Math.Min(request.TopK * 2, MaxFetchK));
         var hits = await _semanticSearch.SearchAsync(
             request.NovelId,
             request.Query,
@@ -64,15 +69,15 @@ public sealed class RagStoryMemorySearchService : IStoryMemorySearchService
             ? null
             : request.ChunkTypes.ToHashSet(StringComparer.Ordinal);
 
-        var filtered = hits
+        var eligible = hits
+            .Where(hit => hit.NovelId == request.NovelId)
             .Where(hit => hit.Relevance >= request.MinRelevance)
             .Where(hit => chapterFilter is null || chapterFilter.Contains(hit.ChapterNumber))
             .Where(hit => chunkTypeFilter is null || chunkTypeFilter.Contains(hit.ChunkType))
             .OrderByDescending(hit => hit.Relevance)
             .ThenBy(hit => hit.ChapterNumber)
-            .ThenBy(hit => hit.ChunkIndex)
-            .Take(request.TopK)
-            .ToArray();
+            .ThenBy(hit => hit.ChunkIndex);
+        var filtered = await ranking.RankAsync(request.Query, eligible, hit => hit.Content, limit, cancellationToken);
 
         if (filtered.Length == 0)
         {
@@ -87,16 +92,17 @@ public sealed class RagStoryMemorySearchService : IStoryMemorySearchService
 
         var chapterTitles = await LoadChapterTitlesAsync(request.NovelId, cancellationToken);
         var results = filtered
-            .Select(hit => new StoryMemoryHitPayload(
-                hit.ChunkId,
-                hit.ChapterNumber,
-                ResolveChapterTitle(chapterTitles, hit),
-                hit.ChunkType,
-                Math.Round(hit.Relevance, 4),
-                hit.Content))
+            .Select(item => new StoryMemoryHitPayload(
+                item.Hit.ChunkId,
+                item.Hit.ChapterNumber,
+                ResolveChapterTitle(chapterTitles, item.Hit),
+                item.Hit.ChunkType,
+                Math.Round(item.Hit.Relevance, 4),
+                item.Hit.Content,
+                item.Score))
             .ToArray();
 
-        var maxRelevance = filtered.Max(hit => hit.Relevance);
+        var maxRelevance = filtered.Max(item => item.Hit.Relevance);
         return new SearchStoryMemoryResultPayload(
             request.Query,
             results.Length,
@@ -197,6 +203,7 @@ public sealed class RagStoryMemorySearchService : IStoryMemorySearchService
             }
 
             builder.Append(CultureInfo.InvariantCulture, $" — {ChunkTypeLabel(result.ChunkType)}（相关度：{result.Relevance:0.00}）");
+            if (result.RerankScore is double score) builder.Append(CultureInfo.InvariantCulture, $" 重排分：{score:0.000}");
             builder.AppendLine();
             builder.AppendLine();
             builder.Append(result.Content);

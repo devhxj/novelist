@@ -689,6 +689,31 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task RerankAppliesAfterMaterialFusionAndKeepsOriginalScores()
+    {
+        var options = CreateOptions();
+        var (anchor, status, vec) = await CreateCompletedGenerationAsync(options,
+            "# 第一章\n\n雨声压住窗沿，门外响起第三次敲门。\n\n# 第二章\n\n雨声停下后，屋里更安静了。");
+        var handler = new RerankTests.RankingHandler();
+        using var service = new RerankService(options, handler);
+        var search = new SqliteReferenceMaterializationSemanticSearch(options,
+            new ReferenceCorpusDatabasePathResolver(options),
+            new FixedEmbeddingConfigurationService(new EmbeddingRequestOptions(
+                "embedding-provider", "https://example.invalid", "key", "embedding-model", 8, null)),
+            new FixedEmbeddingClient(dimensions: 8), vec, service);
+        var before = await search.SearchAsync(anchor.AnchorId, "雨声", 10, default);
+        Assert.True(before.Count > 1);
+        await service.SaveConfigAsync(RerankTests.Online with { Candidates = 10, ReturnCount = 1 }, default);
+        var hit = Assert.Single(await search.SearchAsync(anchor.AnchorId, "雨声", 10, default));
+        Assert.Equal(before.Select(h => h.Material.Text), handler.Documents);
+        Assert.Equal(status.GenerationId, hit.Material.GenerationId);
+        Assert.Equal(before[^1].Material.MaterialId, hit.Material.MaterialId);
+        Assert.Equal(before[^1].VectorScore, hit.VectorScore);
+        Assert.Equal(before[^1].ScoreComponents!["fused"], hit.ScoreComponents!["fused"]);
+        Assert.Equal((before.Count - 1) * 0.01, hit.ScoreComponents["rerank"]);
+    }
+
+    [Fact]
     public async Task SemanticSearchUsesTheLexicalRouteForShortChineseTerms()
     {
         var options = CreateOptions();

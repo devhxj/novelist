@@ -90,6 +90,10 @@ Core 引用 Contracts。Agent 和 Infrastructure 分别依赖 Core 与 Contracts
 
 ## 作品检索与版本历史
 
+桌面运行时共享一个 [RerankService](../../src/Novelist.Infrastructure/App/RerankService.cs)。[SearchReranking](../../src/Novelist.Infrastructure/App/SearchReranking.cs) 分别应用候选数和返回数。故事记忆和全局搜索先过滤作品范围与原始相关度，参考书素材先融合去重。重排前复核配置，配置变化或评分失败时沿用原顺序，调用方取消则终止。原文始终来自本地候选，同分时保留原有顺序。关闭时各入口沿用原本的数量和排序。
+
+本地重排首次加载时校验模型和分词器的 SHA-256，复用 ONNX 会话。在线重排需单独同意，复用公网地址检查，禁止自动跳转。请求中 `top_n` 取实际候选数以校验整组索引及分数，最终在本地截取结果。
+
 设置、检索和索引共用 `HybridEmbeddingClient`。[SqliteRagIndexService](../../src/Novelist.Infrastructure/App/SqliteRagIndexService.cs) 管理作品文本片段和 sqlite-vec 向量，同时服务于全书搜索与故事记忆。模型、维度、路径或服务端点变化时需要重建。索引发布将正文片段、向量、配置摘要和就绪状态放在同一事务中，失败时回滚。参考书材料化有独立的运行与向量索引。
 
 [LocalOnnxEmbeddingClient](../../src/Novelist.Infrastructure/App/LocalOnnxEmbeddingClient.cs) 使用 WordPiece 和 `vocab.txt` 为 BGE Small 生成 512 维稠密向量。内置模型每批最多处理 16 段，动态输入只补齐到批内最长序列。从连续的三维输出中只复制每段的 `[CLS]` 向量，再做归一化。进程可用的逻辑处理器超过 12 个时，内置模型的算子线程数限制为 6。桌面关闭时先停止后台工作，再释放共享模型资源。

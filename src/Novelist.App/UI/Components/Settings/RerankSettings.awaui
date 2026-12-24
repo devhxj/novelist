@@ -1,0 +1,213 @@
+@using AwAUI.Shadcn
+@using Novelist.App.UI.Components.Common
+@using Novelist.App.UI.State
+@using Novelist.Contracts.App
+
+<div class="flex flex-col gap-3 shrink-0">
+    <span class="text-base font-semibold text-foreground">检索重排</span>
+    <span class="text-xs text-muted-foreground">对故事记忆、全局搜索的语义结果和参考书素材重新排序。无需重建索引。</span>
+    <div class="flex gap-1 p-1 rounded-lg bg-sidebar self-start">
+        <Button Variant="@OptionVariant("off")" Size="ButtonSize.Sm" Disabled="Busy" OnClick="@(_ => Select("off"))">关闭</Button>
+        <Button Variant="@OptionVariant("onnx")" Size="ButtonSize.Sm" Disabled="Busy" OnClick="@(_ => Select("onnx"))">本地重排</Button>
+        <Button Variant="@OptionVariant("api")" Size="ButtonSize.Sm" Disabled="Busy" OnClick="@(_ => Select("api"))">在线重排</Button>
+    </div>
+    @if (Provider == "onnx")
+    {
+        <div class="rounded-lg border border-border p-3 flex flex-col gap-2">
+            <div class="flex items-center justify-between">
+                <span class="text-sm font-medium text-foreground">BGE Reranker Base · INT8</span>
+                <span class="text-xs text-muted-foreground">@(Installed ? "已安装" : "未安装")</span>
+            </div>
+            <span class="text-xs text-muted-foreground">从 ModelScope 下载约 284 MB。重排时查询和正文留在本机。</span>
+            <span class="text-xs text-muted-foreground truncate">@(Folder.Length == 0 ? "使用默认目录" : Folder)</span>
+            <div class="flex gap-2">
+                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="Busy" OnClick="Browse">选择模型目录</Button>
+                @if (Folder != "")
+                {
+                    <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="Busy" OnClick="@(_ => SetFolder(""))">恢复默认目录</Button>
+                }
+                else
+                {
+                    <Button Size="ButtonSize.Sm" Disabled="Busy" OnClick="@(_ => Run("download"))">@(Installed ? "重新下载" : "下载模型")</Button>
+                }
+            </div>
+        </div>
+    }
+    else if (Provider == "api")
+    {
+        <span class="text-xs text-muted-foreground">填写 Cohere 或百炼兼容模式的完整 HTTPS 地址。测试只发送示例文本。</span>
+        <AwAUI.Shadcn.Input Disabled="@Busy" Placeholder="https://api.cohere.com/v2/rerank" Value="@Endpoint" ValueChanged="ChangeEndpoint" />
+        <AwAUI.Shadcn.Input Disabled="@Busy" InputType="@("password")" Placeholder="重排 API Key" Value="@ApiKey" ValueChanged="@(v => ApiKey = v)" />
+        <AwAUI.Shadcn.Input Disabled="@Busy" Placeholder="重排模型 ID" Value="@Model" ValueChanged="@(v => Model = v)" />
+        <div class="text-xs text-tag-amber-foreground bg-tool-amber cursor-pointer rounded-lg px-3 py-2" @onclick="@(_ => { if (!Busy) Allowed = !Allowed; })">
+            [@(Allowed ? "✓" : " ")] 同意将所有作品的查询及候选正文、参考书素材发送到上述服务，可能产生费用。
+        </div>
+    }
+    @if (Provider != "off")
+    {
+        <div class="flex items-center gap-2 text-xs text-foreground">
+            <span>候选数</span>
+            <AwAUI.Shadcn.Input Class="w-16" Disabled="@Busy" Placeholder="候选数" Value="@Candidates" ValueChanged="@(v => Candidates = v)" />
+            <span>返回数</span>
+            <AwAUI.Shadcn.Input Class="w-16" Disabled="@Busy" Placeholder="返回数" Value="@ReturnCount" ValueChanged="@(v => ReturnCount = v)" />
+            <span>超时（秒）</span>
+            <AwAUI.Shadcn.Input Class="w-16" Disabled="@Busy" Placeholder="秒" Value="@Seconds" ValueChanged="@(v => Seconds = v)" />
+        </div>
+        <span class="text-xs text-muted-foreground">候选 2–40 条，返回 1–20 条且不超过候选数。超时（1–120 秒）或失败时沿用原始排序。</span>
+    }
+    else
+    {
+        <span class="text-xs text-muted-foreground">保留原始排序。保存关闭状态会清除已存的重排配置，不删除本地模型。</span>
+    }
+    @if (Error.Length > 0)
+    {
+        <ErrorCallout Title="检索重排" Message="@Error" OnClose="@(() => Error = "")" />
+    }
+    <div class="flex items-center justify-end gap-2">
+        @if (Busy)
+        {
+            <span class="text-xs text-muted-foreground">@Status</span>
+            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" OnClick="@(_ => _operation?.Cancel())">取消</Button>
+        }
+        else
+        {
+            @if (Provider != "off")
+            {
+                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="NeedsConsent" OnClick="@(_ => Run("test"))">测试重排</Button>
+            }
+            <Button Size="ButtonSize.Sm" Disabled="NeedsConsent" OnClick="@(_ => Run("save"))">保存重排</Button>
+        }
+    </div>
+</div>
+
+@code {
+    private AppState App => Use<AppState>();
+    [State] private string _provider = "off";
+    [State] private string _folder = "";
+    [State] private string _endpoint = "";
+    [State] private string _apiKey = "";
+    [State] private string _model = "";
+    [State] private string _candidates = "30";
+    [State] private string _returnCount = "5";
+    [State] private string _seconds = "10";
+    [State] private bool _allowed;
+    [State] private bool _installed;
+    [State] private bool _busy;
+    [State] private string _status = "";
+    [State] private string _error = "";
+    private CancellationTokenSource? _operation;
+    private bool NeedsConsent => Provider == "api" && !Allowed;
+    private ButtonVariant OptionVariant(string value) => Provider == value ? ButtonVariant.Default : ButtonVariant.Ghost;
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        Run("load");
+    }
+
+    protected override void OnUnmount()
+    {
+        _operation?.Cancel();
+        _operation = null;
+        base.OnUnmount();
+    }
+
+    private void Select(string provider)
+    {
+        if (Provider != provider) Allowed = false;
+        Provider = provider;
+        Error = "";
+    }
+
+    private void ChangeEndpoint(string value)
+    {
+        if (Endpoint != value) { Allowed = false; ApiKey = ""; }
+        Endpoint = value;
+    }
+
+    private void SetFolder(string value)
+    {
+        Folder = value;
+        Installed = App.Runtime.Reranker.IsInstalled(value);
+    }
+
+    private void Browse(PointerEvent _) => Run("browse");
+
+    private RerankConfigPayload Draft()
+    {
+        if (Provider == "off") return new();
+        if (!int.TryParse(Candidates, out var count) || !int.TryParse(ReturnCount, out var top) || !int.TryParse(Seconds, out var seconds))
+            throw new ArgumentException("候选数、返回数和超时秒数必须为整数。");
+        return new(Provider, count, seconds, Folder, Endpoint, Model, ApiKey, Allowed, top);
+    }
+
+    private async void Run(string action)
+    {
+        if (Busy) return;
+        var app = App;
+        var service = app.Runtime.Reranker;
+        Busy = true;
+        Status = "处理中…";
+        Error = "";
+        var operation = new CancellationTokenSource();
+        _operation = operation;
+        var token = operation.Token;
+        void Post(Action apply) => app.PostUi(() => { if (_operation == operation) apply(); });
+        try
+        {
+            switch (action)
+            {
+                case "load":
+                    var cfg = await service.GetConfigAsync(token);
+                    Post(() =>
+                    {
+                        Provider = cfg.Provider;
+                        SetFolder(cfg.ModelDirectory);
+                        Endpoint = cfg.Endpoint;
+                        Model = cfg.Model;
+                        ApiKey = cfg.ApiKey;
+                        Allowed = cfg.AllowOnline;
+                        Candidates = cfg.Candidates.ToString();
+                        ReturnCount = cfg.ReturnCount.ToString();
+                        Seconds = cfg.TimeoutSeconds.ToString();
+                    });
+                    break;
+                case "browse":
+                    var path = await app.Runtime.FileDialogs.PickFolderAsync("选择 BGE 重排模型目录", token);
+                    if (!string.IsNullOrEmpty(path)) Post(() => SetFolder(path));
+                    break;
+                case "download":
+                    await service.DownloadAsync(new Progress<int>(n => Post(() => Status = $"正在下载 {n}%")), token);
+                    Post(() => { SetFolder(""); app.Toasts.Success("模型已校验，请测试并保存重排"); });
+                    break;
+                case "test":
+                    await service.TestAsync(Draft(), token);
+                    Post(() => app.Toasts.Success("重排测试成功"));
+                    break;
+                case "save":
+                    var draft = Draft();
+                    await service.SaveConfigAsync(draft, token);
+                    Post(() =>
+                    {
+                        if (draft.Provider != "api") { ApiKey = ""; Allowed = false; }
+                        app.Toasts.Success("重排配置已保存");
+                    });
+                    break;
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            Post(() => Error = ex is ArgumentException or InvalidDataException or TimeoutException or InvalidOperationException
+                ? ex.Message : "操作失败，请检查模型文件、服务地址和网络连接。");
+        }
+        finally
+        {
+            app.PostUi(() =>
+            {
+                if (_operation == operation) { Busy = false; _operation = null; }
+                operation.Dispose();
+            });
+        }
+    }
+}

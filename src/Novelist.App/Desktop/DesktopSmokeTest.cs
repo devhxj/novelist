@@ -130,6 +130,17 @@ internal static class DesktopSmokeTest
             Math.Abs(memory.Results[0].Relevance - similarity) > 0.001)
             throw new InvalidOperationException($"{options.ModelId} 中文检索未命中预期段落。");
         DesktopLaunchLog.Write($"{options.ModelId} sqlite-vec smoke passed. Dimensions={width}, similarity={similarity:F6}.");
+
+        var rerankDirectory = Path.Combine(assets, "bge-reranker-base-int8");
+        if (Directory.Exists(rerankDirectory))
+        {
+            await runtime.Reranker.SaveConfigAsync(new("onnx", Candidates: 3, ModelDirectory: rerankDirectory,
+                ReturnCount: 1), token);
+            var ranked = await runtime.StoryMemory.SearchAsync(new(novelId, "他为何离开故乡？", 0, 0.01, [], []), token);
+            if (ranked.Results.Single() is not { Content: match, RerankScore: > 0 })
+                throw new InvalidOperationException("本地重排未命中预期段落。");
+            DesktopLaunchLog.Write("BGE reranker smoke passed.");
+        }
     }
 
     private static async Task<long> CreateWorkspaceAsync(AppInitializationOptions options)

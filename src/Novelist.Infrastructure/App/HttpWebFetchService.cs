@@ -819,11 +819,12 @@ public sealed class HttpWebFetchService : IWebFetchService, IDisposable
         return bytes.Length == 16 && bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x0D && bytes[3] == 0xB8;
     }
 
-    private static HttpClient CreateDefaultHttpClient(IWebHostAddressResolver resolver)
+    internal static HttpClient CreateDefaultHttpClient(IWebHostAddressResolver resolver, bool useCookies = true)
     {
         var handler = new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
+            UseCookies = useCookies,
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
             ConnectTimeout = TimeSpan.FromSeconds(15),
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),

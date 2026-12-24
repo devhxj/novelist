@@ -27,6 +27,7 @@ public sealed class DesktopAppRuntime : IAsyncDisposable
     public required IWorldEntityService World { get; init; }
     public required IPlanningService Planning { get; init; }
     public required ILlmConfigurationService Llm { get; init; }
+    public required IRerankService Reranker { get; init; }
     public required IEmbeddingSettingsService Embedding { get; init; }
     internal HybridEmbeddingClient EmbeddingClient { get; init; } = null!;
     public required ISkillCatalogService Skills { get; init; }
@@ -122,6 +123,7 @@ public sealed class DesktopAppRuntime : IAsyncDisposable
         var chatCompletionClient = completion ?? new StandardChatCompletionClient(llmService);
         var sqliteVecResolver = new PackagedSqliteVecExtensionResolver();
         var sqliteVecProvider = new SqliteVecTableProvisioner(sqliteVecResolver);
+        var reranker = new RerankService(options);
         var embeddingClient = new HybridEmbeddingClient();
         var embeddingService = new FileSystemEmbeddingSettingsService(
             options,
@@ -160,13 +162,15 @@ public sealed class DesktopAppRuntime : IAsyncDisposable
             planningService,
             ragIndexService,
             ragIndexService,
-            preferenceService);
+            preferenceService,
+            reranker);
         var storyMemoryService = new RagStoryMemorySearchService(
             options,
             novelService,
             chapterContentService,
             ragIndexService,
-            ragIndexService);
+            ragIndexService,
+            reranker);
         var referenceAnchorService = new SqliteReferenceAnchorService(
             options,
             novelService,
@@ -179,7 +183,8 @@ public sealed class DesktopAppRuntime : IAsyncDisposable
             materializationDatabasePathResolver,
             embeddingService,
             embeddingClient,
-            sqliteVecProvider);
+            sqliteVecProvider,
+            reranker);
 
         ReferenceMaterializationWorker? referenceMaterializationWorker = null;
         ReferenceCorpusAnalysisWorker? referenceCorpusAnalysisWorker = null;
@@ -316,6 +321,7 @@ public sealed class DesktopAppRuntime : IAsyncDisposable
             World = worldService,
             Planning = planningService,
             Llm = llmService,
+            Reranker = reranker,
             Embedding = embeddingService,
             EmbeddingClient = embeddingClient,
             Skills = skillService,
@@ -375,6 +381,7 @@ public sealed class DesktopAppRuntime : IAsyncDisposable
                 }
                 finally
                 {
+                    Reranker.Dispose();
                     EmbeddingClient.Dispose();
                     _operationGate.Dispose();
                 }

@@ -13,6 +13,7 @@ public sealed class FileSystemWorkspaceSearchService : IWorkspaceSearchService
     private const int RagTopK = 8;
     private const int ContextRadius = 15;
 
+    private readonly IRerankService? _reranker;
     private readonly AppInitializationOptions _options;
     private readonly INovelService _novels;
     private readonly IChapterContentService _chapters;
@@ -30,8 +31,10 @@ public sealed class FileSystemWorkspaceSearchService : IWorkspaceSearchService
         IPlanningService? planning = null,
         IRagIndexService? ragIndex = null,
         IRagSemanticSearchService? semanticSearch = null,
-        IPreferenceService? preferences = null)
+        IPreferenceService? preferences = null,
+        IRerankService? reranker = null)
     {
+        _reranker = reranker;
         _options = options ?? new AppInitializationOptions();
         _novels = novels ?? new FileSystemNovelService(_options);
         _chapters = chapters ?? new FileSystemChapterContentService(_options, _novels);
@@ -182,10 +185,11 @@ public sealed class FileSystemWorkspaceSearchService : IWorkspaceSearchService
             return ([], false);
         }
 
+        var ranking = await SearchReranking.PrepareAsync(_reranker, cancellationToken);
         IReadOnlyList<RagSearchHitPayload> hits;
         try
         {
-            hits = await _semanticSearch.SearchAsync(novelId, query, RagTopK, cancellationToken);
+            hits = await _semanticSearch.SearchAsync(novelId, query, ranking.FetchCount(RagTopK), cancellationToken);
             if (hits.Count == 0 && await _ragIndex.GetIndexStateAsync(novelId, cancellationToken)
                 is { Status: "stale" or "failed" or "missing_config" })
                 return ([], true);
@@ -202,15 +206,18 @@ public sealed class FileSystemWorkspaceSearchService : IWorkspaceSearchService
             return ([], true);
         }
 
+        var eligible = hits
+            .Where(hit => hit.NovelId == novelId && hit.Relevance >= 0.3)
+            .OrderByDescending(hit => hit.Relevance)
+            .ThenBy(hit => hit.ChapterNumber)
+            .ThenBy(hit => hit.ChunkIndex);
+        var ranked = await ranking.RankAsync(query, eligible, hit => hit.Content, ranking.ReturnCount(RagTopK), cancellationToken);
         return
         (
-            hits
-                .Where(hit => hit.Relevance >= 0.3)
-                .OrderByDescending(hit => hit.Relevance)
-                .ThenBy(hit => hit.ChapterNumber)
-                .ThenBy(hit => hit.ChunkIndex)
-                .Take(RagTopK)
-                .Select(hit => new SearchResultPayload(
+            ranked.Select(item =>
+            {
+                var (hit, score) = item;
+                return new SearchResultPayload(
                     "rag",
                     0,
                     hit.Title,
@@ -223,8 +230,9 @@ public sealed class FileSystemWorkspaceSearchService : IWorkspaceSearchService
                     hit.StartPosition,
                     hit.Content.EnumerateRunes().Count(),
                     Math.Round(hit.Relevance, 4),
-                    "chapters"))
-                .ToArray(),
+                    "chapters",
+                    score);
+            }).ToArray(),
             false
         );
     }

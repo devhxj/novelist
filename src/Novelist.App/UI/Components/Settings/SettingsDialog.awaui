@@ -27,6 +27,7 @@
                     <div class="@NavBtnClass("appearance")" @onclick="@(_ => SelectTab("appearance"))">外观主题</div>
                     <div class="@NavBtnClass("llm")" @onclick="@(_ => SelectTab("llm"))">文本模型</div>
                     <div class="@NavBtnClass("embedding")" @onclick="@(_ => SelectTab("embedding"))">向量检索</div>
+                    <div class="@NavBtnClass("rerank")" @onclick="@(_ => SelectTab("rerank"))">检索重排</div>
                 </div>
 
                 <!-- 右侧设置表单 -->
@@ -118,6 +119,10 @@
                             </div>
                         </div>
                     }
+                    else if (ActiveTab == "rerank")
+                    {
+                        <RerankSettings />
+                    }
                     else if (ActiveTab == "embedding")
                     {
                         <div class="flex items-center justify-between gap-2">
@@ -151,6 +156,7 @@
                         }
 
                         <div class="flex justify-end gap-2">
+                            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" OnClick="@(_ => SelectTab("rerank"))">设置重排</Button>
                             <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="Busy" OnClick="TestEmbedding">测试模型</Button>
                             <Button Size="ButtonSize.Sm" Disabled="Busy" OnClick="SaveEmbedding">保存配置</Button>
                         </div>
@@ -159,7 +165,7 @@
                             <div class="flex items-center gap-3 border-t border-border pt-3">
                                 <div class="flex-1 flex flex-col gap-1">
                                     <span class="text-xs font-semibold text-foreground">当前作品 · @IndexSummary</span>
-                                    <span class="text-xs text-muted-foreground">@(EmbProviderType == "onnx" ? "保存配置后重建索引，正文在本机处理。" : "保存配置后重建索引，在线模型会接收作品正文。")</span>
+                                    <span class="text-xs text-muted-foreground">@(EmbProviderType == "onnx" ? "保存配置后重建索引，向量在本机生成。" : "保存配置后重建索引，在线模型会接收作品正文。")</span>
                                 </div>
                                 @if (Rebuilding)
                                 {
