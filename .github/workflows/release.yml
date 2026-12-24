@@ -12,178 +12,245 @@ on:
         type: string
       prerelease:
         description: 'Mark the GitHub Release as a prerelease'
-        required: false
         type: boolean
         default: false
       draft:
         description: 'Create the GitHub Release as a draft'
-        required: false
         type: boolean
         default: false
 
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.event.inputs.version || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
-  build-windows:
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: bash
+  prepare:
+    runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
+      source: ${{ steps.version.outputs.source }}
+      existing: ${{ steps.version.outputs.existing }}
       prerelease: ${{ steps.version.outputs.prerelease }}
       draft: ${{ steps.version.outputs.draft }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - name: Resolve release version and application source
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${INPUT_VERSION#v}"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then version="${GITHUB_REF_NAME#v}"; fi
+          if [[ ! "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?$ ]]; then
+            echo 'Invalid release version' >&2
+            exit 1
+          fi
+          tag="v$version"
+          source="$(git rev-parse HEAD)"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            source="$(git rev-list -n 1 "$tag")"
+          fi
+          existing=false
+          if gh release view "$tag" >/dev/null 2>&1; then existing=true; fi
+          prerelease="${INPUT_PRERELEASE:-false}"
+          if [[ "$version" == *-* ]]; then prerelease=true; fi
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "source=$source"
+            echo "existing=$existing"
+            echo "prerelease=$prerelease"
+            echo "draft=${INPUT_DRAFT:-false}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Building $tag from application commit $source"
 
+  build-windows:
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.source }}
+          fetch-depth: 0
+          path: source
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-
-      - name: Restore .NET dependencies
-        run: dotnet restore Novelist.slnx
-
-      - name: Resolve MinVer version
-        id: version
-        shell: bash
+      - name: Reuse verified Windows packages for an existing release
+        if: needs.prepare.outputs.existing == 'true'
         env:
-          INPUT_VERSION: ${{ github.event.inputs.version }}
-          INPUT_PRERELEASE: ${{ github.event.inputs.prerelease }}
-          INPUT_DRAFT: ${{ github.event.inputs.draft }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
-
-          semver='^[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?$'
-          prerelease="${INPUT_PRERELEASE:-false}"
-          draft="${INPUT_DRAFT:-false}"
-          tag=""
-          version=""
-
-          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
-            version="${INPUT_VERSION#v}"
-            tag="v${version}"
-
-            if [[ ! "$version" =~ $semver ]]; then
-              echo "::error::Release version must use MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-prerelease. Got ${INPUT_VERSION}."
-              exit 1
-            fi
-
-            dotnet msbuild src/Novelist.App/Novelist.App.csproj -nologo -v:minimal -t:WriteNovelistVersion -p:Configuration=Release -p:MinVerVersionOverride="$version"
-          fi
-
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            tag_version="${GITHUB_REF_NAME#v}"
-
-            if [[ ! "$tag_version" =~ $semver ]]; then
-              echo "::error::Release tags must use vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-prerelease. Got $GITHUB_REF_NAME."
-              exit 1
-            fi
-
-            dotnet msbuild src/Novelist.App/Novelist.App.csproj -nologo -v:minimal -t:WriteNovelistVersion -p:Configuration=Release
-            version="$(tr -d '\r\n' < build/version/novelist.version)"
-            tag="$GITHUB_REF_NAME"
-
-            if [ "$version" != "$tag_version" ]; then
-              echo "::error::MinVer resolved $version but release tag is $GITHUB_REF_NAME."
-              exit 1
-            fi
-          fi
-
-          if [ -z "$version" ] || [ -z "$tag" ]; then
-            echo "::error::Unable to resolve release version."
-            exit 1
-          fi
-
-          if [[ "$version" == *-* ]]; then
-            prerelease="true"
-          fi
-
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
-          echo "draft=$draft" >> "$GITHUB_OUTPUT"
-          echo "Release/build version: $tag"
-
+          mkdir -p "source/build/dist/$TAG"
+          gh release download "$TAG" --dir "source/build/dist/$TAG" --pattern '*windows-amd64.exe' --pattern 'novelist-win-*.7z' --pattern sha256sums.txt
+          cd "source/build/dist/$TAG"
+          awk '/windows-amd64[.]exe$|novelist-win-.*[.]7z$/ { print }' sha256sums.txt > windows-sums.txt
+          test -s windows-sums.txt
+          sha256sum --check --strict windows-sums.txt
+          mv windows-sums.txt sha256sums.txt
       - name: Install Inno Setup
+        if: needs.prepare.outputs.existing != 'true'
         run: choco install innosetup -y --limit-output
-
-      - name: Build and verify NativeAOT installer and portable packages
-        run: dotnet run --file scripts/Package.cs -- "$VERSION"
-
+      - name: Build and verify Windows NativeAOT packages
+        if: needs.prepare.outputs.existing != 'true'
+        working-directory: source
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: dotnet run --file ../scripts/Package.cs -- "$VERSION"
       - uses: actions/upload-artifact@v7
         with:
-          name: windows
-          path: build/dist/${{ steps.version.outputs.tag }}/
+          name: release-windows
+          path: source/build/dist/${{ needs.prepare.outputs.tag }}/
           if-no-files-found: error
 
+  build-unix:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            rid: linux-x64
+          - runner: macos-15-arm64
+            rid: osx-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.source }}
+          fetch-depth: 0
+          path: source
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Install Linux display and native dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libx11-6 libxcursor1 libxi6 libxrandr2 libxkbcommon0 libfontconfig1 libgl1 libegl1 libsm6 libice6 zsync
+      - name: Build and verify Linux packages under Xvfb
+        if: runner.os == 'Linux'
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          RID: ${{ matrix.rid }}
+        run: xvfb-run -a -s '-screen 0 1280x800x24' dotnet run --file scripts/PackageUnix.cs -- "$VERSION" "$RID" source
+      - name: Build and verify macOS packages
+        if: runner.os == 'macOS'
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          RID: ${{ matrix.rid }}
+        run: dotnet run --file scripts/PackageUnix.cs -- "$VERSION" "$RID" source
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.rid }}
+          path: source/build/dist/${{ needs.prepare.outputs.tag }}/
+          if-no-files-found: error
+      - name: Upload diagnostic logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-${{ matrix.rid }}
+          path: |
+            ~/.local/share/Novelist/logs/
+            ~/Library/Application Support/Novelist/logs/
+          if-no-files-found: ignore
+
   release:
-    needs: [build-windows]
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    needs: [prepare, build-windows, build-unix]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-
       - uses: actions/download-artifact@v8
         with:
-          name: windows
-          path: dist
-
-      - name: Verify downloaded packages
-        working-directory: dist
-        run: sha256sum --check --strict sha256sums.txt
-
-      - name: Ensure release tag
-        env:
-          TAG: ${{ needs.build-windows.outputs.tag }}
+          pattern: release-*
+          path: packages
+      - name: Verify and combine platform packages
         run: |
           set -euo pipefail
-
-          git fetch --tags --force
-          current_commit="$(git rev-parse HEAD)"
-
+          mkdir dist
+          for directory in packages/*; do
+            (cd "$directory" && sha256sum --check --strict sha256sums.txt)
+            find "$directory" -maxdepth 1 -type f ! -name sha256sums.txt -exec cp -t dist {} +
+          done
+          (cd dist && sha256sum * > ../sha256sums.txt)
+          mv sha256sums.txt dist/
+      - name: Ensure release tag preserves application source
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          SOURCE: ${{ needs.prepare.outputs.source }}
+        run: |
+          set -euo pipefail
+          git fetch --tags
           if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-            tag_commit="$(git rev-list -n 1 "$TAG")"
-            if [ "$tag_commit" != "$current_commit" ]; then
-              echo "::error::Tag $TAG already exists at $tag_commit, but this workflow is building $current_commit."
-              exit 1
-            fi
+            test "$(git rev-list -n 1 "$TAG")" = "$SOURCE"
           else
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git tag -a "$TAG" -m "release: $TAG"
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git tag -a "$TAG" "$SOURCE" -m "release: $TAG"
             git push origin "$TAG"
           fi
-
-      - name: Create GitHub Release
+      - name: Publish packages and Chinese release notes
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.build-windows.outputs.tag }}
-          PRERELEASE: ${{ needs.build-windows.outputs.prerelease }}
-          DRAFT: ${{ needs.build-windows.outputs.draft }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          EXISTING: ${{ needs.prepare.outputs.existing }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          DRAFT: ${{ needs.prepare.outputs.draft }}
         run: |
           set -euo pipefail
-
-          args=(release create "$TAG" dist/* --title "$TAG" --verify-tag)
-          notes_file="docs/releases/notes/${TAG}.md"
-          if [ -s "$notes_file" ]; then
-            args+=(--notes-file "$notes_file")
+          notes_file="docs/releases/notes/$TAG.md"
+          if [ "$EXISTING" = true ]; then
+            mkdir existing
+            gh release download "$TAG" --dir existing
+            (cd existing && sha256sum --check --strict sha256sums.txt)
+            for file in dist/*; do
+              name="$(basename "$file")"
+              if [ "$name" = sha256sums.txt ]; then continue; fi
+              if [ -f "existing/$name" ]; then
+                cmp "$file" "existing/$name"
+              else
+                gh release upload "$TAG" "$file"
+                cp "$file" "existing/$name"
+              fi
+            done
+            rm existing/sha256sums.txt
+            (cd existing && sha256sum * > ../sha256sums.txt)
+            gh release upload "$TAG" sha256sums.txt --clobber
+            if [ -s "$notes_file" ]; then gh release edit "$TAG" --notes-file "$notes_file"; fi
           else
-            args+=(--generate-notes)
+            args=(release create "$TAG" dist/* --title "$TAG" --verify-tag)
+            if [ -s "$notes_file" ]; then args+=(--notes-file "$notes_file"); else args+=(--generate-notes); fi
+            if [ "$PRERELEASE" = true ]; then args+=(--prerelease); fi
+            if [ "$DRAFT" = true ]; then args+=(--draft); fi
+            gh "${args[@]}"
           fi
-          if [ "$PRERELEASE" = "true" ]; then
-            args+=(--prerelease)
-          fi
-          if [ "$DRAFT" = "true" ]; then
-            args+=(--draft)
-          fi
-
-          gh "${args[@]}"

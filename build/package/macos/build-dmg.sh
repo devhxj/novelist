@@ -6,6 +6,8 @@ APP_NAME="Novelist"
 APP_EXECUTABLE="novelist"
 PUBLISH_DIR="${PUBLISH_DIR:-build/bin/novelist}"
 APP_BUNDLE="build/bin/${APP_NAME}.app"
+ARCH="$(uname -m)"
+if [ "$ARCH" = x86_64 ]; then ARCH=x64; fi
 
 if [ ! -d "$PUBLISH_DIR" ]; then
     echo "Publish directory is missing: $PUBLISH_DIR" >&2
@@ -71,9 +73,13 @@ EOF
 # 图标占位
 [ -f build/package/macos/novelist.icns ] && cp build/package/macos/novelist.icns "$APP_BUNDLE/Contents/Resources/"
 
+# 本地签名保证移动后的 Apple Silicon 应用包完整，正式公证需另配开发者证书。
+codesign --force --deep --sign - "$APP_BUNDLE"
+codesign --verify --deep --strict "$APP_BUNDLE"
+
 # 生成 DMG
 mkdir -p build/dist
 hdiutil create -volname "Novelist" -srcfolder "$APP_BUNDLE" -ov -format UDZO \
-    "build/dist/novelist-v${VERSION}-macos-arm64.dmg"
+    "build/dist/novelist-v${VERSION}-macos-${ARCH}.dmg"
 
-echo "DMG → build/dist/novelist-v${VERSION}-macos-arm64.dmg"
+echo "DMG → build/dist/novelist-v${VERSION}-macos-${ARCH}.dmg"

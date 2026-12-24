@@ -60,7 +60,7 @@ dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop
 
 ### 2026-12-24
 
-Updated the desktop UI and Markdown dependencies, adapted to the new APIs and cleared build warnings. [Release notes in Chinese](docs/releases/release-notes.md)
+Updated the desktop UI and Markdown dependencies, adapted to the new APIs and cleared build warnings. The release workflow now builds Linux x64 AppImage and macOS Apple Silicon DMG packages, plus self-contained portable archives. [Platform details in Chinese](docs/releases/release-process.md#其他平台) · [Release notes in Chinese](docs/releases/release-notes.md)
 
 ### 2026-12-22
 

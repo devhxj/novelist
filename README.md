@@ -60,7 +60,7 @@ dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop
 
 ### 2026-12-24
 
-升级桌面界面和 Markdown 依赖，修复新版本 API 兼容并清除构建警告。[查看更新记录](docs/releases/release-notes.md)
+升级桌面界面和 Markdown 依赖，修复新版本 API 兼容并清除构建警告。发行流程新增 Linux x64 AppImage 和 macOS Apple Silicon DMG，并提供自包含便携包。[下载与平台说明](docs/releases/release-process.md#其他平台) · [查看更新记录](docs/releases/release-notes.md)
 
 ### 2026-12-22
 
