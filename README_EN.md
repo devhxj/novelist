@@ -1,1 +1,73 @@
-W+S4reaWh10oUkVBRE1FLm1kKSDCtyAqKkVuZ2xpc2gqKgoKPGgxIGFsaWduPSJjZW50ZXIiPgogIDxwaWN0dXJlPgogICAgPHNvdXJjZSBtZWRpYT0iKHByZWZlcnMtY29sb3Itc2NoZW1lOiBkYXJrKSIgc3Jjc2V0PSJhc3NldHMvbG9nby1kYXJrLnN2ZyIgLz4KICAgIDxpbWcgc3JjPSJhc3NldHMvbG9nby1saWdodC5zdmciIGFsdD0iTm92ZWxpc3QiIC8+CiAgPC9waWN0dXJlPgo8L2gxPgoKTm92ZWxpc3QgaXMgYSBsb2NhbC1maXJzdCBkZXNrdG9wIHdvcmtzcGFjZSBmb3IgbG9uZy1mb3JtIGZpY3Rpb24uIEtlZXAgY2hhcHRlcnMsIG91dGxpbmVzLCBjaGFyYWN0ZXJzIGFuZCBwbG90IHRocmVhZHMgdG9nZXRoZXIuIEFzayBhbiBhc3Npc3RhbnQgdG8gY2hlY2sgZWFybGllciBjaGFwdGVycyBvciByZXZpZXcgYSBkcmFmdCwgdGhlbiBpbnNwZWN0IHByb3Bvc2VkIGVkaXRzIGluIGEgZGlmZi4KCltXaW5kb3dzIHg2NCByZWxlYXNlc10oaHR0cHM6Ly9naXRodWIuY29tL2Rldmh4ai9ub3ZlbGlzdC9yZWxlYXNlcykgwrcgW1NjcmVlbnNob3RzXShkb2NzL3NjcmVlbnNob3RzLWVuLm1kKSDCtyBbVXNlciBndWlkZSBpbiBDaGluZXNlXShkb2NzL2FyY2hpdGVjdHVyZS8wMy11eC1pbmZvcm1hdGlvbi1hcmNoaXRlY3R1cmUtYW5kLXdvcmtmbG93cy5tZCkgwrcgW0J1aWxkIGZyb20gc291cmNlXShkb2NzL2J1aWxkLXNldHVwLm1kKSDCtyBbQXJjaGl0ZWN0dXJlXShkb2NzL2FyY2hpdGVjdHVyZS9SRUFETUUubWQpCgo8cGljdHVyZT4KICA8c291cmNlIG1lZGlhPSIocHJlZmVycy1jb2xvci1zY2hlbWU6IGRhcmspIiBzcmNzZXQ9ImFzc2V0cy9zY3JlZW5zaG90cy93cml0aW5nLWRhcmsucG5nIiAvPgogIDxpbWcgc3JjPSJhc3NldHMvc2NyZWVuc2hvdHMvd3JpdGluZy1saWdodC5wbmciIGFsdD0iQ2hhcHRlciA0IG9mIEZvZyBIYXJib3IgYXQgTmlnaHQsIHdpdGggdGhlIGNoYXB0ZXIgbGlzdCBvbiB0aGUgbGVmdCBhbmQgZmVlZGJhY2sgb24gdGhlIHN1c3BlbnNlIG9uIHRoZSByaWdodCIgLz4KPC9waWN0dXJlPgoKU2FtcGxlIGNoYXB0ZXIgYW5kIGFzc2lzdGFudCBmZWVkYmFjayBmcm9tICpGb2cgSGFyYm9yIGF0IE5pZ2h0KiDCtyBbTGlnaHRdKGFzc2V0cy9zY3JlZW5zaG90cy93cml0aW5nLWxpZ2h0LnBuZykgwrcgW0RhcmtdKGFzc2V0cy9zY3JlZW5zaG90cy93cml0aW5nLWRhcmsucG5nKSDCtyBbQWxsIHNpeCB0aGVtZXNdKGRvY3Mvc2NyZWVuc2hvdHMtZW4ubWQjdGhlbWVzKQoKIyMgU3RhcnQgd3JpdGluZwoKMS4gQ2hvb3NlIGEgbG9jYWwgZGF0YSBkaXJlY3RvcnkuIEluICoq5Lmm57GNKiogKEJvb2tzKSwgY3JlYXRlIGEgcHJvamVjdCBvciBpbXBvcnQgRVBVQiwgVFhUIG9yIE1hcmtkb3duLiBFZGl0aW5nLCB3b3JsZGJ1aWxkaW5nIGFuZCBicm93c2luZyBHaXQgaGlzdG9yeSB3b3JrIG9mZmxpbmUuCjIuIFVuZGVyICoq6K6+572uIOKGkiDmlofmnKzmqKHlnosqKiAoW1RleHQgbW9kZWxzXShkb2NzL2FyY2hpdGVjdHVyZS8wMy11eC1pbmZvcm1hdGlvbi1hcmNoaXRlY3R1cmUtYW5kLXdvcmtmbG93cy5tZCPphY3nva7mlofmnKzmqKHlnospKSwgY29uZmlndXJlIERlZXBTZWVrIG9yIGFkZCBhIHByb3ZpZGVyLiBDaGVjayB0aGUgcmVxdWVzdCBVUkwgYW5kIHRlc3QgdGhlIGNvbm5lY3Rpb24uIE5ldyBtb2RlbHMgc3RhcnQgaW4gY2hhdC1vbmx5IG1vZGUuIEZvciBjaGFwdGVyIGluZGV4aW5nLCBwcm9maWxpbmcgb3IgYXV0aG9yIHBhY2tzLCB0ZXN0IG9yIGVuYWJsZSB0b29sIGNhbGxpbmcgdW5kZXIgKirnvJbovpEg4oaSIOWxleW8gOmrmOe6p+mFjee9rioqLiBTYXZlIHRoZSBtb2RlbCBhbmQgY29uZmlndXJhdGlvbiwgdGhlbiBzZWxlY3QgaXQgaW4gdGhlIHdyaXRpbmcgYXNzaXN0YW50IG9yIHVuZGVyICoq6K+t5paZIOKGkiDliLbkvZwqKi4KMy4gT3BlbiBhIGNoYXB0ZXIgYW5kIGFzaywg4oCcV2hlbiBkaWQgTGluIFNoZW4gZmlyc3Qgc2VlIHRoZSB3YXJuaW5nIG9uIHRoZSBiYWNrIG9mIHRoZSB0aWNrZXQ/IERvZXMgdGhpcyBjaGFwdGVyIGNvbnRyYWRpY3QgdGhlIGVhcmxpZXIgc2NlbmU/4oCdIEtlZXAgKirmiYvliqjlrqHmibkqKiAoTWFudWFsIGFwcHJvdmFsKSBlbmFibGVkIHRvIHJldmlldyB0aGUgZGlmZiBiZWZvcmUgc2F2aW5nIGVkaXRzLgoKKipQcml2YWN5IGFuZCBjb3N0cyoqIMK3IE1hbnVzY3JpcHRzIGFuZCBpbmRleGVzIHN0YXkgb24geW91ciBkZXZpY2UuIENoYXQsIGNoYXB0ZXIgaW5kZXhpbmcsIHByb2ZpbGluZyBhbmQgd3JpdGluZyBzZW5kIHJlbGV2YW50IHRleHQgdG8geW91ciBjaG9zZW4gbW9kZWwgYW5kIG1heSBpbmN1ciBtdWx0aXBsZSBjaGFyZ2VzLiBBbiBvbmxpbmUgZW1iZWRkaW5nIHNlcnZpY2UgYWxzbyByZWNlaXZlcyB0ZXh0IGZvciBpbmRleGluZyBvciBzZWFyY2guIE9ubHkgc2hhcmUgbWF0ZXJpYWwgeW91IGhhdmUgcGVybWlzc2lvbiB0byBwcm9jZXNzLgoKfCBGb2N1cyBtb2RlIGhpZGVzIGJvdGggc2lkZWJhcnMgfCBHaXQgaGlzdG9yeSBzaG93cyB3aGF0IGNoYW5nZWQgfAp8Oi0tLTp8Oi0tLTp8CnwgWyFbVGhlIGRyYWZ0IG9uIGEgd2FybSBwYXBlciBiYWNrZ3JvdW5kIGluIGZvY3VzIG1vZGVdKGFzc2V0cy9zY3JlZW5zaG90cy9mb2N1cy5wbmcpXShhc3NldHMvc2NyZWVuc2hvdHMvZm9jdXMucG5nKSB8IFshW1JlYWQtb25seSBkaWZmIGZvciB0aGUgc2FtZSBjaGFwdGVyLCBiZWxvdyBpdHMgY29tbWl0IGFuZCBmaWxlIGxpc3RzXShhc3NldHMvc2NyZWVuc2hvdHMvaGlzdG9yeS5wbmcpXShhc3NldHMvc2NyZWVuc2hvdHMvaGlzdG9yeS5wbmcpIHwKCiMjIFdyaXRlIHdpdGggYSByZWZlcmVuY2UgYm9vawoKMS4gUmVnaXN0ZXIgYSBVVEYtOCBgLnR4dGAgb3IgYC5tZGAgZmlsZSB1bmRlciAqKuivreaWmSDihpIg5re75Yqg5Y+C6ICD5LmmKiouIEluICoq5Yi25L2cKiosIHNlbGVjdCAqKuWFqOS5puaLhueroCoqLCBjaGVjayB0aGUgY2hhcHRlciBib3VuZGFyaWVzIGFuZCBjaG9vc2UgKirnoa7orqTlubblu7rnq4vnlLvlg48qKi4KMi4gU2F2ZSB0aGUgYXV0aG9yIGNyZWRpdCB1bmRlciAqKuS9nOiAheeUu+WDjyoqLiBJbiAqKuivreaWmSDihpIg5L2c6ICF5YyFKiosIHNlbGVjdCB3b3JrcyBieSB0aGUgc2FtZSBhdXRob3IgYW5kIGJ1aWxkIGEgcGFjaywgb3IgaW5zdGFsbCBhbiBleGlzdGluZyBgLmF1dGhvcnBhY2tgIGZpbGUuCjMuIE9wZW4gKirkvZzogIXljIUqKiBpbiB0aGUgYXNzaXN0YW50IGFuZCBzYXZlIGEgZGVmYXVsdCBmb3IgdGhlIGJvb2sgb3IgYW4gb3ZlcnJpZGUgZm9yIGEgY2hhcHRlci4gU2F2ZSB0aGUgY2hhcHRlciwgZW50ZXIgYSByZXF1ZXN0IGFuZCBjaG9vc2UgKirmjInkvZzogIXljIXliJvkvZwqKi4gVGhlIGFzc2lzdGFudCBwbGFucywgZHJhZnRzLCByZXZpZXdzIGFuZCByZXZpc2VzIGJlZm9yZSBzdWJtaXR0aW5nIG9uZSBmdWxsLWNoYXB0ZXIgZWRpdCB1bmRlciB5b3VyIGFwcHJvdmFsIHNldHRpbmdzLgoKSW4gdGhlIFthdXRob3IgcHJvZmlsZV0oZG9jcy9zY3JlZW5zaG90cy1lbi5tZCNyZWZlcmVuY2UtYm9va3MtYW5kLWF1dGhvci1wYWNrcyksIOKAnEEtUWkgcHV0IHRoZSBsZXR0ZXIgYXdheSB3aXRob3V0IGFuc3dlcmluZ+KAnSBpbGx1c3RyYXRlcyBob3cgYSBnZXN0dXJlIGNhbiByZXBsYWNlIGEgbGluZSBvZiBkaWFsb2d1ZS4gVG8gYm9ycm93IHRoYXQgdGVjaG5pcXVlLCByYWlzZSB0aGUgZGlhbG9ndWUgc2V0dGluZyBpbiB0aGUgYXV0aG9yIHBhY2suCgo8cCBhbGlnbj0iY2VudGVyIj4KICA8YSBocmVmPSJhc3NldHMvc2NyZWVuc2hvdHMvYXV0aG9yLXByb2ZpbGUucG5nIj48aW1nIHNyYz0iYXNzZXRzL3NjcmVlbnNob3RzL2F1dGhvci1wcm9maWxlLnBuZyIgd2lkdGg9IjU4JSIgYWx0PSJBbiBvYnNlcnZhdGlvbiBhYm91dCBkaWFsb2d1ZSB3aXRoIGEgY2l0YXRpb24gZnJvbSBjaGFwdGVyIG9uZSIgLz48L2E+CiAgPGEgaHJlZj0iYXNzZXRzL3NjcmVlbnNob3RzL2F1dGhvci1wYWNrLnBuZyI+PGltZyBzcmM9ImFzc2V0cy9zY3JlZW5zaG90cy9hdXRob3ItcGFjay5wbmciIHdpZHRoPSIzOCUiIGFsdD0iQm9vayBhbmQgY2hhcHRlciBzZXR0aW5ncyBmb3Igc3R5bGUsIGNoYXJhY3RlcnMsIHBsb3QsIGRpYWxvZ3VlIGFuZCBwYWNpbmciIC8+PC9hPgo8L3A+CgpbUHJvZmlsZXMgYW5kIHJlY292ZXJ5XShkb2NzL2FyY2hpdGVjdHVyZS8wMy11eC1pbmZvcm1hdGlvbi1hcmNoaXRlY3R1cmUtYW5kLXdvcmtmbG93cy5tZCPlj4LogIPkuabnlLvlg48pIMK3IFtBdXRob3IgcGFjayBzZXR0aW5nc10oZG9jcy9hcmNoaXRlY3R1cmUvMDMtdXgtaW5mb3JtYXRpb24tYXJjaGl0ZWN0dXJlLWFuZC13b3JrZmxvd3MubWQj55So5L2c6ICF5YyF5Yib5L2cKSDCtyBbU2VhcmNoIGFuZCBlbWJlZGRpbmdzXShkb2NzL2FyY2hpdGVjdHVyZS8wMy11eC1pbmZvcm1hdGlvbi1hcmNoaXRlY3R1cmUtYW5kLXdvcmtmbG93cy5tZCPphY3nva7lkJHph4/mo4DntKIpCgojIyBMb2NhbCBkZXZlbG9wbWVudAoKVXNlIHRoZSAuTkVUIDExIFNESyBzZWxlY3RlZCBieSBbZ2xvYmFsLmpzb25dKGdsb2JhbC5qc29uKSBhbmQgcnVuIHRoZXNlIGNvbW1hbmRzIGZyb20gdGhlIHJlcG9zaXRvcnkgcm9vdC4KCmBgYHNoCmRvdG5ldCByZXN0b3JlIE5vdmVsaXN0LnNsbngKZG90bmV0IHJ1biAtLXByb2plY3Qgc3JjL05vdmVsaXN0LkFwcC9Ob3ZlbGlzdC5BcHAuY3Nwcm9qIC0tIC0tZGVza3RvcApgYGAKCltOYXRpdmVBT1QgYW5kIHBhY2thZ2luZ10oZG9jcy9yZWxlYXNlcy9yZWxlYXNlLXByb2Nlc3MubWQpIMK3IFtDb3JwdXMgYmVuY2htYXJrc10oZG9jcy9jb3JwdXMtZHJpdmVuLXdyaXRpbmcvZGV2ZWxvcG1lbnQtcGxhbi5tZCkKCiMjIExhdGVzdCB1cGRhdGVzCgojIyMgMjAyNi0xMi0yNAoKVXBkYXRlZCB0aGUgZGVza3RvcCBVSSBhbmQgTWFya2Rvd24gZGVwZW5kZW5jaWVzLCBhZGFwdGVkIHRvIHRoZSBuZXcgQVBJcyBhbmQgY2xlYXJlZCBidWlsZCB3YXJuaW5ncy4gVGhlIHJlbGVhc2Ugd29ya2Zsb3cgbm93IGJ1aWxkcyBMaW51eCB4NjQgQXBwSW1hZ2UgYW5kIG1hY09TIEFwcGxlIFNpbGljb24gRE1HIHBhY2thZ2VzLCBwbHVzIHNlbGYtY29udGFpbmVkIHBvcnRhYmxlIGFyY2hpdmVzLiBbUGxhdGZvcm0gZGV0YWlscyBpbiBDaGluZXNlXShkb2NzL3JlbGVhc2VzL3JlbGVhc2UtcHJvY2Vzcy5tZCPlhbbku5blubPlj7ApIMK3IFtSZWxlYXNlIG5vdGVzIGluIENoaW5lc2VdKGRvY3MvcmVsZWFzZXMvcmVsZWFzZS1ub3Rlcy5tZCkKCiMjIyAyMDI2LTEyLTIyCgpXaW5kb3dzIHg2NCBidWlsZHMgaW5jbHVkZSBhbiBpbnN0YWxsZXIsIGEgZnVsbCBwb3J0YWJsZSBhcmNoaXZlIGFuZCBhIHNtYWxsZXIgY29yZSBwYWNrYWdlIHdpdGggb3B0aW9uYWwgbG9jYWwgc2VhcmNoIGNvbXBvbmVudHMuIFtDb21wYXJlIGRvd25sb2Fkc10oZG9jcy9yZWxlYXNlcy9yZWxlYXNlLXByb2Nlc3MubWQj5a6J6KOF5YyF5ZKM5L6/5pC65YyFKQoKVGhlIFt3cml0aW5nIHdvcmtzcGFjZV0oZG9jcy9hcmNoaXRlY3R1cmUvMDMtdXgtaW5mb3JtYXRpb24tYXJjaGl0ZWN0dXJlLWFuZC13b3JrZmxvd3MubWQj5YaZ5L2c5LiO5a6h6ZiFKSBjaGVja3MgZm9yIHVuc2F2ZWQgY2hhcHRlcnMgYW5kIG91dGxpbmVzIGJlZm9yZSBzd2l0Y2hpbmcgYm9va3Mgb3IgY2xvc2luZyB0aGUgd2luZG93LiBPbiBuYXJyb3cgc2NyZWVucywgR2l0IGhpc3Rvcnkgc2hvd3MgdGhlIGRpZmYgYmVsb3cgdGhlIGNvbW1pdCBhbmQgZmlsZSBsaXN0cy4gW1JlbGVhc2Ugbm90ZXMgaW4gQ2hpbmVzZV0oZG9jcy9yZWxlYXNlcy9yZWxlYXNlLW5vdGVzLm1kKQoKIyMgTGljZW5zZSBhbmQgYXR0cmlidXRpb24KCk5vdmVsaXN0IGJlZ2FuIGFzIGEgZm9yayBvZiB0aGUgTUlULWxpY2Vuc2VkIHZlcnNpb24gb2YgW2dvaW5rXShodHRwczovL2dpdGh1Yi5jb20vc2lncGFuaWMvZ29pbmspLiBJdCByZW1haW5zIFtNSVQgbGljZW5zZWRdKExJQ0VOU0UpIGFuZCBkb2VzIG5vdCBpbmNvcnBvcmF0ZSB1cHN0cmVhbSBjb2RlIHB1Ymxpc2hlZCBhZnRlciB0aGUgbGljZW5zZSBjaGFuZ2UuIEtlZXAgdGhlIGNvcHlyaWdodCBhbmQgcGVybWlzc2lvbiBub3RpY2VzIHdoZW4gcmVkaXN0cmlidXRpbmcuIFNlZSBbTk9USUNFXShOT1RJQ0UpIGFuZCB0aGUgW2J1bmRsZWQgbW9kZWwgbGljZW5zZV0oYnVpbGQvcGFja2FnZS9iZ2Utc21hbGwtTElDRU5TRS50eHQpLgo=
+[中文](README.md) · **English**
+
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg" />
+    <img src="assets/logo-light.svg" alt="Novelist" />
+  </picture>
+</h1>
+
+Novelist is a local-first desktop workspace for long-form fiction. Keep chapters, outlines, characters and plot threads together. Ask an assistant to check earlier chapters or review a draft, then inspect proposed edits in a diff.
+
+[Windows x64 releases](https://github.com/devhxj/novelist/releases) · [Screenshots](docs/screenshots-en.md) · [User guide in Chinese](docs/architecture/03-ux-information-architecture-and-workflows.md) · [Build from source](docs/build-setup.md) · [Architecture](docs/architecture/README.md)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/writing-dark.png" />
+  <img src="assets/screenshots/writing-light.png" alt="Chapter 4 of Fog Harbor at Night, with the chapter list on the left and feedback on the suspense on the right" />
+</picture>
+
+Sample chapter and assistant feedback from *Fog Harbor at Night* · [Light](assets/screenshots/writing-light.png) · [Dark](assets/screenshots/writing-dark.png) · [All six themes](docs/screenshots-en.md#themes)
+
+## Start writing
+
+1. Choose a local data directory. In **书籍** (Books), create a project or import EPUB, TXT or Markdown. Editing, worldbuilding and browsing Git history work offline.
+2. Under **设置 → 文本模型** ([Text models](docs/architecture/03-ux-information-architecture-and-workflows.md#配置文本模型)), configure DeepSeek or add a provider. Check the request URL and test the connection. New models start in chat-only mode. For chapter indexing, profiling or author packs, test or enable tool calling under **编辑 → 展开高级配置**. Save the model and configuration, then select it in the writing assistant or under **语料 → 制作**.
+3. Open a chapter and ask, “When did Lin Shen first see the warning on the back of the ticket? Does this chapter contradict the earlier scene?” Keep **手动审批** (Manual approval) enabled to review the diff before saving edits.
+
+**Privacy and costs** · Manuscripts and indexes stay on your device. Chat, chapter indexing, profiling and writing send relevant text to your chosen model and may incur multiple charges. An online embedding service also receives text for indexing or search. Only share material you have permission to process.
+
+| Focus mode hides both sidebars | Git history shows what changed |
+|:---:|:---:|
+| [![The draft on a warm paper background in focus mode](assets/screenshots/focus.png)](assets/screenshots/focus.png) | [![Read-only diff for the same chapter, below its commit and file lists](assets/screenshots/history.png)](assets/screenshots/history.png) |
+
+## Write with a reference book
+
+1. Register a UTF-8 `.txt` or `.md` file under **语料 → 添加参考书**. In **制作**, select **全书拆章**, check the chapter boundaries and choose **确认并建立画像**.
+2. Save the author credit under **作者画像**. In **语料 → 作者包**, select works by the same author and build a pack, or install an existing `.authorpack` file.
+3. Open **作者包** in the assistant and save a default for the book or an override for a chapter. Save the chapter, enter a request and choose **按作者包创作**. The assistant plans, drafts, reviews and revises before submitting one full-chapter edit under your approval settings.
+
+In the [author profile](docs/screenshots-en.md#reference-books-and-author-packs), “A-Qi put the letter away without answering” illustrates how a gesture can replace a line of dialogue. To borrow that technique, raise the dialogue setting in the author pack.
+
+<p align="center">
+  <a href="assets/screenshots/author-profile.png"><img src="assets/screenshots/author-profile.png" width="58%" alt="An observation about dialogue with a citation from chapter one" /></a>
+  <a href="assets/screenshots/author-pack.png"><img src="assets/screenshots/author-pack.png" width="38%" alt="Book and chapter settings for style, characters, plot, dialogue and pacing" /></a>
+</p>
+
+[Profiles and recovery](docs/architecture/03-ux-information-architecture-and-workflows.md#参考书画像) · [Author pack settings](docs/architecture/03-ux-information-architecture-and-workflows.md#用作者包创作) · [Search and embeddings](docs/architecture/03-ux-information-architecture-and-workflows.md#配置向量检索)
+
+## Local development
+
+Use the .NET 11 SDK selected by [global.json](global.json) and run these commands from the repository root.
+
+```sh
+dotnet restore Novelist.slnx
+dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop
+```
+
+[NativeAOT and packaging](docs/releases/release-process.md) · [Corpus benchmarks](docs/corpus-driven-writing/development-plan.md)
+
+## Latest updates
+
+### 2026-12-24
+
+Updated the desktop UI and Markdown dependencies, adapted to the new APIs and cleared build warnings. The release workflow now builds Linux x64 AppImage and macOS Apple Silicon DMG packages, plus self-contained portable archives. [Platform details in Chinese](docs/releases/release-process.md#其他平台) · [Release notes in Chinese](docs/releases/release-notes.md)
+
+### 2026-12-22
+
+Windows x64 builds include an installer, a full portable archive and a smaller core package with optional local search components. [Compare downloads](docs/releases/release-process.md#安装包和便携包)
+
+The [writing workspace](docs/architecture/03-ux-information-architecture-and-workflows.md#写作与审阅) checks for unsaved chapters and outlines before switching books or closing the window. On narrow screens, Git history shows the diff below the commit and file lists. [Release notes in Chinese](docs/releases/release-notes.md)
+
+## License and attribution
+
+Novelist began as a fork of the MIT-licensed version of [goink](https://github.com/sigpanic/goink). It remains [MIT licensed](LICENSE) and does not incorporate upstream code published after the license change. Keep the copyright and permission notices when redistributing. See [NOTICE](NOTICE) and the [bundled model license](build/package/bge-small-LICENSE.txt).

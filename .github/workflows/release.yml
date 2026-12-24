@@ -1,1 +1,256 @@
-bmFtZTogUmVsZWFzZQoKb246CiAgcHVzaDoKICAgIHRhZ3M6CiAgICAgIC0gJ3YqJwogIHdvcmtmbG93X2Rpc3BhdGNoOgogICAgaW5wdXRzOgogICAgICB2ZXJzaW9uOgogICAgICAgIGRlc2NyaXB0aW9uOiAnUmVsZWFzZSB2ZXJzaW9uLCBmb3IgZXhhbXBsZSB2MS4yLjMgb3IgMS4yLjMnCiAgICAgICAgcmVxdWlyZWQ6IHRydWUKICAgICAgICB0eXBlOiBzdHJpbmcKICAgICAgcHJlcmVsZWFzZToKICAgICAgICBkZXNjcmlwdGlvbjogJ01hcmsgdGhlIEdpdEh1YiBSZWxlYXNlIGFzIGEgcHJlcmVsZWFzZScKICAgICAgICB0eXBlOiBib29sZWFuCiAgICAgICAgZGVmYXVsdDogZmFsc2UKICAgICAgZHJhZnQ6CiAgICAgICAgZGVzY3JpcHRpb246ICdDcmVhdGUgdGhlIEdpdEh1YiBSZWxlYXNlIGFzIGEgZHJhZnQnCiAgICAgICAgdHlwZTogYm9vbGVhbgogICAgICAgIGRlZmF1bHQ6IGZhbHNlCgpwZXJtaXNzaW9uczoKICBjb250ZW50czogcmVhZAoKY29uY3VycmVuY3k6CiAgZ3JvdXA6IHJlbGVhc2UtJHt7IGdpdGh1Yi5ldmVudC5pbnB1dHMudmVyc2lvbiB8fCBnaXRodWIucmVmX25hbWUgfX0KICBjYW5jZWwtaW4tcHJvZ3Jlc3M6IGZhbHNlCgpqb2JzOgogIHByZXBhcmU6CiAgICBydW5zLW9uOiB1YnVudHUtbGF0ZXN0CiAgICBvdXRwdXRzOgogICAgICB2ZXJzaW9uOiAke3sgc3RlcHMudmVyc2lvbi5vdXRwdXRzLnZlcnNpb24gfX0KICAgICAgdGFnOiAke3sgc3RlcHMudmVyc2lvbi5vdXRwdXRzLnRhZyB9fQogICAgICBzb3VyY2U6ICR7eyBzdGVwcy52ZXJzaW9uLm91dHB1dHMuc291cmNlIH19CiAgICAgIGV4aXN0aW5nOiAke3sgc3RlcHMudmVyc2lvbi5vdXRwdXRzLmV4aXN0aW5nIH19CiAgICAgIHByZXJlbGVhc2U6ICR7eyBzdGVwcy52ZXJzaW9uLm91dHB1dHMucHJlcmVsZWFzZSB9fQogICAgICBkcmFmdDogJHt7IHN0ZXBzLnZlcnNpb24ub3V0cHV0cy5kcmFmdCB9fQogICAgc3RlcHM6CiAgICAgIC0gdXNlczogYWN0aW9ucy9jaGVja291dEB2NwogICAgICAgIHdpdGg6CiAgICAgICAgICBmZXRjaC1kZXB0aDogMAogICAgICAtIG5hbWU6IFJlc29sdmUgcmVsZWFzZSB2ZXJzaW9uIGFuZCBhcHBsaWNhdGlvbiBzb3VyY2UKICAgICAgICBpZDogdmVyc2lvbgogICAgICAgIGVudjoKICAgICAgICAgIEdIX1RPS0VOOiAke3sgZ2l0aHViLnRva2VuIH19CiAgICAgICAgICBJTlBVVF9WRVJTSU9OOiAke3sgaW5wdXRzLnZlcnNpb24gfX0KICAgICAgICAgIElOUFVUX1BSRVJFTEVBU0U6ICR7eyBpbnB1dHMucHJlcmVsZWFzZSB9fQogICAgICAgICAgSU5QVVRfRFJBRlQ6ICR7eyBpbnB1dHMuZHJhZnQgfX0KICAgICAgICBzaGVsbDogYmFzaAogICAgICAgIHJ1bjogfAogICAgICAgICAgc2V0IC1ldW8gcGlwZWZhaWwKICAgICAgICAgIHZlcnNpb249IiR7SU5QVVRfVkVSU0lPTiN2fSIKICAgICAgICAgIGlmIFsgIiRHSVRIVUJfRVZFTlRfTkFNRSIgPSBwdXNoIF07IHRoZW4gdmVyc2lvbj0iJHtHSVRIVUJfUkVGX05BTUUjdn0iOyBmaQogICAgICAgICAgaWYgW1sgISAiJHZlcnNpb24iID1+IF5bMC05XStbLl1bMC05XStbLl1bMC05XSsoLVswLTlBLVphLXotXSsoWy5dWzAtOUEtWmEtei1dKykqKT8kIF1dOyB0aGVuCiAgICAgICAgICAgIGVjaG8gJ0ludmFsaWQgcmVsZWFzZSB2ZXJzaW9uJyA+JjIKICAgICAgICAgICAgZXhpdCAxCiAgICAgICAgICBmaQogICAgICAgICAgdGFnPSJ2JHZlcnNpb24iCiAgICAgICAgICBzb3VyY2U9IiQoZ2l0IHJldi1wYXJzZSBIRUFEKSIKICAgICAgICAgIGlmIGdpdCByZXYtcGFyc2UgLXEgLS12ZXJpZnkgInJlZnMvdGFncy8kdGFnIiA+L2Rldi9udWxsOyB0aGVuCiAgICAgICAgICAgIHNvdXJjZT0iJChnaXQgcmV2LWxpc3QgLW4gMSAiJHRhZyIpIgogICAgICAgICAgZmkKICAgICAgICAgIGV4aXN0aW5nPWZhbHNlCiAgICAgICAgICBpZiBnaCByZWxlYXNlIHZpZXcgIiR0YWciID4vZGV2L251bGwgMj4mMTsgdGhlbiBleGlzdGluZz10cnVlOyBmaQogICAgICAgICAgcHJlcmVsZWFzZT0iJHtJTlBVVF9QUkVSRUxFQVNFOi1mYWxzZX0iCiAgICAgICAgICBpZiBbWyAiJHZlcnNpb24iID09ICotKiBdXTsgdGhlbiBwcmVyZWxlYXNlPXRydWU7IGZpCiAgICAgICAgICB7CiAgICAgICAgICAgIGVjaG8gInZlcnNpb249JHZlcnNpb24iCiAgICAgICAgICAgIGVjaG8gInRhZz0kdGFnIgogICAgICAgICAgICBlY2hvICJzb3VyY2U9JHNvdXJjZSIKICAgICAgICAgICAgZWNobyAiZXhpc3Rpbmc9JGV4aXN0aW5nIgogICAgICAgICAgICBlY2hvICJwcmVyZWxlYXNlPSRwcmVyZWxlYXNlIgogICAgICAgICAgICBlY2hvICJkcmFmdD0ke0lOUFVUX0RSQUZUOi1mYWxzZX0iCiAgICAgICAgICB9ID4+ICIkR0lUSFVCX09VVFBVVCIKICAgICAgICAgIGVjaG8gIkJ1aWxkaW5nICR0YWcgZnJvbSBhcHBsaWNhdGlvbiBjb21taXQgJHNvdXJjZSIKCiAgYnVpbGQtd2luZG93czoKICAgIG5lZWRzOiBwcmVwYXJlCiAgICBydW5zLW9uOiB3aW5kb3dzLWxhdGVzdAogICAgdGltZW91dC1taW51dGVzOiA0NQogICAgZGVmYXVsdHM6CiAgICAgIHJ1bjoKICAgICAgICBzaGVsbDogYmFzaAogICAgc3RlcHM6CiAgICAgIC0gdXNlczogYWN0aW9ucy9jaGVja291dEB2NwogICAgICAtIHVzZXM6IGFjdGlvbnMvY2hlY2tvdXRAdjcKICAgICAgICB3aXRoOgogICAgICAgICAgcmVmOiAke3sgbmVlZHMucHJlcGFyZS5vdXRwdXRzLnNvdXJjZSB9fQogICAgICAgICAgZmV0Y2gtZGVwdGg6IDAKICAgICAgICAgIHBhdGg6IHNvdXJjZQogICAgICAtIHVzZXM6IGFjdGlvbnMvc2V0dXAtZG90bmV0QHY2CiAgICAgICAgd2l0aDoKICAgICAgICAgIGdsb2JhbC1qc29uLWZpbGU6IGdsb2JhbC5qc29uCiAgICAgIC0gbmFtZTogUmV1c2UgdmVyaWZpZWQgV2luZG93cyBwYWNrYWdlcyBmb3IgYW4gZXhpc3RpbmcgcmVsZWFzZQogICAgICAgIGlmOiBuZWVkcy5wcmVwYXJlLm91dHB1dHMuZXhpc3RpbmcgPT0gJ3RydWUnCiAgICAgICAgZW52OgogICAgICAgICAgR0hfVE9LRU46ICR7eyBnaXRodWIudG9rZW4gfX0KICAgICAgICAgIFRBRzogJHt7IG5lZWRzLnByZXBhcmUub3V0cHV0cy50YWcgfX0KICAgICAgICBydW46IHwKICAgICAgICAgIHNldCAtZXVvIHBpcGVmYWlsCiAgICAgICAgICBta2RpciAtcCAic291cmNlL2J1aWxkL2Rpc3QvJFRBRyIKICAgICAgICAgIGdoIHJlbGVhc2UgZG93bmxvYWQgIiRUQUciIC0tZGlyICJzb3VyY2UvYnVpbGQvZGlzdC8kVEFHIiAtLXBhdHRlcm4gJyp3aW5kb3dzLWFtZDY0LmV4ZScgLS1wYXR0ZXJuICdub3ZlbGlzdC13aW4tKi43eicgLS1wYXR0ZXJuIHNoYTI1NnN1bXMudHh0CiAgICAgICAgICBjZCAic291cmNlL2J1aWxkL2Rpc3QvJFRBRyIKICAgICAgICAgIGF3ayAnL3dpbmRvd3MtYW1kNjRbLl1leGUkfG5vdmVsaXN0LXdpbi0uKlsuXTd6JC8geyBwcmludCB9JyBzaGEyNTZzdW1zLnR4dCA+IHdpbmRvd3Mtc3Vtcy50eHQKICAgICAgICAgIHRlc3QgLXMgd2luZG93cy1zdW1zLnR4dAogICAgICAgICAgc2hhMjU2c3VtIC0tY2hlY2sgLS1zdHJpY3Qgd2luZG93cy1zdW1zLnR4dAogICAgICAgICAgbXYgd2luZG93cy1zdW1zLnR4dCBzaGEyNTZzdW1zLnR4dAogICAgICAtIG5hbWU6IEluc3RhbGwgSW5ubyBTZXR1cAogICAgICAgIGlmOiBuZWVkcy5wcmVwYXJlLm91dHB1dHMuZXhpc3RpbmcgIT0gJ3RydWUnCiAgICAgICAgcnVuOiBjaG9jbyBpbnN0YWxsIGlubm9zZXR1cCAteSAtLWxpbWl0LW91dHB1dAogICAgICAtIG5hbWU6IEJ1aWxkIGFuZCB2ZXJpZnkgV2luZG93cyBOYXRpdmVBT1QgcGFja2FnZXMKICAgICAgICBpZjogbmVlZHMucHJlcGFyZS5vdXRwdXRzLmV4aXN0aW5nICE9ICd0cnVlJwogICAgICAgIHdvcmtpbmctZGlyZWN0b3J5OiBzb3VyY2UKICAgICAgICBlbnY6CiAgICAgICAgICBWRVJTSU9OOiAke3sgbmVlZHMucHJlcGFyZS5vdXRwdXRzLnZlcnNpb24gfX0KICAgICAgICBydW46IGRvdG5ldCBydW4gLS1maWxlIC4uL3NjcmlwdHMvUGFja2FnZS5jcyAtLSAiJFZFUlNJT04iCiAgICAgIC0gdXNlczogYWN0aW9ucy91cGxvYWQtYXJ0aWZhY3RAdjcKICAgICAgICB3aXRoOgogICAgICAgICAgbmFtZTogcmVsZWFzZS13aW5kb3dzCiAgICAgICAgICBwYXRoOiBzb3VyY2UvYnVpbGQvZGlzdC8ke3sgbmVlZHMucHJlcGFyZS5vdXRwdXRzLnRhZyB9fS8KICAgICAgICAgIGlmLW5vLWZpbGVzLWZvdW5kOiBlcnJvcgoKICBidWlsZC11bml4OgogICAgbmVlZHM6IHByZXBhcmUKICAgIHN0cmF0ZWd5OgogICAgICBmYWlsLWZhc3Q6IGZhbHNlCiAgICAgIG1hdHJpeDoKICAgICAgICBpbmNsdWRlOgogICAgICAgICAgLSBydW5uZXI6IHVidW50dS0yNC4wNAogICAgICAgICAgICByaWQ6IGxpbnV4LXg2NAogICAgICAgICAgLSBydW5uZXI6IG1hY29zLTE1CiAgICAgICAgICAgIHJpZDogb3N4LWFybTY0CiAgICBydW5zLW9uOiAke3sgbWF0cml4LnJ1bm5lciB9fQogICAgdGltZW91dC1taW51dGVzOiA0NQogICAgZGVmYXVsdHM6CiAgICAgIHJ1bjoKICAgICAgICBzaGVsbDogYmFzaAogICAgc3RlcHM6CiAgICAgIC0gdXNlczogYWN0aW9ucy9jaGVja291dEB2NwogICAgICAtIHVzZXM6IGFjdGlvbnMvY2hlY2tvdXRAdjcKICAgICAgICB3aXRoOgogICAgICAgICAgcmVmOiAke3sgbmVlZHMucHJlcGFyZS5vdXRwdXRzLnNvdXJjZSB9fQogICAgICAgICAgZmV0Y2gtZGVwdGg6IDAKICAgICAgICAgIHBhdGg6IHNvdXJjZQogICAgICAtIHVzZXM6IGFjdGlvbnMvc2V0dXAtZG90bmV0QHY2CiAgICAgICAgd2l0aDoKICAgICAgICAgIGdsb2JhbC1qc29uLWZpbGU6IGdsb2JhbC5qc29uCiAgICAgIC0gbmFtZTogSW5zdGFsbCBMaW51eCBkaXNwbGF5IGFuZCBuYXRpdmUgZGVwZW5kZW5jaWVzCiAgICAgICAgaWY6IHJ1bm5lci5vcyA9PSAnTGludXgnCiAgICAgICAgcnVuOiB8CiAgICAgICAgICBzdWRvIGFwdC1nZXQgdXBkYXRlCiAgICAgICAgICBzdWRvIGFwdC1nZXQgaW5zdGFsbCAteSB4dmZiIHhhdXRoIGxpYngxMS02IGxpYnhjdXJzb3IxIGxpYnhpNiBsaWJ4cmFuZHIyIGxpYnhrYmNvbW1vbjAgbGliZm9udGNvbmZpZzEgbGliZ2wxIGxpYmVnbDEgbGlic202IGxpYmljZTYgenN5bmMKICAgICAgLSBuYW1lOiBCdWlsZCBhbmQgdmVyaWZ5IExpbnV4IHBhY2thZ2VzIHVuZGVyIFh2ZmIKICAgICAgICBpZjogcnVubmVyLm9zID09ICdMaW51eCcKICAgICAgICBlbnY6CiAgICAgICAgICBWRVJTSU9OOiAke3sgbmVlZHMucHJlcGFyZS5vdXRwdXRzLnZlcnNpb24gfX0KICAgICAgICAgIFJJRDogJHt7IG1hdHJpeC5yaWQgfX0KICAgICAgICBydW46IHh2ZmItcnVuIC1hIC1zICctc2NyZWVuIDAgMTI4MHg4MDB4MjQnIGRvdG5ldCBydW4gLS1maWxlIHNjcmlwdHMvUGFja2FnZVVuaXguY3MgLS0gIiRWRVJTSU9OIiAiJFJJRCIgc291cmNlCiAgICAgIC0gbmFtZTogQnVpbGQgYW5kIHZlcmlmeSBtYWNPUyBwYWNrYWdlcwogICAgICAgIGlmOiBydW5uZXIub3MgPT0gJ21hY09TJwogICAgICAgIGVudjoKICAgICAgICAgIFZFUlNJT046ICR7eyBuZWVkcy5wcmVwYXJlLm91dHB1dHMudmVyc2lvbiB9fQogICAgICAgICAgUklEOiAke3sgbWF0cml4LnJpZCB9fQogICAgICAgIHJ1bjogZG90bmV0IHJ1biAtLWZpbGUgc2NyaXB0cy9QYWNrYWdlVW5peC5jcyAtLSAiJFZFUlNJT04iICIkUklEIiBzb3VyY2UKICAgICAgLSB1c2VzOiBhY3Rpb25zL3VwbG9hZC1hcnRpZmFjdEB2NwogICAgICAgIHdpdGg6CiAgICAgICAgICBuYW1lOiByZWxlYXNlLSR7eyBtYXRyaXgucmlkIH19CiAgICAgICAgICBwYXRoOiBzb3VyY2UvYnVpbGQvZGlzdC8ke3sgbmVlZHMucHJlcGFyZS5vdXRwdXRzLnRhZyB9fS8KICAgICAgICAgIGlmLW5vLWZpbGVzLWZvdW5kOiBlcnJvcgogICAgICAtIG5hbWU6IFVwbG9hZCBkaWFnbm9zdGljIGxvZ3MKICAgICAgICBpZjogZmFpbHVyZSgpCiAgICAgICAgdXNlczogYWN0aW9ucy91cGxvYWQtYXJ0aWZhY3RAdjcKICAgICAgICB3aXRoOgogICAgICAgICAgbmFtZTogbG9ncy0ke3sgbWF0cml4LnJpZCB9fQogICAgICAgICAgcGF0aDogfAogICAgICAgICAgICB+Ly5sb2NhbC9zaGFyZS9Ob3ZlbGlzdC9sb2dzLwogICAgICAgICAgICB+L0xpYnJhcnkvQXBwbGljYXRpb24gU3VwcG9ydC9Ob3ZlbGlzdC9sb2dzLwogICAgICAgICAgaWYtbm8tZmlsZXMtZm91bmQ6IGlnbm9yZQoKICByZWxlYXNlOgogICAgbmVlZHM6IFtwcmVwYXJlLCBidWlsZC13aW5kb3dzLCBidWlsZC11bml4XQogICAgcnVucy1vbjogdWJ1bnR1LWxhdGVzdAogICAgcGVybWlzc2lvbnM6CiAgICAgIGNvbnRlbnRzOiB3cml0ZQogICAgZGVmYXVsdHM6CiAgICAgIHJ1bjoKICAgICAgICBzaGVsbDogYmFzaAogICAgc3RlcHM6CiAgICAgIC0gdXNlczogYWN0aW9ucy9jaGVja291dEB2NwogICAgICAgIHdpdGg6CiAgICAgICAgICBmZXRjaC1kZXB0aDogMAogICAgICAtIHVzZXM6IGFjdGlvbnMvZG93bmxvYWQtYXJ0aWZhY3RAdjgKICAgICAgICB3aXRoOgogICAgICAgICAgcGF0dGVybjogcmVsZWFzZS0qCiAgICAgICAgICBwYXRoOiBwYWNrYWdlcwogICAgICAtIG5hbWU6IFZlcmlmeSBhbmQgY29tYmluZSBwbGF0Zm9ybSBwYWNrYWdlcwogICAgICAgIHJ1bjogfAogICAgICAgICAgc2V0IC1ldW8gcGlwZWZhaWwKICAgICAgICAgIG1rZGlyIGRpc3QKICAgICAgICAgIGZvciBkaXJlY3RvcnkgaW4gcGFja2FnZXMvKjsgZG8KICAgICAgICAgICAgKGNkICIkZGlyZWN0b3J5IiAmJiBzaGEyNTZzdW0gLS1jaGVjayAtLXN0cmljdCBzaGEyNTZzdW1zLnR4dCkKICAgICAgICAgICAgZmluZCAiJGRpcmVjdG9yeSIgLW1heGRlcHRoIDEgLXR5cGUgZiAhIC1uYW1lIHNoYTI1NnN1bXMudHh0IC1leGVjIGNwIC10IGRpc3Qge30gKwogICAgICAgICAgZG9uZQogICAgICAgICAgKGNkIGRpc3QgJiYgc2hhMjU2c3VtICogPiAuLi9zaGEyNTZzdW1zLnR4dCkKICAgICAgICAgIG12IHNoYTI1NnN1bXMudHh0IGRpc3QvCiAgICAgIC0gbmFtZTogRW5zdXJlIHJlbGVhc2UgdGFnIHByZXNlcnZlcyBhcHBsaWNhdGlvbiBzb3VyY2UKICAgICAgICBlbnY6CiAgICAgICAgICBUQUc6ICR7eyBuZWVkcy5wcmVwYXJlLm91dHB1dHMudGFnIH19CiAgICAgICAgICBTT1VSQ0U6ICR7eyBuZWVkcy5wcmVwYXJlLm91dHB1dHMuc291cmNlIH19CiAgICAgICAgcnVuOiB8CiAgICAgICAgICBzZXQgLWV1byBwaXBlZmFpbAogICAgICAgICAgZ2l0IGZldGNoIC0tdGFncwogICAgICAgICAgaWYgZ2l0IHJldi1wYXJzZSAtcSAtLXZlcmlmeSAicmVmcy90YWdzLyRUQUciID4vZGV2L251bGw7IHRoZW4KICAgICAgICAgICAgdGVzdCAiJChnaXQgcmV2LWxpc3QgLW4gMSAiJFRBRyIpIiA9ICIkU09VUkNFIgogICAgICAgICAgZWxzZQogICAgICAgICAgICBnaXQgY29uZmlnIHVzZXIubmFtZSAnZ2l0aHViLWFjdGlvbnNbYm90XScKICAgICAgICAgICAgZ2l0IGNvbmZpZyB1c2VyLmVtYWlsICc0MTg5ODI4MitnaXRodWItYWN0aW9uc1tib3RdQHVzZXJzLm5vcmVwbHkuZ2l0aHViLmNvbScKICAgICAgICAgICAgZ2l0IHRhZyAtYSAiJFRBRyIgIiRTT1VSQ0UiIC1tICJyZWxlYXNlOiAkVEFHIgogICAgICAgICAgICBnaXQgcHVzaCBvcmlnaW4gIiRUQUciCiAgICAgICAgICBmaQogICAgICAtIG5hbWU6IFB1Ymxpc2ggcGFja2FnZXMgYW5kIENoaW5lc2UgcmVsZWFzZSBub3RlcwogICAgICAgIGVudjoKICAgICAgICAgIEdIX1RPS0VOOiAke3sgZ2l0aHViLnRva2VuIH19CiAgICAgICAgICBUQUc6ICR7eyBuZWVkcy5wcmVwYXJlLm91dHB1dHMudGFnIH19CiAgICAgICAgICBFWElTVElORzogJHt7IG5lZWRzLnByZXBhcmUub3V0cHV0cy5leGlzdGluZyB9fQogICAgICAgICAgUFJFUkVMRUFTRTogJHt7IG5lZWRzLnByZXBhcmUub3V0cHV0cy5wcmVyZWxlYXNlIH19CiAgICAgICAgICBEUkFGVDogJHt7IG5lZWRzLnByZXBhcmUub3V0cHV0cy5kcmFmdCB9fQogICAgICAgIHJ1bjogfAogICAgICAgICAgc2V0IC1ldW8gcGlwZWZhaWwKICAgICAgICAgIG5vdGVzX2ZpbGU9ImRvY3MvcmVsZWFzZXMvbm90ZXMvJFRBRy5tZCIKICAgICAgICAgIGlmIFsgIiRFWElTVElORyIgPSB0cnVlIF07IHRoZW4KICAgICAgICAgICAgbWtkaXIgZXhpc3RpbmcKICAgICAgICAgICAgZ2ggcmVsZWFzZSBkb3dubG9hZCAiJFRBRyIgLS1kaXIgZXhpc3RpbmcKICAgICAgICAgICAgKGNkIGV4aXN0aW5nICYmIHNoYTI1NnN1bSAtLWNoZWNrIC0tc3RyaWN0IHNoYTI1NnN1bXMudHh0KQogICAgICAgICAgICBmb3IgZmlsZSBpbiBkaXN0Lyo7IGRvCiAgICAgICAgICAgICAgbmFtZT0iJChiYXNlbmFtZSAiJGZpbGUiKSIKICAgICAgICAgICAgICBpZiBbICIkbmFtZSIgPSBzaGEyNTZzdW1zLnR4dCBdOyB0aGVuIGNvbnRpbnVlOyBmaQogICAgICAgICAgICAgIGlmIFsgLWYgImV4aXN0aW5nLyRuYW1lIiBdOyB0aGVuCiAgICAgICAgICAgICAgICBjbXAgIiRmaWxlIiAiZXhpc3RpbmcvJG5hbWUiCiAgICAgICAgICAgICAgZWxzZQogICAgICAgICAgICAgICAgZ2ggcmVsZWFzZSB1cGxvYWQgIiRUQUciICIkZmlsZSIKICAgICAgICAgICAgICAgIGNwICIkZmlsZSIgImV4aXN0aW5nLyRuYW1lIgogICAgICAgICAgICAgIGZpCiAgICAgICAgICAgIGRvbmUKICAgICAgICAgICAgcm0gZXhpc3Rpbmcvc2hhMjU2c3Vtcy50eHQKICAgICAgICAgICAgKGNkIGV4aXN0aW5nICYmIHNoYTI1NnN1bSAqID4gLi4vc2hhMjU2c3Vtcy50eHQpCiAgICAgICAgICAgIGdoIHJlbGVhc2UgdXBsb2FkICIkVEFHIiBzaGEyNTZzdW1zLnR4dCAtLWNsb2JiZXIKICAgICAgICAgICAgaWYgWyAtcyAiJG5vdGVzX2ZpbGUiIF07IHRoZW4gZ2ggcmVsZWFzZSBlZGl0ICIkVEFHIiAtLW5vdGVzLWZpbGUgIiRub3Rlc19maWxlIjsgZmkKICAgICAgICAgIGVsc2UKICAgICAgICAgICAgYXJncz0ocmVsZWFzZSBjcmVhdGUgIiRUQUciIGRpc3QvKiAtLXRpdGxlICIkVEFHIiAtLXZlcmlmeS10YWcpCiAgICAgICAgICAgIGlmIFsgLXMgIiRub3Rlc19maWxlIiBdOyB0aGVuIGFyZ3MrPSgtLW5vdGVzLWZpbGUgIiRub3Rlc19maWxlIik7IGVsc2UgYXJncys9KC0tZ2VuZXJhdGUtbm90ZXMpOyBmaQogICAgICAgICAgICBpZiBbICIkUFJFUkVMRUFTRSIgPSB0cnVlIF07IHRoZW4gYXJncys9KC0tcHJlcmVsZWFzZSk7IGZpCiAgICAgICAgICAgIGlmIFsgIiREUkFGVCIgPSB0cnVlIF07IHRoZW4gYXJncys9KC0tZHJhZnQpOyBmaQogICAgICAgICAgICBnaCAiJHthcmdzW0BdfSIKICAgICAgICAgIGZpCg==
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version, for example v1.2.3 or 1.2.3'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark the GitHub Release as a prerelease'
+        type: boolean
+        default: false
+      draft:
+        description: 'Create the GitHub Release as a draft'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.inputs.version || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      source: ${{ steps.version.outputs.source }}
+      existing: ${{ steps.version.outputs.existing }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      draft: ${{ steps.version.outputs.draft }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Resolve release version and application source
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${INPUT_VERSION#v}"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then version="${GITHUB_REF_NAME#v}"; fi
+          if [[ ! "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?$ ]]; then
+            echo 'Invalid release version' >&2
+            exit 1
+          fi
+          tag="v$version"
+          source="$(git rev-parse HEAD)"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            source="$(git rev-list -n 1 "$tag")"
+          fi
+          existing=false
+          if gh release view "$tag" >/dev/null 2>&1; then existing=true; fi
+          prerelease="${INPUT_PRERELEASE:-false}"
+          if [[ "$version" == *-* ]]; then prerelease=true; fi
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "source=$source"
+            echo "existing=$existing"
+            echo "prerelease=$prerelease"
+            echo "draft=${INPUT_DRAFT:-false}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Building $tag from application commit $source"
+
+  build-windows:
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.source }}
+          fetch-depth: 0
+          path: source
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Reuse verified Windows packages for an existing release
+        if: needs.prepare.outputs.existing == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p "source/build/dist/$TAG"
+          gh release download "$TAG" --dir "source/build/dist/$TAG" --pattern '*windows-amd64.exe' --pattern 'novelist-win-*.7z' --pattern sha256sums.txt
+          cd "source/build/dist/$TAG"
+          awk '/windows-amd64[.]exe$|novelist-win-.*[.]7z$/ { print }' sha256sums.txt > windows-sums.txt
+          test -s windows-sums.txt
+          sha256sum --check --strict windows-sums.txt
+          mv windows-sums.txt sha256sums.txt
+      - name: Install Inno Setup
+        if: needs.prepare.outputs.existing != 'true'
+        run: choco install innosetup -y --limit-output
+      - name: Build and verify Windows NativeAOT packages
+        if: needs.prepare.outputs.existing != 'true'
+        working-directory: source
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: dotnet run --file ../scripts/Package.cs -- "$VERSION"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-windows
+          path: source/build/dist/${{ needs.prepare.outputs.tag }}/
+          if-no-files-found: error
+
+  build-unix:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            rid: linux-x64
+          - runner: macos-15
+            rid: osx-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.source }}
+          fetch-depth: 0
+          path: source
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Install Linux display and native dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libx11-6 libxcursor1 libxi6 libxrandr2 libxkbcommon0 libfontconfig1 libgl1 libegl1 libsm6 libice6 zsync
+      - name: Build and verify Linux packages under Xvfb
+        if: runner.os == 'Linux'
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          RID: ${{ matrix.rid }}
+        run: xvfb-run -a -s '-screen 0 1280x800x24' dotnet run --file scripts/PackageUnix.cs -- "$VERSION" "$RID" source
+      - name: Build and verify macOS packages
+        if: runner.os == 'macOS'
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          RID: ${{ matrix.rid }}
+        run: dotnet run --file scripts/PackageUnix.cs -- "$VERSION" "$RID" source
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.rid }}
+          path: source/build/dist/${{ needs.prepare.outputs.tag }}/
+          if-no-files-found: error
+      - name: Upload diagnostic logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-${{ matrix.rid }}
+          path: |
+            ~/.local/share/Novelist/logs/
+            ~/Library/Application Support/Novelist/logs/
+          if-no-files-found: ignore
+
+  release:
+    needs: [prepare, build-windows, build-unix]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: packages
+      - name: Verify and combine platform packages
+        run: |
+          set -euo pipefail
+          mkdir dist
+          for directory in packages/*; do
+            (cd "$directory" && sha256sum --check --strict sha256sums.txt)
+            find "$directory" -maxdepth 1 -type f ! -name sha256sums.txt -exec cp -t dist {} +
+          done
+          (cd dist && sha256sum * > ../sha256sums.txt)
+          mv sha256sums.txt dist/
+      - name: Ensure release tag preserves application source
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          SOURCE: ${{ needs.prepare.outputs.source }}
+        run: |
+          set -euo pipefail
+          git fetch --tags
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            test "$(git rev-list -n 1 "$TAG")" = "$SOURCE"
+          else
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git tag -a "$TAG" "$SOURCE" -m "release: $TAG"
+            git push origin "$TAG"
+          fi
+      - name: Publish packages and Chinese release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          EXISTING: ${{ needs.prepare.outputs.existing }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          DRAFT: ${{ needs.prepare.outputs.draft }}
+        run: |
+          set -euo pipefail
+          notes_file="docs/releases/notes/$TAG.md"
+          if [ "$EXISTING" = true ]; then
+            mkdir existing
+            gh release download "$TAG" --dir existing
+            (cd existing && sha256sum --check --strict sha256sums.txt)
+            for file in dist/*; do
+              name="$(basename "$file")"
+              if [ "$name" = sha256sums.txt ]; then continue; fi
+              if [ -f "existing/$name" ]; then
+                cmp "$file" "existing/$name"
+              else
+                gh release upload "$TAG" "$file"
+                cp "$file" "existing/$name"
+              fi
+            done
+            rm existing/sha256sums.txt
+            (cd existing && sha256sum * > ../sha256sums.txt)
+            gh release upload "$TAG" sha256sums.txt --clobber
+            if [ -s "$notes_file" ]; then gh release edit "$TAG" --notes-file "$notes_file"; fi
+          else
+            args=(release create "$TAG" dist/* --title "$TAG" --verify-tag)
+            if [ -s "$notes_file" ]; then args+=(--notes-file "$notes_file"); else args+=(--generate-notes); fi
+            if [ "$PRERELEASE" = true ]; then args+=(--prerelease); fi
+            if [ "$DRAFT" = true ]; then args+=(--draft); fi
+            gh "${args[@]}"
+          fi
