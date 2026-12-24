@@ -27,19 +27,8 @@ mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 cp -a "$PUBLISH_DIR"/. "$APP_BUNDLE/Contents/MacOS/"
 chmod +x "$APP_BUNDLE/Contents/MacOS/$APP_EXECUTABLE"
 
-APP_BINARY="$APP_BUNDLE/Contents/MacOS/Novelist.App"
-if [ ! -x "$APP_BINARY" ]; then
-    APP_BINARY="$APP_BUNDLE/Contents/MacOS/${APP_EXECUTABLE}.bin"
-    mv "$APP_BUNDLE/Contents/MacOS/$APP_EXECUTABLE" "$APP_BINARY"
-fi
-APP_BINARY_NAME="$(basename "$APP_BINARY")"
-cat > "$APP_BUNDLE/Contents/MacOS/$APP_EXECUTABLE" <<EOF
-#!/bin/bash
-set -euo pipefail
-HERE="\$(cd "\$(dirname "\$0")" && pwd)"
-exec "\$HERE/$APP_BINARY_NAME" --desktop "\$@"
-EOF
-chmod +x "$APP_BINARY" "$APP_BUNDLE/Contents/MacOS/$APP_EXECUTABLE"
+# 直接以原生 apphost 作为签名入口。程序默认启动桌面模式。
+rm -f "$APP_BUNDLE/Contents/MacOS/Novelist.App"
 
 # Info.plist
 cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
@@ -78,8 +67,11 @@ codesign --force --deep --sign - "$APP_BUNDLE"
 codesign --verify --deep --strict "$APP_BUNDLE"
 
 # 生成 DMG
-mkdir -p build/dist
-hdiutil create -volname "Novelist" -srcfolder "$APP_BUNDLE" -ov -format UDZO \
+mkdir -p build/dist build/tmp
+DMG_ROOT="$(mktemp -d build/tmp/dmg.XXXXXXXX)"
+trap 'rm -rf "$DMG_ROOT"' EXIT
+ditto "$APP_BUNDLE" "$DMG_ROOT/$APP_NAME.app"
+hdiutil create -volname "Novelist" -srcfolder "$DMG_ROOT" -ov -format UDZO \
     "build/dist/novelist-v${VERSION}-macos-${ARCH}.dmg"
 
 echo "DMG → build/dist/novelist-v${VERSION}-macos-${ARCH}.dmg"
