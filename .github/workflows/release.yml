@@ -172,7 +172,13 @@ jobs:
         run: |
           set -euo pipefail
 
-          args=(release create "$TAG" dist/* --title "$TAG" --generate-notes --verify-tag)
+          args=(release create "$TAG" dist/* --title "$TAG" --verify-tag)
+          notes_file="docs/releases/notes/${TAG}.md"
+          if [ -s "$notes_file" ]; then
+            args+=(--notes-file "$notes_file")
+          else
+            args+=(--generate-notes)
+          fi
           if [ "$PRERELEASE" = "true" ]; then
             args+=(--prerelease)
           fi
