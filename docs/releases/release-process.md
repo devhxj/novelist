@@ -2,7 +2,7 @@
 
 [开发环境](../build-setup.md) · [验收要求](../architecture/05-development-roadmap-and-acceptance-gates.md) · [更新记录](release-notes.md)
 
-[Release 工作流](../../.github/workflows/release.yml) 在 Windows x64、Linux x64 和 macOS ARM64 原生 CI 宿主上构建发行包。Windows 使用 [Package.cs](../../scripts/Package.cs) 生成 NativeAOT 安装程序和四个便携包，Linux 与 macOS 使用 [PackageUnix.cs](../../scripts/PackageUnix.cs) 生成自包含的 CoreCLR 发行包。各平台验证通过后汇总到同一个 Release 和 `sha256sums.txt`。以下命令从仓库根目录运行。
+[Release 工作流](../../.github/workflows/release.yml) 在 Windows x64、Linux x64 和 macOS x64 原生 CI 宿主上构建发行包。Windows 使用 [Package.cs](../../scripts/Package.cs) 生成 NativeAOT 安装程序和四个便携包，Linux 与 macOS 使用 [PackageUnix.cs](../../scripts/PackageUnix.cs) 生成自包含的 CoreCLR 发行包。各平台验证通过后汇总到同一个 Release 和 `sha256sums.txt`。以下命令从仓库根目录运行。
 
 ## Windows x64 原生发布
 
@@ -64,16 +64,16 @@ dotnet run --file scripts/Package.cs -- 1.2.3
 
 ## 其他平台
 
-Linux x64 提供 AppImage 和 `.tar.gz`，macOS Apple Silicon 提供 DMG 和包含 `Novelist.app` 的 `.tar.gz`。两者均包含 .NET 运行时、本地中文检索运行库和模型。Linux CI 使用 Ubuntu 24.04 和 Xvfb 执行真实窗口冒烟，macOS CI 使用 ARM64 宿主执行冒烟。
+Linux x64 提供 AppImage 和 `.tar.gz`，macOS x64 提供 DMG 和包含 `Novelist.app` 的 `.tar.gz`。两者均包含 .NET 运行时、本地中文检索运行库和模型。Linux CI 使用 Ubuntu 24.04 和 Xvfb 执行真实窗口冒烟，macOS CI 使用 Intel 宿主执行冒烟。
 
 在对应的原生宿主上执行下列命令，会构建、校验压缩包内容并对解包或挂载后的应用做软件渲染自检。Linux 需要图形会话或 Xvfb，macOS 需要可用的桌面会话。
 
 ```bash
 dotnet run --file scripts/PackageUnix.cs -- 1.2.3 linux-x64
-dotnet run --file scripts/PackageUnix.cs -- 1.2.3 osx-arm64
+dotnet run --file scripts/PackageUnix.cs -- 1.2.3 osx-x64
 ```
 
-产物保存在 `build/dist/v1.2.3/`。Linux 压缩包解压后运行 `publish/novelist --desktop`。macOS 将 `Novelist.app` 拖到「应用程序」后打开。macOS 使用本地签名，尚未配置 Apple 开发者签名和公证，首次运行可能需要在系统「隐私与安全性」中允许。Intel Mac 和 Linux ARM64 尚未加入发行矩阵。
+产物保存在 `build/dist/v1.2.3/`。Linux 压缩包解压后运行 `publish/novelist --desktop`。macOS 将 `Novelist.app` 拖到「应用程序」后打开。macOS 使用本地签名，尚未配置 Apple 开发者签名和公证，首次运行可能需要在系统「隐私与安全性」中允许。Apple Silicon Mac 可通过 Rosetta 运行 x64 包，原生 ARM64 和 Linux ARM64 尚未加入发行矩阵。
 
 [桌面项目](../../src/Novelist.App/Novelist.App.csproj) 按目标 RID 或当前操作系统选择平台后端。以下示例分别在相应的原生宿主上执行。带 RID 默认自包含，不传 RID 时依赖目标机器的 .NET 运行时。非 Windows 目标如需避免复制本机缓存的模型目录，显式指定 `BUNDLE_BGE_SMALL=0`。
 
@@ -83,7 +83,7 @@ bash build/package/linux/build-appimage.sh 1.2.3
 ```
 
 ```bash
-BUNDLE_BGE_SMALL=0 bash scripts/novelist-publish.sh osx-arm64
+BUNDLE_BGE_SMALL=0 bash scripts/novelist-publish.sh osx-x64
 bash build/package/macos/build-dmg.sh 1.2.3
 ```
 

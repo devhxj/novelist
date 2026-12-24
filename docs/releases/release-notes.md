@@ -5,7 +5,7 @@
 ### 2026-12-24
 
 - **依赖更新**　升级 AwAUI 及 Arc 组件和 Markdig，更新关系图布局依赖，并移除已弃用的桌面启动与文件选择 API。
-- **三平台发行**　发布流程新增 Linux x64 AppImage 和 macOS Apple Silicon DMG，提供自包含便携包并在原生 CI 宿主运行软件渲染自检。macOS 使用本地签名，尚未配置 Apple 开发者签名和公证。
+- **三平台发行**　发布流程新增 Linux x64 AppImage 和 macOS x64 DMG，提供自包含便携包并在原生 CI 宿主运行软件渲染自检。macOS 使用本地签名，尚未配置 Apple 开发者签名和公证。
 
 ### 2026-12-22
 
