@@ -58,6 +58,10 @@ dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop
 
 ## 最新更新
 
+### 2026-12-24
+
+升级桌面界面和 Markdown 依赖，修复新版本 API 兼容并清除构建警告。[查看更新记录](docs/releases/release-notes.md)
+
 ### 2026-12-22
 
 Windows x64 提供安装版、完整便携版和可按需补充本地检索的核心包。[选择下载文件](docs/releases/release-process.md#安装包和便携包)

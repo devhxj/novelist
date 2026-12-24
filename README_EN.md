@@ -58,6 +58,10 @@ dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop
 
 ## Latest updates
 
+### 2026-12-24
+
+Updated the desktop UI and Markdown dependencies, adapted to the new APIs and cleared build warnings. [Release notes in Chinese](docs/releases/release-notes.md)
+
 ### 2026-12-22
 
 Windows x64 builds include an installer, a full portable archive and a smaller core package with optional local search components. [Compare downloads](docs/releases/release-process.md#安装包和便携包)

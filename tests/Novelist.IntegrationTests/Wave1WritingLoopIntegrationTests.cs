@@ -253,7 +253,6 @@ public sealed class Wave1WritingLoopIntegrationTests : IDisposable
         using var builder = AwAppBuilder.Create()
             .UsePlatform(platform)
             .UseSoftwareRenderer()
-            .UseDefaultTextEngine()
             .UseTableLayout()
             .UseInlineFormatting()
             .UseWindowOptions(new WindowOptions { Title = "Wave1 Writing Loop", Size = new Size(1280, 800) });

@@ -191,7 +191,7 @@ public sealed class AuthorPackWritingTests : IDisposable
         state.ActiveNovelIdCell.Value = novel;
         var panel = new AuthorPackSelector { NovelId = novel, Chapter = 1 };
         using var builder = AwAppBuilder.Create().UsePlatform(new HeadlessPlatform())
-            .UseSoftwareRenderer().UseDefaultTextEngine().UseTableLayout().UseInlineFormatting()
+            .UseSoftwareRenderer().UseTableLayout().UseInlineFormatting()
             .UseWindowOptions(new WindowOptions { Title = "作者包", Size = new Size(1080, 540) });
         var layout = new Div
         {

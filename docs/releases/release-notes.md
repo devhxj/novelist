@@ -2,6 +2,10 @@
 
 [使用指南](../architecture/03-ux-information-architecture-and-workflows.md) · [下载 Windows 安装包](https://github.com/devhxj/novelist/releases)
 
+### 2026-12-24
+
+- **依赖更新**　升级 AwAUI 及 Arc 组件和 Markdig，更新关系图布局依赖，并移除已弃用的桌面启动与文件选择 API。
+
 ### 2026-12-22
 
 - **Windows x64 下载**　安装版和完整便携版都带本地中文检索模型。只需编辑和对话时可用核心包，后续再补充运行库和模型。下载页提供各文件的 SHA-256 校验值。

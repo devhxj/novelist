@@ -158,7 +158,7 @@ public sealed class Wave4PolishAndReleaseIntegrationTests : IDisposable
         var view = new GitHistoryView();
         var platform = new HeadlessPlatform();
         using var builder = AwAppBuilder.Create().UsePlatform(platform).UseSoftwareRenderer()
-            .UseDefaultTextEngine().UseTableLayout().UseInlineFormatting()
+            .UseTableLayout().UseInlineFormatting()
             .UseWindowOptions(new WindowOptions { Title = "Git History", Size = new Size(1100, 720) });
         using var host = builder.CreateHost(Context.Provide(runtime, Context.Provide(state, view)));
         ArcTheme.Attach(host.Root);
@@ -350,7 +350,6 @@ public sealed class Wave4PolishAndReleaseIntegrationTests : IDisposable
         return AwAppBuilder.Create()
             .UsePlatform(platform)
             .UseSoftwareRenderer()
-            .UseDefaultTextEngine()
             .UseTableLayout()
             .UseInlineFormatting()
             .UseWindowOptions(new WindowOptions

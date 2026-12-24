@@ -148,7 +148,6 @@ public sealed class Wave0RegressionTests : IDisposable
         using var builder = AwAppBuilder.Create()
             .UsePlatform(platform)
             .UseSoftwareRenderer()
-            .UseDefaultTextEngine()
             .UseTableLayout()
             .UseInlineFormatting()
             .UseWindowOptions(new WindowOptions { Title = "Wave0 Dialog Signal Test", Size = new Size(1024, 720) });

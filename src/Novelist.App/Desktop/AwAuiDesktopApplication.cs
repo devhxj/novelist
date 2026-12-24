@@ -41,9 +41,7 @@ public sealed class AwAuiDesktopApplication
         };
 
         using var builder = AwAppBuilder.Create()
-            .UsePlatformDetect()
             .UseGpuRenderer(preferGpu: !settings.UseSoftwareRenderer)
-            .UseDefaultTextEngine()
             .UseTableLayout()
             .UseInlineFormatting()
             .UseAppId("devhxj.novelist")
@@ -180,7 +178,7 @@ public sealed class NovelistAwApplication : Application
             if (host is not null)
             {
                 _runtime.Events.AttachDispatcher(host.Dispatcher);
-                _runtime.FileDialogs.Attach(window.StorageProvider, host.Dispatcher);
+                _runtime.FileDialogs.Attach(window.Platform.Files, host.Dispatcher);
                 appState.AttachHost(window, host);
                 host.FrameCompleted += AfterFirstFrame;
 

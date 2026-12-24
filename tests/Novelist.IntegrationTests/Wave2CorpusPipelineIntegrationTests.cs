@@ -309,7 +309,6 @@ public sealed class Wave2CorpusPipelineIntegrationTests : IDisposable
         using var builder = AwAppBuilder.Create()
             .UsePlatform(platform)
             .UseSoftwareRenderer()
-            .UseDefaultTextEngine()
             .UseTableLayout()
             .UseInlineFormatting()
             .UseWindowOptions(new WindowOptions { Title = "Wave2 Global Corpus", Size = new Size(1080, 720) });
@@ -387,7 +386,7 @@ public sealed class Wave2CorpusPipelineIntegrationTests : IDisposable
                 { Reviews = [new(1, 1, 1, 0)], Usage = [new(1, 2, 2, 1234)] }
         };
         using var builder = AwAppBuilder.Create().UsePlatform(new HeadlessPlatform())
-            .UseSoftwareRenderer().UseDefaultTextEngine().UseTableLayout().UseInlineFormatting()
+            .UseSoftwareRenderer().UseTableLayout().UseInlineFormatting()
             .UseWindowOptions(new WindowOptions { Title = "Story profiles", Size = new Size(820, 420) });
         var layout = new Div
         {

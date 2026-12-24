@@ -1062,7 +1062,6 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
         return AwAppBuilder.Create()
             .UsePlatform(platform)
             .UseSoftwareRenderer()
-            .UseDefaultTextEngine()
             .UseTableLayout()
             .UseInlineFormatting()
             .UseWindowOptions(new WindowOptions

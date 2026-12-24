@@ -503,7 +503,6 @@ public sealed class Wave3UxAndWorldIntegrationTests : IDisposable
         return AwAppBuilder.Create()
             .UsePlatform(platform)
             .UseSoftwareRenderer()
-            .UseDefaultTextEngine()
             .UseTableLayout()
             .UseInlineFormatting()
             .UseWindowOptions(new WindowOptions

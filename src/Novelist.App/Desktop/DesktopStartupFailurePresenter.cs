@@ -14,9 +14,7 @@ internal static class DesktopStartupFailurePresenter
         try
         {
             using var builder = AwAppBuilder.Create()
-                .UsePlatformDetect()
                 .UseSoftwareRenderer()
-                .UseDefaultTextEngine()
                 .UseWindowOptions(new WindowOptions
                 {
                     Title = "Novelist 无法启动",
@@ -26,7 +24,7 @@ internal static class DesktopStartupFailurePresenter
                     Decorations = WindowDecorations.System
                 });
 
-            builder.Run(CreateFailureNode());
+            builder.Run([], _ => CreateFailureNode());
         }
         catch (Exception presentationException)
         {
