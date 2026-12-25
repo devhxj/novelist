@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
@@ -33,7 +32,7 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
                 ON segment.anchor_id = run.anchor_id
                AND segment.chapter_index = $chapter_index
                AND segment.segment_type = 'chapter'
-               AND segment.node_id LIKE 'split-node:%'
+               AND segment.node_id = 'split-node:' || run.split_profile_id || ':c' || $chapter_index
               WHERE run.run_id = $run_id
             );
             """;
@@ -63,9 +62,10 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
             return null;
         }
 
-        // 沁本节点缺失说明锚点没有走材料化入队的节点补建（legacy 错点），交回旧窗口管线。
-        var chapterText = await ReadChapterSegmentTextAsync(connection, transaction, snapshot.AnchorId, snapshot.SplitProfileId, chapterIndex, cancellationToken);
-        if (chapterText is null)
+        // 没有整章节点的旧来源继续使用窗口管线。
+        var chapter = await ReadExtractionChapterAsync(connection, transaction, snapshot, chapterIndex,
+            allowEmpty: true, cancellationToken);
+        if (chapter is null)
         {
             await transaction.CommitAsync(cancellationToken);
             return null;
@@ -111,7 +111,7 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
             snapshot.AnchorId,
             chapterIndex,
             snapshot.ChapterTitle,
-            chapterText,
+            chapter.Text,
             snapshot.ContentStart,
             snapshot.ContentEnd,
             model);
@@ -392,13 +392,12 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    // 每趟持久化结果：落库摘录与被丢弃的幻觉摘录数。
+    // 每趟持久化结果：新增摘录与无法唯一定位的摘录数。
     internal sealed record ExtractionRoundResult(IReadOnlyList<string> PersistedExcerpts, int SkippedCount);
 
     // 每趟持久化：模型每返回一批材料就立即落库（逐字校验 + 候选 + 证据链接），
     // 章节保持 llm_qualifying 不迁移；计数每趟从候选表重算并刷新 run 漏斗——长提取
-    // 期间 UI 能看到候选数持续增长，续跑与判定丢失修复时也一样。已判定候选（重试重放
-    // 趟）幂等覆盖，未判定行交回判定阶段，保证人工复核结果不被重放冲掉。
+    // 期间 UI 能看到候选数持续增长。跨趟重复只更新置信度更高、同置信度质量更好的自动判定。
     public async ValueTask<ExtractionRoundResult> PersistExtractionRoundAsync(
         string runId,
         int chapterIndex,
@@ -417,8 +416,8 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
         await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
         var snapshot = await ReadExtractionSnapshotAsync(connection, transaction, normalizedRunId, chapterIndex, cancellationToken)
             ?? throw new ArgumentException("Materialization chapter progress does not exist.", nameof(chapterIndex));
-        var chapterText = await ReadChapterSegmentTextAsync(
-            connection, transaction, snapshot.AnchorId, snapshot.SplitProfileId, chapterIndex, cancellationToken)
+        var chapter = await ReadExtractionChapterAsync(connection, transaction, snapshot, chapterIndex,
+            allowEmpty: false, cancellationToken)
             ?? throw new InvalidOperationException("Chapter text segment disappeared during materialization extraction.");
 
         var persisted = new List<string>();
@@ -432,8 +431,8 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
                 continue;
             }
 
-            var indexInChapter = chapterText.IndexOf(excerpt, StringComparison.Ordinal);
-            if (indexInChapter < 0)
+            var indexInChapter = chapter.Text.IndexOf(excerpt, StringComparison.Ordinal);
+            if (indexInChapter < 0 || indexInChapter != chapter.Text.LastIndexOf(excerpt, StringComparison.Ordinal))
             {
                 skipped++;
                 continue;
@@ -445,25 +444,6 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
             var decision = material.Confidence >= 0.5
                 ? ReferenceMaterializationCandidateDecisions.Accepted
                 : ReferenceMaterializationCandidateDecisions.ReviewRequired;
-            var isExisting = false;
-            await using (var probe = connection.CreateCommand())
-            {
-                probe.Transaction = transaction;
-                probe.CommandText = "SELECT decision FROM reference_material_candidates WHERE candidate_id = $candidate_id;";
-                probe.Parameters.AddWithValue("$candidate_id", candidateId);
-                var existingDecision = await probe.ExecuteScalarAsync(cancellationToken) as string;
-                if (existingDecision == ReferenceMaterializationCandidateDecisions.Pending)
-                {
-                    // 未判定行归判定阶段所有：重放趟不得用模型的新判定覆盖它，也不得重切
-                    // 人工复核调整过的证据边界（复核确认的候选正停在 pending 等打分）。
-                    continue;
-                }
-
-                isExisting = existingDecision is not null;
-            }
-
-            var absoluteStart = snapshot.ContentStart + indexInChapter;
-            var absoluteEnd = absoluteStart + excerpt.Length;
             await using (var insert = connection.CreateCommand())
             {
                 insert.Transaction = transaction;
@@ -477,6 +457,7 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
                       $decision, $decision_origin, $quality_score, $confidence, $scores_json, $tags_json,
                       $reason_codes_json, $created_at)
                     ON CONFLICT(candidate_id) DO UPDATE SET
+                      candidate_type = excluded.candidate_type,
                       decision = excluded.decision,
                       decision_origin = excluded.decision_origin,
                       quality_score = excluded.quality_score,
@@ -484,7 +465,11 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
                       scores_json = excluded.scores_json,
                       tags_json = excluded.tags_json,
                       reason_codes_json = excluded.reason_codes_json,
-                      row_version = reference_material_candidates.row_version + 1;
+                      row_version = reference_material_candidates.row_version + 1
+                    WHERE decision_origin = 'chapter_extraction' AND reviewed_at IS NULL AND decision <> $pending
+                      AND (excluded.confidence > confidence
+                           OR (excluded.confidence = confidence AND excluded.quality_score > quality_score))
+                    RETURNING row_version;
                     """;
                 insert.Parameters.AddWithValue("$candidate_id", candidateId);
                 insert.Parameters.AddWithValue("$candidate_key", candidateKey);
@@ -493,6 +478,7 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
                 insert.Parameters.AddWithValue("$candidate_type", material.MaterialType);
                 insert.Parameters.AddWithValue("$text_hash", excerptHash);
                 insert.Parameters.AddWithValue("$decision", decision);
+                insert.Parameters.AddWithValue("$pending", ReferenceMaterializationCandidateDecisions.Pending);
                 insert.Parameters.AddWithValue("$decision_origin", "chapter_extraction");
                 insert.Parameters.AddWithValue("$quality_score", AverageScore(material.Scores));
                 insert.Parameters.AddWithValue("$confidence", material.Confidence);
@@ -500,14 +486,25 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
                 insert.Parameters.AddWithValue("$tags_json", SerializeTags(material.Tags));
                 insert.Parameters.AddWithValue("$reason_codes_json", SqliteJson.Serialize(material.ReasonCodes));
                 insert.Parameters.AddWithValue("$created_at", FormatTimestamp(DateTimeOffset.UtcNow));
-                await insert.ExecuteNonQueryAsync(cancellationToken);
+                // 新行版本为 0。重复、待判定或人工复核过的候选都保留已有证据边界。
+                if (await insert.ExecuteScalarAsync(cancellationToken) is not 0L) continue;
             }
 
-            await LinkEvidenceNodesAsync(connection, transaction, snapshot.AnchorId, candidateId, absoluteStart, absoluteEnd, cancellationToken);
-            if (!isExisting)
-            {
-                persisted.Add(excerpt);
-            }
+            // 在确认过的章节点上记录一个连续区间，跨句跨段也能逐字还原，避免句段交叠或拼接丢字。
+            await using var link = connection.CreateCommand();
+            link.Transaction = transaction;
+            link.CommandText = """
+                INSERT INTO reference_material_candidate_nodes (
+                  candidate_id, node_id, ordinal, evidence_start, evidence_end, text_hash)
+                VALUES ($candidate_id, $node_id, 0, $start, $end, $text_hash);
+                """;
+            link.Parameters.AddWithValue("$candidate_id", candidateId);
+            link.Parameters.AddWithValue("$node_id", chapter.NodeId);
+            link.Parameters.AddWithValue("$start", indexInChapter);
+            link.Parameters.AddWithValue("$end", indexInChapter + excerpt.Length);
+            link.Parameters.AddWithValue("$text_hash", snapshot.TextHash);
+            await link.ExecuteNonQueryAsync(cancellationToken);
+            persisted.Add(excerpt);
         }
 
         // 每趟都从候选表重算计数（不按新增行增量累加）：续跑与判定丢失自愈时行已经
@@ -633,87 +630,6 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
         return completed with { SkippedCount = round.SkippedCount };
     }
 
-    private async ValueTask LinkEvidenceNodesAsync(
-        SqliteConnection connection,
-        SqliteTransaction transaction,
-        long anchorId,
-        string candidateId,
-        int absoluteStart,
-        int absoluteEnd,
-        CancellationToken cancellationToken)
-    {
-        var overlappingNodes = new List<ExtractionEvidenceNode>();
-        await using (var selectNodes = connection.CreateCommand())
-        {
-            selectNodes.Transaction = transaction;
-            selectNodes.CommandText = """
-                SELECT node.node_id, node.node_type, node.char_len, node.start_offset, node.text_hash
-                FROM reference_text_nodes node
-                WHERE node.anchor_id = $anchor_id
-                  AND node.node_type IN ('paragraph', 'sentence')
-                  AND node.start_offset < $absolute_end
-                  AND node.end_offset > $absolute_start
-                ORDER BY node.start_offset;
-                """;
-            selectNodes.Parameters.AddWithValue("$anchor_id", anchorId);
-            selectNodes.Parameters.AddWithValue("$absolute_end", absoluteEnd);
-            selectNodes.Parameters.AddWithValue("$absolute_start", absoluteStart);
-            await using var nodeReader = await selectNodes.ExecuteReaderAsync(cancellationToken);
-            while (await nodeReader.ReadAsync(cancellationToken))
-            {
-                overlappingNodes.Add(new ExtractionEvidenceNode(
-                    nodeReader.GetString(0),
-                    nodeReader.GetString(1),
-                    nodeReader.GetInt32(2),
-                    nodeReader.GetInt32(3),
-                    nodeReader.GetString(4)));
-            }
-        }
-
-        // 证据节点按粒度择优：摘录若与句子节点精确对齐（完全包含），只链接句子节点；
-        // 否则若被段落节点完全包含，只链接段落节点；再退回所有相交节点（交集作为证据区间）。
-        // 混用段落+句子会因层级重叠导致材料文本重复拼接。
-        var containedSentences = overlappingNodes
-            .Where(node => node.NodeType == "sentence" &&
-                node.StartOffset >= absoluteStart && node.StartOffset + node.CharLen <= absoluteEnd)
-            .ToList();
-        var containedParagraphs = overlappingNodes
-            .Where(node => node.NodeType == "paragraph" &&
-                node.StartOffset >= absoluteStart && node.StartOffset + node.CharLen <= absoluteEnd)
-            .ToList();
-        List<ExtractionEvidenceNode> evidenceNodes = containedSentences.Count > 0
-            ? containedSentences
-            : containedParagraphs.Count > 0 ? containedParagraphs : overlappingNodes;
-
-        var ordinal = 0;
-        foreach (var evidenceNode in evidenceNodes)
-        {
-            var evidenceStart = Math.Max(0, absoluteStart - evidenceNode.StartOffset);
-            var evidenceEnd = Math.Min(evidenceNode.CharLen, absoluteEnd - evidenceNode.StartOffset);
-            if (evidenceEnd <= evidenceStart)
-            {
-                continue;
-            }
-
-            await using var linkNode = connection.CreateCommand();
-            linkNode.Transaction = transaction;
-            linkNode.CommandText = """
-                INSERT OR IGNORE INTO reference_material_candidate_nodes (
-                  candidate_id, node_id, ordinal, evidence_start, evidence_end, text_hash)
-                VALUES (
-                  $candidate_id, $node_id, $ordinal, $evidence_start, $evidence_end, $text_hash);
-                """;
-            linkNode.Parameters.AddWithValue("$candidate_id", candidateId);
-            linkNode.Parameters.AddWithValue("$node_id", evidenceNode.NodeId);
-            linkNode.Parameters.AddWithValue("$ordinal", ordinal);
-            linkNode.Parameters.AddWithValue("$evidence_start", evidenceStart);
-            linkNode.Parameters.AddWithValue("$evidence_end", evidenceEnd);
-            linkNode.Parameters.AddWithValue("$text_hash", evidenceNode.TextHash);
-            await linkNode.ExecuteNonQueryAsync(cancellationToken);
-            ordinal++;
-        }
-    }
-
     private async ValueTask<ExtractionSnapshot?> ReadExtractionSnapshotAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
@@ -726,7 +642,7 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
         command.CommandText = """
             SELECT run.anchor_id, run.split_profile_id, run.model_provider, run.model_id,
                    boundary.title, boundary.content_start, boundary.content_end,
-                   progress.status
+                   progress.status, boundary.text_hash
             FROM reference_materialization_runs run
             JOIN reference_chapter_split_boundaries boundary ON boundary.split_profile_id = run.split_profile_id
             JOIN reference_materialization_chapter_progress progress
@@ -751,33 +667,45 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
             reader.GetString(4),
             reader.GetInt32(5),
             reader.GetInt32(6),
-            reader.GetString(7));
+            reader.GetString(7),
+            reader.GetString(8));
     }
 
-    private static async ValueTask<string?> ReadChapterSegmentTextAsync(
+    private static async ValueTask<ExtractionChapter?> ReadExtractionChapterAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
-        long anchorId,
-        string splitProfileId,
+        ExtractionSnapshot snapshot,
         int chapterIndex,
+        bool allowEmpty,
         CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            SELECT node.text
+            SELECT node.node_id, node.text, node.text_hash, node.start_offset, node.end_offset
             FROM reference_source_segments segment
             JOIN reference_text_nodes node ON node.node_id = segment.node_id
+              AND node.anchor_id = segment.anchor_id AND node.chapter_index = segment.chapter_index
+              AND node.node_type = 'chapter'
             WHERE segment.anchor_id = $anchor_id
               AND segment.chapter_index = $chapter_index
               AND segment.segment_type = 'chapter'
               AND segment.node_id = $chapter_node_id
             LIMIT 1;
             """;
-        command.Parameters.AddWithValue("$anchor_id", anchorId);
+        command.Parameters.AddWithValue("$anchor_id", snapshot.AnchorId);
         command.Parameters.AddWithValue("$chapter_index", chapterIndex);
-        command.Parameters.AddWithValue("$chapter_node_id", $"split-node:{splitProfileId}:c{chapterIndex}");
-        return (string?)await command.ExecuteScalarAsync(cancellationToken);
+        command.Parameters.AddWithValue("$chapter_node_id", $"split-node:{snapshot.SplitProfileId}:c{chapterIndex}");
+        await using var row = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await row.ReadAsync(cancellationToken)) return null;
+        var text = row.GetString(1);
+        // 开始提取前的空章由 worker 直接收尾。提取后正文变空仍须阻止旧结果写入。
+        if (allowEmpty && string.IsNullOrWhiteSpace(text)) return new(row.GetString(0), text);
+        if (row.GetString(2) != snapshot.TextHash || row.GetInt32(3) != snapshot.ContentStart ||
+            row.GetInt32(4) != snapshot.ContentEnd || text.Length != snapshot.ContentEnd - snapshot.ContentStart ||
+            HashText(text) != snapshot.TextHash)
+            throw new InvalidOperationException("素材来源与已确认的章节不一致，请重新核对拆章。");
+        return new(row.GetString(0), text);
     }
 
     private sealed record ExtractionSnapshot(
@@ -788,12 +716,8 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
         string ChapterTitle,
         int ContentStart,
         int ContentEnd,
-        string Status);
-
-    private sealed record ExtractionEvidenceNode(
-        string NodeId,
-        string NodeType,
-        int CharLen,
-        int StartOffset,
+        string Status,
         string TextHash);
+
+    private sealed record ExtractionChapter(string NodeId, string Text);
 }

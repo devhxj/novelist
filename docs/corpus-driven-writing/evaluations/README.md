@@ -20,9 +20,9 @@
 dotnet test tests/Novelist.IntegrationTests/Novelist.IntegrationTests.csproj --filter 'FullyQualifiedName~NamesakesAcross128Chapters'
 ```
 
-[128 章用例](../../../tests/Novelist.IntegrationTests/ReferenceBookTests.Recovery.cs) 为两位「阿七」分别保存船夫与药师的经历。截止到第 126 章，用「沈舟」查不到船夫。第 127 章揭示真名后，才可按真名查回首章经历。末章事件回溯至首章。用例还核对聊天中的同名候选、作者写法覆盖章数和 256 次模拟模型请求。
+[128 章用例](../../../tests/Novelist.IntegrationTests/ReferenceBookTests.Recovery.cs) 为两位「阿七」分别保存船夫与药师的经历。截止到第 126 章，用「沈舟」查不到船夫。第 127 章揭示真名后，才可按真名查回首章经历。末章重提白帆和渡口时，用例先检查分析请求的前情中同时出现首章事件位置和第 127 章事件，再验证末章能回溯至首章。用例还核对聊天中的同名候选、作者写法覆盖章数和 256 次模拟模型请求。
 
-这里验证的是给定模型输出后，程序能否保存、关联和查询正确的记录。要测模型能否认出同名异人、判断因果和归纳写法，仍需用有权处理的正文和独立标注进行评测。
+这里验证程序如何选择前情，以及给定模型输出后能否保存、关联和查询正确的记录。要测模型能否认出同名异人、判断因果和归纳写法，仍需用有权处理的正文和独立标注进行评测。
 
 ## 作者包回归与创作效果
 

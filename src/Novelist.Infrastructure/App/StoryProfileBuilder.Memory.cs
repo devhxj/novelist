@@ -7,6 +7,8 @@ namespace Novelist.Infrastructure.App;
 
 internal sealed partial class StoryProfileBuilder
 {
+    private readonly ReferenceTermIndex _eventTerms = new();
+
     // 前情只放最相关的记录，完整的已审查历史仍可通过回查工具访问。
     public string Context(string text)
     {
@@ -17,8 +19,29 @@ internal sealed partial class StoryProfileBuilder
             .Select(c => _people.CharacterId(c.Person, c.PersonIdentity)!.Value);
         var ids = mentioned.Concat(recent).Distinct().Take(20).ToArray();
         var lines = ids.Select(Summary).ToArray();
-        var events = _events.TakeLast(5).Reverse().Select(EventLine);
+        var events = ContextEvents(text).Select(EventLine);
         return Pack(lines.Take(1).Concat(events).Concat(lines.Skip(1)), 4096);
+    }
+
+    private IEnumerable<StoryEvent> ContextEvents(string text)
+    {
+        var recent = _events.TakeLast(5).Reverse();
+        if (_events.Count <= 5) return recent;
+
+        // 读已发布画像无需构建索引。续跑时第一次取前情才索引通过校验的前缀，之后只追加入选事件。
+        while (_eventTerms.Count < _events.Count)
+        {
+            var index = _eventTerms.Count;
+            var e = _events[index].Observation;
+            _eventTerms.Add(index, $"{e.Cause} {e.Action} {e.Consequence} {e.Quote}");
+        }
+
+        // 保留最近三条。旧事件至少命中两个不同线索，高频用语和重复出现的单个词不占名额。
+        var related = _eventTerms.Match(text, _events.Count / 2)
+            .Where(m => m.Id < _events.Count - 3 && m.Matches >= 2)
+            .OrderByDescending(m => m.Score).ThenByDescending(m => m.Id)
+            .Take(2).Select(m => _events[m.Id]);
+        return recent.Take(1).Concat(related).Concat(recent.Skip(1)).DistinctBy(e => e.Start).Take(5);
     }
 
     private string Summary(int id)

@@ -16,12 +16,17 @@ public sealed class ReferenceMaterializationVectorIndexer
         _vecProvisioner = vecProvisioner ?? throw new ArgumentNullException(nameof(vecProvisioner));
     }
 
-    public async ValueTask<ReferenceMaterializationVectorIndexResult> IndexCurrentBatchAsync(
+    public ValueTask<ReferenceMaterializationVectorIndexResult> IndexCurrentBatchAsync(
+        string runId,
+        CancellationToken cancellationToken) =>
+        IndexCurrentBatchAsync(new SqliteReferenceMaterializationRunStore(_databasePathResolver), runId, cancellationToken);
+
+    internal async ValueTask<ReferenceMaterializationVectorIndexResult> IndexCurrentBatchAsync(
+        SqliteReferenceMaterializationRunStore store,
         string runId,
         CancellationToken cancellationToken)
     {
-        var databasePath = await _databasePathResolver.ResolveAsync(cancellationToken);
-        var store = new SqliteReferenceMaterializationRunStore(_databasePathResolver);
+        var databasePath = await store.EnsureSchemaAsync(cancellationToken);
         var workItem = await store.ReadCurrentBatchVectorIndexWorkItemAsync(runId, cancellationToken);
         try
         {

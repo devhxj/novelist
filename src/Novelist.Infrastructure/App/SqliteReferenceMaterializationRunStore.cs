@@ -185,7 +185,7 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
         return new PageResultPayload<ReferenceMaterializationChapterProgressPayload>(items, total, page, size, totalPages);
     }
 
-    private async ValueTask<string> EnsureSchemaAsync(CancellationToken cancellationToken)
+    internal async ValueTask<string> EnsureSchemaAsync(CancellationToken cancellationToken)
     {
         Task<string> initialization;
         lock (_schemaInitializationGate)
@@ -566,6 +566,5 @@ internal sealed record ReferenceMaterializationRunSeed(
     ReferenceMaterializationModelIdentityPayload Embedding,
     DateTimeOffset StartedAt)
 {
-    // 批次概念已废除：每批恒 1 章（状态表列名保留兼容旧库，值恒为 1）。
     public int ChapterBatchSize => ReferenceMaterializationBatchSizes.Default;
 }

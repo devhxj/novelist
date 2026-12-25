@@ -235,9 +235,10 @@ public sealed class ReferenceMaterializationWorker : IAsyncDisposable
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            await WaitForFailureCoolDownAsync(cancellationToken);
             var store = new SqliteReferenceMaterializationRunStore(_databasePathResolver);
             var runId = await store.ReadNextRunnableRunIdAsync(cancellationToken);
-            return runId is not null && await ProcessRunOnceAsync(runId, cancellationToken);
+            return runId is not null && await ProcessBatchAsync(store, runId, cancellationToken);
         }
         finally
         {
@@ -251,6 +252,12 @@ public sealed class ReferenceMaterializationWorker : IAsyncDisposable
         // 放在领租约之前，冷却期间不占用租约。
         await WaitForFailureCoolDownAsync(cancellationToken);
         var store = new SqliteReferenceMaterializationRunStore(_databasePathResolver);
+        return await ProcessBatchAsync(store, runId, cancellationToken);
+    }
+
+    private async ValueTask<bool> ProcessBatchAsync(
+        SqliteReferenceMaterializationRunStore store, string runId, CancellationToken cancellationToken)
+    {
         var claim = await store.ClaimCurrentBatchAsync(runId, _workerId, _leaseDuration, cancellationToken);
         if (claim is null)
         {
@@ -303,7 +310,6 @@ public sealed class ReferenceMaterializationWorker : IAsyncDisposable
                     legacyBuilds.GetValueOrDefault(chapterIndex),
                     sinks,
                     concurrencyGate,
-                    leaseLost,
                     batchCancellation.Token));
             }
 
@@ -311,7 +317,7 @@ public sealed class ReferenceMaterializationWorker : IAsyncDisposable
             ThrowIfLeaseLost(leaseLost);
             var chapterSinks = sinks.ToArray();
             var indexStarted = Stopwatch.GetTimestamp();
-            var indexed = await _indexer.IndexCurrentBatchAsync(claim.RunId, batchCancellation.Token);
+            var indexed = await _indexer.IndexCurrentBatchAsync(store, claim.RunId, batchCancellation.Token);
             var indexMs = Stopwatch.GetElapsedTime(indexStarted).TotalMilliseconds;
 
             // 索引是批级的（一批多章），按实际参与的章数均摊，
@@ -319,7 +325,7 @@ public sealed class ReferenceMaterializationWorker : IAsyncDisposable
             if (chapterSinks.Length > 0)
             {
                 var perChapterIndexMs = indexMs / chapterSinks.Length;
-                var databasePath = await _databasePathResolver.ResolveAsync(CancellationToken.None);
+                var databasePath = await store.EnsureSchemaAsync(CancellationToken.None);
                 foreach (var (chapterIndex, sink) in chapterSinks)
                 {
                     sink.AddIndex(perChapterIndexMs);
@@ -635,13 +641,10 @@ public sealed class ReferenceMaterializationWorker : IAsyncDisposable
         ReferenceCandidateBuildResult? legacyBuild,
         ConcurrentBag<(int ChapterIndex, ReferenceMaterializationChapterDiagnosticsSink Sink)> sinks,
         SemaphoreSlim concurrencyGate,
-        CancellationTokenSource leaseLost,
         CancellationToken cancellationToken)
     {
         await concurrencyGate.WaitAsync(CancellationToken.None);
-        // 每章独立 store：store 每次操作都新开连接，本就无共享连接，
-        // 但仍按章隔离实例，杜绝任何实例级状态在并发下被踩到。
-        var chapterStore = new SqliteReferenceMaterializationRunStore(_databasePathResolver);
+        // 同批复用已初始化的数据库路径，各操作仍独立打开连接和事务。
         try
         {
             var sink = new ReferenceMaterializationChapterDiagnosticsSink();
@@ -651,7 +654,7 @@ public sealed class ReferenceMaterializationWorker : IAsyncDisposable
             // 标记沿异步流下传，子调用无需感知。
             using (ModelRequestArbiter.BeginBackground())
             {
-                await ProcessChapterAsync(chapterStore, claim.RunId, chapterIndex, legacyBuild, sink, cancellationToken);
+                await ProcessChapterAsync(store, claim.RunId, chapterIndex, legacyBuild, sink, cancellationToken);
             }
 
             RecordChapterSuccess();
@@ -663,13 +666,13 @@ public sealed class ReferenceMaterializationWorker : IAsyncDisposable
         catch (ReferenceMaterializationException exception)
         {
             RecordChapterFailure();
-            await chapterStore.FailChapterAsync(
+            await store.FailChapterAsync(
                 claim, chapterIndex, exception.ErrorCode, Sanitize(exception.Message), CancellationToken.None);
         }
         catch (Exception exception)
         {
             RecordChapterFailure();
-            await chapterStore.FailChapterAsync(
+            await store.FailChapterAsync(
                 claim,
                 chapterIndex,
                 ReferenceMaterializationErrorCodes.LlmRequestFailed,
@@ -692,8 +695,8 @@ public sealed class ReferenceMaterializationWorker : IAsyncDisposable
         ReferenceMaterializationChapterDiagnosticsSink sink,
         CancellationToken cancellationToken)
     {
-        if (_chapterMaterialExtractor is not null &&
-            await store.HasChapterSourceSegmentAsync(runId, chapterIndex, cancellationToken))
+        // 领批预构建时已检查章节分段，只有整章提取路径没有 legacyBuild。
+        if (_chapterMaterialExtractor is not null && legacyBuild is null)
         {
             var work = await store.BeginChapterExtractionAsync(runId, chapterIndex, cancellationToken);
             if (work is not null)

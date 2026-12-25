@@ -168,6 +168,63 @@ public sealed partial class ReferenceBookTests
     }
 
     [Fact]
+    public void RecallDistinctCluesAlongsideRecentEvents()
+    {
+        string[] lines = ["铃铛藏在门后的凹槽。", "密信已经交给船夫。", "旧地图交给柜台保管。",
+            "他在城门前等到天黑。", "他在城门前点了灯。", "他在城门前换了马。",
+            "他在城门前遇见路人。", "他在城门前递上通牒。", "他在城门前等候消息。"];
+        var builder = new StoryProfileBuilder(string.Concat(lines));
+        var offset = 0;
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var turn = new ReferenceStoryEvent(i == 0 ? "赤铜暗铃失窃" : "", lines[i],
+                i == 1 ? "改走北岸水道" : "", lines[i]);
+            builder.Append(i + 1, offset, offset + lines[i].Length, new(new([], [turn], []), new(i + 1, 0, 0, 0)));
+            offset += lines[i].Length;
+        }
+
+        var context = builder.Context("他在城门前认出赤铜暗铃，连夜赶往北岸水道。");
+        Assert.InRange(context.Length, 1, 4096);
+        Assert.Equal(5, context.Split('\n').Length);
+        foreach (var i in new[] { 0, 1, 6, 7, 8 }) Assert.Contains(lines[i], context);
+        Assert.DoesNotContain(lines[2], context);
+        var unrelated = builder.Context("他在城门前反复念着铃铛，铃铛，铃铛。");
+        Assert.Equal(5, unrelated.Split('\n').Length);
+        foreach (var line in lines.TakeLast(5)) Assert.Contains(line, unrelated);
+    }
+
+    [Fact]
+    public void PrioritizeRareEventCluesUnderContextLimit()
+    {
+        // 大段事件会超出摘要预算。较晚的同词事件不能把最有区分度的早期线索挤掉。
+        var lines = Enumerable.Range(1, 9).Select(i => i switch
+        {
+            1 => "白塔下埋着断裂的铜簪。",
+            2 or 3 or 4 => $"第{i}夜，他走向江边。",
+            _ => $"第{i}夜，屋里灯火通明。"
+        }).Select(line => line + new string('雪', 100)).ToArray();
+        var builder = new StoryProfileBuilder(string.Concat(lines));
+        var offset = 0;
+        var longField = new string('风', 240);
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var quote = lines[i];
+            var turn = new ReferenceStoryEvent(longField, longField, longField, quote);
+            builder.Append(i + 1, offset, offset + quote.Length, new(new([], [turn], []), new(i + 1, 0, 0, 0)));
+            offset += quote.Length;
+            if (i == 5) Assert.Contains(lines[0], builder.Context("白塔和铜簪。"));
+        }
+        var context = builder.Context("走向江边。白塔，铜簪。");
+        Assert.Contains(lines[0], context);
+        Assert.Contains(lines[3], context);
+        Assert.DoesNotContain(lines[1], context);
+        Assert.DoesNotContain(lines[2], context);
+        Assert.Contains(lines[^1], context);
+        Assert.Equal(4, context.Split('\n').Length);
+        Assert.InRange(context.Length, 3200, 4096);
+    }
+
+    [Fact]
     public void RecallAfterLongAbsence()
     {
         var snippets = Enumerable.Range(1, 40).Select(i => $"第{i}次出现在旧码头。").ToArray();

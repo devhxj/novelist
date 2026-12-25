@@ -10,7 +10,7 @@ namespace Novelist.IntegrationTests;
 public sealed class ReferenceMaterializationScaleCollection;
 
 [Collection("reference-materialization-scale")]
-public sealed class ReferenceMaterializationScaleTests : IDisposable
+public sealed class ReferenceMaterializationScaleTests(Xunit.Abstractions.ITestOutputHelper output) : IDisposable
 {
     private const int RequiredCharacters = 50_000;
     private readonly string _root = Path.Combine(Path.GetTempPath(), "novelist-tests", Guid.NewGuid().ToString("N"));
@@ -56,6 +56,7 @@ public sealed class ReferenceMaterializationScaleTests : IDisposable
         stopwatch.Stop();
         var processedCandidates = runs.Sum(run => run.CandidateCount);
         var throughput = processedCandidates / Math.Max(stopwatch.Elapsed.TotalSeconds, 0.001);
+        output.WriteLine($"{processedCandidates} candidates in {stopwatch.Elapsed.TotalSeconds:F3} s ({throughput:F2} candidates/s).");
         Assert.Equal(4, runs.Count);
 
         Assert.All(runs, run =>

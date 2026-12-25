@@ -233,6 +233,8 @@ public sealed partial class ReferenceBookTests
             {
                 Assert.Contains("渡口有埋伏", text);
                 Assert.Contains("阿七 / 沈舟", text);
+                Assert.Contains($"事件 第1章 @{firstEvent} ", text);
+                Assert.Contains("事件 第127章 ", text);
             }
             var (name, identity, alias, knowledge) = chapter switch
             {

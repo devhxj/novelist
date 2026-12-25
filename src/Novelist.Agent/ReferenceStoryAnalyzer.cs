@@ -30,6 +30,7 @@ public sealed class ReferenceStoryAnalyzer(IAppSettingsService settings, IChatCo
         goal 为明确目标，action 为实际行动或状态变化，knowledge 只填此人此时新知或误信，标清误信。
         target 和 relationship 同时填写，描述此人对目标的单向关系变化。动机推测只写在 inference。
         events：记录关键行动 action，已知的起因 cause 与已发生的后果 consequence，含伏笔和回收。
+        前情混合近期事件和按关键词找回的旧事，请按章号和 @ 位置判断先后，不能凭相似词推断因果。
         本段各事件的引文位置不能重复。若明确承接前文事件，priorEventStart 填该事件的 @ 数字，否则填 -1。
         craft：从作者创作角度观察如何通过选择、对白、视角、节奏、冲突、信息差和兑现塑造人物与推进故事。
         situation 写使用手法的具体处境，method 写可复用的创作选择，effect 写可能的阅读效果。
@@ -74,7 +75,7 @@ public sealed class ReferenceStoryAnalyzer(IAppSettingsService settings, IChatCo
         只以当前正文证明新事实。可以用 recall_story 和 read_story_evidence 核对过往事件与指代。
         人物的身份、别名、目标、认知和关系方向都必须有依据。不能把读者知道的信息赋给人物。
         别名必须确证为同一人。分别核对 personIdentity 与 targetIdentity 对应的人物及前情，不因同名归并。
-        未区分的同名指代或共用称呼判为 uncertain。检查事件是否真的有因果或伏笔承接关系。
+        未区分的同名指代或共用称呼判为 uncertain。按章号和位置核对事件承接，词语相似不证明因果或伏笔。
         检查作者写法是否符合引文、处境、特征和标签，不能把单次选择说成普遍习惯。
         inference 与 effect 只能是有依据的推测。事实部分任一项缺乏证据就排除整条。
         supported 表示有依据，unsupported 表示无依据，uncertain 表示有歧义，contradicted 表示与原文矛盾。

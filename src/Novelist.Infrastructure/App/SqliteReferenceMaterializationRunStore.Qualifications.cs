@@ -163,7 +163,8 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
                   AND node.start_offset >= $content_start
                   AND node.end_offset <= $content_end
                 GROUP BY candidate.candidate_id, candidate.candidate_type
-                ORDER BY MIN(node.start_offset), MIN(node.end_offset), candidate.candidate_id
+                ORDER BY MIN(node.start_offset + candidate_node.evidence_start),
+                         MAX(node.start_offset + candidate_node.evidence_end), candidate.candidate_id
                 LIMIT $max_count;
                 """;
             command.Parameters.AddWithValue("$run_id", snapshot.RunId);

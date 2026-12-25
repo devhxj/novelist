@@ -405,6 +405,33 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task WorkerResolvesOneDatabasePerBatchIncludingVectorIndexing()
+    {
+        var options = CreateOptions();
+        var chapters = ReferenceMaterializationBatchSizes.Concurrent + 1;
+        var anchor = await CreateAnchorAsync(options, chapterCount: chapters);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, FixtureHeadingLines(chapters));
+        await new SqliteReferenceMaterializationService(options).ConfirmChapterSplitAsync(
+            new(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId), default);
+        var resolver = new ReferenceCorpusDatabasePathResolver(options);
+        var store = new SqliteReferenceMaterializationRunStore(resolver);
+        var run = await store.CreateAsync(CreateSeed(anchor.AnchorId, profile.SplitProfileId), default);
+        var paths = new CountingPathResolver(resolver);
+        await using var worker = new ReferenceMaterializationWorker(
+            paths, new RecordingAcceptingQualifier(), new AcceptingEmbedder(),
+            new ReferenceMaterializationVectorIndexer(paths, new RecordingVecProvisioner()));
+
+        Assert.True(await worker.PumpOnceAsync(default));
+        Assert.Equal(chapters - 1, (await store.GetAsync(run.RunId, default))?.ProcessedChapters);
+        Assert.Equal(1, paths.Resolutions);
+        Assert.True(await worker.ProcessRunOnceAsync(run.RunId, default));
+        var completed = await store.GetAsync(run.RunId, default);
+        Assert.Equal(ReferenceMaterializationRunStates.Completed, completed?.Status);
+        Assert.True(completed?.VectorIndexHealthy);
+        Assert.Equal(2, paths.Resolutions);
+    }
+
+    [Fact]
     public async Task WorkerProcessesTheWholeFrozenBatchBeforeAdvancing()
     {
         var options = CreateOptions();
@@ -1192,6 +1219,7 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
         var reviewed = Assert.Single(accepted.Items, item => item.CandidateId == reviewCandidate.CandidateId);
         Assert.Equal(adjusted.Start, Assert.Single(reviewed.SourceSpans).Start);
         Assert.Equal(adjusted.End, Assert.Single(reviewed.SourceSpans).End);
+        Assert.Equal(reviewCandidate.TextPreview[..^3], reviewed.TextPreview);
     }
 
     [Fact]
@@ -1222,15 +1250,16 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
         string RunId);
 
     // 分趟提取用的运行夹具：两章来源 + 已确认切分 + 预检通过后的材料化入队。
-    private async ValueTask<ExtractionRunFixture> CreateExtractionRunFixtureAsync(AppInitializationOptions options)
+    private async ValueTask<ExtractionRunFixture> CreateExtractionRunFixtureAsync(AppInitializationOptions options,
+        string? chapterText = null)
     {
-        var anchor = await CreateRegisteredSourceAnchorAsync(options);
+        var anchor = await CreateRegisteredSourceAnchorAsync(options, chapterText);
         var resolver = new ReferenceCorpusDatabasePathResolver(options);
         var preflight = new RecordingPreflight(new ReferenceMaterializationModelPreflightResult(
             new ReferenceMaterializationModelIdentityPayload("llm", "model"),
             new ReferenceMaterializationModelIdentityPayload("embedding", "model", 8)));
         var service = new SqliteReferenceMaterializationService(options, modelPreflight: preflight);
-        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 4);
+        var profile = await ChapterIndexFixture.AnalyzeAsync(options, anchor, 1, 4 + (chapterText?.Count(c => c == '\n') ?? 0));
         await service.ConfirmChapterSplitAsync(
             new ConfirmReferenceChapterSplitPayload(anchor.NovelId, anchor.AnchorId, profile.SplitProfileId),
             CancellationToken.None);
@@ -1928,6 +1957,101 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task EmbedExactExcerptsInReadingOrder()
+    {
+        const string chapter = "风里夹着潮气。屋里安静得能听见雨声。雨声压住窗沿，他想起昨夜的电话。";
+        var fixture = await CreateExtractionRunFixtureAsync(CreateOptions(), chapter);
+        var store = fixture.Store;
+        Assert.NotNull(await store.BeginChapterExtractionAsync(fixture.RunId, 1, default));
+        string[] excerpts = ["夹着潮气。屋里安静得能听见雨声。雨声压住", "屋里安静得能听见雨声。雨声压住窗沿，", "他想起昨夜的电话"];
+        var sample = PassageMaterials()[0];
+        var materials = excerpts.Reverse().Select(s => sample with { Excerpt = s }).ToArray();
+        await store.PersistChapterExtractionAsync(fixture.RunId, 1, new(materials), default);
+
+        var work = await store.ReadEmbeddingWorkItemAsync(fixture.RunId, 1, default);
+        Assert.Equal(excerpts, work.Request.Items.Select(i => i.Text));
+        var candidates = await store.ListCandidatesAsync(fixture.RunId, ReferenceMaterializationCandidateDecisions.Accepted, 1, 10, default);
+        Assert.Equal(excerpts, candidates.Items.Select(c => c.TextPreview));
+    }
+
+    [Fact]
+    public async Task PublishOnlyUnambiguousExcerptsAcrossParagraphs()
+    {
+        const string repeated = "千万别忘记那扇门。";
+        // 摘录前和摘录内各有一个 UTF-16 代理对，确保两个端点都按原文代码单元定位。
+        const string excerpt = "“船还没来？”\n\n　　“𠮷叔已经走了。”";
+        var fixture = await CreateExtractionRunFixtureAsync(CreateOptions(), $"𠮷祥抬头问。{excerpt}她转身。{repeated}{repeated}");
+        var sample = PassageMaterials()[0];
+        var (_, status) = await RunPassExtractionToCompletionAsync(fixture,
+            [sample with { Excerpt = excerpt }, sample with { Excerpt = repeated }], "paragraphs");
+        Assert.Equal(ReferenceMaterializationRunStates.Completed, status.Status);
+        var active = await fixture.Store.ListActiveMaterialsAsync(fixture.Anchor.AnchorId, 1, 10, null, default);
+        Assert.Equal(excerpt, Assert.Single(active.Items).Text);
+    }
+
+    [Fact]
+    public async Task KeepStrongestExtractionAcrossPasses()
+    {
+        var fixture = await CreateExtractionRunFixtureAsync(CreateOptions());
+        var store = fixture.Store;
+        Assert.NotNull(await store.BeginChapterExtractionAsync(fixture.RunId, 1, default));
+        var strong = PassageMaterials()[0];
+        var weak = MixedConfidenceMaterials()[1] with { Excerpt = strong.Excerpt };
+        var lowerQuality = weak with { Confidence = strong.Confidence };
+        foreach (var material in new[] { weak, lowerQuality, strong, lowerQuality, weak })
+            await store.PersistExtractionRoundAsync(fixture.RunId, 1, [material], default);
+        var items = await store.ListCandidatesAsync(fixture.RunId, ReferenceMaterializationCandidateDecisions.Accepted, 1, 10, default);
+        var candidate = Assert.Single(items.Items);
+        Assert.Equal(strong.MaterialType, candidate.CandidateType);
+        Assert.Equal(strong.Confidence, candidate.Confidence);
+        Assert.Equal(strong.Excerpt, candidate.TextPreview);
+        Assert.Equal(strong.ReasonCodes, candidate.ReasonCodes);
+        Assert.Equal(1, candidate.SourceNodeCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RejectChangedChapterBeforeSavingExcerpts(bool emptied)
+    {
+        var options = CreateOptions();
+        var fixture = await CreateExtractionRunFixtureAsync(options);
+        Assert.NotNull(await fixture.Store.BeginChapterExtractionAsync(fixture.RunId, 1, default));
+        await using var connection = await OpenConnectionAsync(options);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE reference_text_nodes SET text = CASE WHEN $emptied THEN '   ' ELSE replace(text, '昨夜', '明早') END
+            WHERE node_type = 'chapter' AND chapter_index = 1 AND anchor_id = $anchor;
+            """;
+        command.Parameters.AddWithValue("$emptied", emptied);
+        command.Parameters.AddWithValue("$anchor", fixture.Anchor.AnchorId);
+        Assert.Equal(1, await command.ExecuteNonQueryAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Store.PersistExtractionRoundAsync(fixture.RunId, 1, PassageMaterials(), default).AsTask());
+        command.CommandText = "SELECT COUNT(*) FROM reference_material_candidates WHERE run_id = $run;";
+        command.Parameters.AddWithValue("$run", fixture.RunId);
+        Assert.Equal(0L, await command.ExecuteScalarAsync());
+    }
+
+    [Fact]
+    public async Task ReplayedExtractionPreservesManualRejection()
+    {
+        var fixture = await CreateExtractionRunFixtureAsync(CreateOptions());
+        var store = fixture.Store;
+        await RunPassExtractionToCompletionAsync(fixture, MixedConfidenceMaterials(), "manual-rejection");
+        var review = Assert.Single((await store.ListCandidatesAsync(fixture.RunId,
+            ReferenceMaterializationCandidateDecisions.ReviewRequired, 1, 10, default)).Items);
+        await store.ReviewCandidateAsync(fixture.RunId, review.CandidateId, ReferenceMaterializationCandidateReviewActions.Reject,
+            review.RowVersion, null, default);
+        await store.PersistExtractionRoundAsync(fixture.RunId, 1, PassageMaterials(), default);
+        var rejected = Assert.Single((await store.ListCandidatesAsync(fixture.RunId,
+            ReferenceMaterializationCandidateDecisions.Rejected, 1, 10, default)).Items);
+        Assert.Equal(review.CandidateId, rejected.CandidateId);
+        Assert.Equal(review.RowVersion + 1, rejected.RowVersion);
+        Assert.Equal(review.SourceSpans, rejected.SourceSpans);
+    }
+
+    [Fact]
     public async Task ChapterExtractionPersistsVerbatimMaterialsAndSkipsHallucinatedOnes()
     {
         var options = CreateOptions();
@@ -2315,13 +2439,14 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
         public List<(int ChapterIndex, string PassTypes)> RoundRequests { get; } = [];
     }
 
-    private async ValueTask<ReferenceAnchorPayload> CreateRegisteredSourceAnchorAsync(AppInitializationOptions options)
+    private async ValueTask<ReferenceAnchorPayload> CreateRegisteredSourceAnchorAsync(AppInitializationOptions options,
+        string? chapterText = null)
     {
         await new FileSystemAppInitializationService(options).InitializeAsync(options.DefaultDataDirectory, CancellationToken.None);
         var novels = new FileSystemNovelService(options, new FileSystemAppSettingsService(options));
         var novel = await novels.CreateNovelAsync(new CreateNovelPayload("章节提取来源登记", "", ""), CancellationToken.None);
         var anchors = new SqliteReferenceAnchorService(options, novels);
-        var chapterText = "他推门而入，屋里安静得能听见雨声。雨声压住窗沿，他想起昨夜的电话。";
+        chapterText ??= "他推门而入，屋里安静得能听见雨声。雨声压住窗沿，他想起昨夜的电话。";
         var content = $"第1章 开端\n{chapterText}\n\n第2章 结束\n门外响起第三次敲门。\n";
         return await anchors.RegisterMaterializationSourceFromContentAsync(
             new CreateReferenceAnchorFromContentPayload(
@@ -2702,6 +2827,18 @@ public sealed class ReferenceMaterializationRunStoreTests : IDisposable
             DefaultDataDirectory = Path.Combine(_root, "data"),
             EnableLegacyMigration = false
         };
+    }
+
+    private sealed class CountingPathResolver(IReferenceCorpusDatabasePathResolver inner) : IReferenceCorpusDatabasePathResolver
+    {
+        private int _resolutions;
+        public int Resolutions => Volatile.Read(ref _resolutions);
+
+        public ValueTask<string> ResolveAsync(CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _resolutions);
+            return inner.ResolveAsync(cancellationToken);
+        }
     }
 
     private sealed class FailFirstCorpusDatabasePathResolver(IReferenceCorpusDatabasePathResolver inner)

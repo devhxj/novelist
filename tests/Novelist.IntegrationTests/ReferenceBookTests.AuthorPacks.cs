@@ -10,6 +10,29 @@ namespace Novelist.IntegrationTests;
 public sealed partial class ReferenceBookTests
 {
     [Fact]
+    public async Task RankAuthorTechniquesOfflineWithinSelection()
+    {
+        var pack = new AuthorPack("p", 1, "对白", "作者", 1, "model", [],
+        [
+            new("dialogue", "在路上闲谈", "相互打趣", [new(1, 1, 10), new(2, 2, 20)]),
+            new("dialogue", "故人重逢", "先问一句家常", [new(1, 3, 30)]),
+            new("dialogue", "故人重逢时心存怨恨", "冷嘲热讽", [new(2, 1, 15)]),
+            new("plot", "故人重逢", "安排意外", [new(1, 2, 25)])
+        ]);
+        var binding = new AuthorPackBinding(pack.Id, new(Plot: 0), SourceId: 1);
+        var retrieval = new AuthorPackRetrieval(null, null, null);
+        var guide = await retrieval.ResolveAsync(pack, binding, "故人重逢时心存怨恨", default);
+        Assert.True(guide.RankedByScene);
+        const string reunion = "对白风格 70/100 · 单书观察 · 故人重逢 → 先问一句家常";
+        const string chatting = "对白风格 70/100 · 2 部作品共性 · 在路上闲谈 → 相互打趣";
+        Assert.Equal([reunion, chatting], guide.Guidance.Split('\n'));
+        var fallback = await retrieval.ResolveAsync(pack, binding, "一场雷雨", default);
+        Assert.False(fallback.RankedByScene);
+        Assert.Equal([chatting, reunion], fallback.Guidance.Split('\n'));
+        Assert.Equal(fallback, await retrieval.ResolveAsync(pack, binding, "", default));
+    }
+
+    [Fact]
     public async Task AuthorPackCacheInvalidation()
     {
         var story = StoryClient((_, n) => n == 1 ? StoryCall(FirstQuote) : StoryCall(SecondQuote, true));

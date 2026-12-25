@@ -130,7 +130,7 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
             WHERE candidate.run_id = $run_id
               AND candidate.decision = $decision
             ORDER BY (
-              SELECT MIN(node.start_offset)
+              SELECT MIN(node.start_offset + candidate_node.evidence_start)
               FROM reference_material_candidate_nodes candidate_node
               JOIN reference_text_nodes node ON node.node_id = candidate_node.node_id
               WHERE candidate_node.candidate_id = candidate.candidate_id

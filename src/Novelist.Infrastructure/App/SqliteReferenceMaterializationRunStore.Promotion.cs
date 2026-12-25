@@ -332,7 +332,7 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
                 throw new InvalidOperationException("Accepted materialization candidate has no source evidence.");
             }
 
-            var text = string.Join("\n", nodes.Select(node => node.Text[node.EvidenceStart..node.EvidenceEnd]));
+            var text = string.Join("\n", nodes.Select(node => node.Excerpt));
             if (string.IsNullOrWhiteSpace(text))
             {
                 throw new InvalidOperationException("Accepted materialization candidate has empty projected text.");
@@ -374,13 +374,14 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
                 throw new InvalidOperationException("Materialization evidence offsets are invalid during promotion.");
             }
 
+            // 晋升前会收集整本书的候选，每条仅保留摘录，避免重复持有整章正文。
             nodes.Add(new PromotableNode(
                 reader.GetString(0),
                 reader.GetInt32(1),
                 start,
                 end,
                 reader.GetString(4),
-                text));
+                text[start..end]));
         }
 
         return nodes;
@@ -536,5 +537,5 @@ internal sealed partial class SqliteReferenceMaterializationRunStore
         int EvidenceStart,
         int EvidenceEnd,
         string TextHash,
-        string Text);
+        string Excerpt);
 }

@@ -61,6 +61,8 @@ Core 引用 Contracts。Agent 和 Infrastructure 分别依赖 Core 与 Contracts
 
 [前情摘要](../../src/Novelist.Infrastructure/App/StoryProfileBuilder.Memory.cs) 优先选本段提及的人物，预算 4,096 个代码单元。提取和审查各最多 3 轮。可用 `recall_story` 回查已审查的人物或事件，用 `read_story_evidence` 读取证据所在段内的原文。推测动机不加入后续事实摘要。
 
+摘要最多选 5 条事件。最近 3 条进入候选，其余位置优先选与本段相关的旧事，缺额按时间倒序补齐。只为通过审查的起因、行动、后果和引文建立临时[词项索引](../../src/Novelist.Infrastructure/App/ReferenceTermIndex.cs)。中文取相邻双字，每条事件内去重，出现于过半事件的词不参与匹配。旧事至少命中两个不同词，按逆文档频率加权，同分取较近的事件。摘要放不下时优先保留首位人物、最新事件和匹配的旧事。因果关系仍由分析和独立审查判定。
+
 [作者画像](../../src/Novelist.Core/App/ReferenceStoryProfiles.cs) 按特征和标签统计覆盖章节数。同署名对照只比较不同原文的共同写法。主聊天和审稿可用 [get_reference_story_profile](../../src/Novelist.Agent/NovelistMafReferenceTools.cs) 查记录，每页最多 6 条，返回章节和偏移，省略引文。记忆子代理没有此工具。
 
 ## 作者包与创作代理
@@ -73,7 +75,7 @@ Core 引用 Contracts。Agent 和 Infrastructure 分别依赖 Core 与 Contracts
 
 ### 从写法到正文
 
-[筛选](../../src/Novelist.Contracts/App/AuthorPackPayloads.cs) 同时检查参考来源和强度。[检索](../../src/Novelist.Infrastructure/App/AuthorPackRetrieval.cs) 在各维度内按场景相关性、证据覆盖书数排序，同一名次按强度优先。最多取前 10 条，文本预算约 3,600 个代码单元。仅本地 BGE 与 sqlite-vec 可用时计算相似度，失败时按证据和强度排序，不调用远程向量服务。
+[筛选](../../src/Novelist.Contracts/App/AuthorPackPayloads.cs) 同时检查参考来源和强度。[检索](../../src/Novelist.Infrastructure/App/AuthorPackRetrieval.cs) 在各维度内按场景相关性、证据覆盖书数排序，同一名次按强度优先。最多取前 10 条，文本预算约 3,600 个代码单元。优先使用本地 BGE 和 sqlite-vec 计算相似度。不可用时，在已选写法中用当前要求和细纲匹配使用场景与手法，忽略全部候选共有的词。没有有效匹配时沿用证据和强度排序。写法筛选不调用远程向量服务。
 
 普通聊天每轮重新解析选择，写法只加入本次请求。已有作者包选择时跳过常规自动语料引用，选择失效时提示用户。
 
@@ -84,7 +86,8 @@ Core 引用 Contracts。Agent 和 Infrastructure 分别依赖 Core 与 Contracts
 ## 从参考书到可检索材料
 
 - **登记与确认**　`SqliteReferenceAnchorService` 登记来源。确认方案后的入队操作检查大模型和向量模型可用性。`SqliteReferenceMaterializationRunStore` 保存方案、运行、章节进度和候选。
-- **材料化**　`ReferenceMaterializationWorker` 处理章节，生成、判定和向量化材料。桌面端激活材料后，由用户单独确认是否进行逐句分析。制作页可查看进度、失败状态和需要复核的候选。
+- **材料化**　`ReferenceMaterializationWorker` 处理章节，生成、判定和向量化材料。同批章节和向量索引共用一次数据库路径解析与表结构检查，各操作使用独立连接和事务。下一批重新读取工作区路径。桌面端激活材料后，由用户单独确认是否进行逐句分析。制作页可查看进度、失败状态和需要复核的候选。
+- **摘录定位**　[整章提取](../../src/Novelist.Infrastructure/App/SqliteReferenceMaterializationRunStore.Extraction.cs) 核对当前拆章方案、章节边界和正文哈希。只接收在本章可唯一定位的连续摘录，保存章节点内的 UTF-16 起止偏移。跨轮重复时依次比较置信度和质量分，同分保留先到者。待判定和已复核的候选保留原有决定及证据。旧版句段证据仍可读取。
 - **进一步分析**　`SqliteReferenceCorpusAnalysisScheduler` 调度，`ReferenceCorpusAnalysisWorker` 处理特征观察和技法标本。`ReferenceCorpusTechniqueVectorMaintenanceLoop` 负责相关向量维护。工作入队时通过通知唤醒后台服务。[CoordinatedAppInitializationService](../../src/Novelist.App/Desktop/CoordinatedAppInitializationService.cs) 在切换数据目录前停止这些服务，初始化完成后再启动。
 - **消费**　`ChapterCorpusCoverageService` 和聊天检索共用可用材料查询。[SqliteReferenceCorpusAnalysisService 的语料包实现](../../src/Novelist.Infrastructure/App/SqliteReferenceCorpusPackageService.cs) 处理观察与标本 JSONL。工作区可见性和当前作品范围贯穿读写。
 

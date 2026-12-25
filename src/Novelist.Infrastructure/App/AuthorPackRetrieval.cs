@@ -20,6 +20,18 @@ internal sealed class AuthorPackRetrieval(IEmbeddingConfigurationService? settin
             .Where(t => binding.Allows(t.Item)).ToArray();
         if (candidates.Length == 0) throw new InvalidOperationException("当前参考作品和强度下没有可用写法，请调整选择。");
         var scores = await RankAsync(pack, scene, token);
+        if (scores is null && candidates.Length > 1 && !string.IsNullOrWhiteSpace(scene))
+        {
+            var terms = new ReferenceTermIndex();
+            foreach (var (item, index) in candidates) terms.Add(index, item.Situation + " " + item.Method);
+            // 全部写法共有的词无法区分场景。没有有效匹配时，继续按证据覆盖和强度选择。
+            foreach (var match in terms.Match(scene, terms.Count - 1))
+            {
+                scores ??= new double[pack.Techniques.Length];
+                scores[match.Id] = match.Score;
+            }
+            token.ThrowIfCancellationRequested();
+        }
         // 各维度先按相关性和证据覆盖排序，再按强度轮流取一条，避免单个维度占满上下文。
         var ranked = candidates.GroupBy(t => t.Item.Dimension)
             .SelectMany(group => group.OrderByDescending(t => scores?[t.Index] ?? 0)
@@ -93,7 +105,7 @@ internal sealed class AuthorPackRetrieval(IEmbeddingConfigurationService? settin
         catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException)
         {
             token.ThrowIfCancellationRequested();
-            // 本地推理或 sqlite-vec 不可用时保留常规排序，不把创作要求转发给在线向量服务。
+            // 本地推理或 sqlite-vec 不可用时改用本地词项匹配，不向在线向量服务发送创作要求。
             return null;
         }
     }
