@@ -80,6 +80,7 @@
 
 @code {
     public long NovelId { get; set; }
+    public ReferenceAnchorPayload? InitialBook { get; set; }
     private AppState App => Use<AppState>();
     [State] private IReadOnlyList<AuthorPack> _packs = Array.Empty<AuthorPack>();
     [State] private AuthorPack? _editing;
@@ -96,6 +97,11 @@
     protected override void OnMount()
     {
         base.OnMount();
+        if (InitialBook is { } book && CanSelect(book))
+        {
+            Selected = [book.AnchorId];
+            PackName = book.Title;
+        }
         Reload();
     }
 

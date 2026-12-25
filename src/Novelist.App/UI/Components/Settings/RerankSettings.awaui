@@ -3,13 +3,13 @@
 @using Novelist.App.UI.State
 @using Novelist.Contracts.App
 
-<div class="flex flex-col gap-3 shrink-0">
+<div class="flex-1 min-h-0 novelist-scroll flex flex-col gap-3 p-5">
     <span class="text-base font-semibold text-foreground">检索重排</span>
     <span class="text-xs text-muted-foreground">对故事记忆、全局搜索的语义结果和参考书素材重新排序。无需重建索引。</span>
-    <div class="flex gap-1 p-1 rounded-lg bg-sidebar self-start">
-        <Button Variant="@OptionVariant("off")" Size="ButtonSize.Sm" Disabled="Busy" OnClick="@(_ => Select("off"))">关闭</Button>
-        <Button Variant="@OptionVariant("onnx")" Size="ButtonSize.Sm" Disabled="Busy" OnClick="@(_ => Select("onnx"))">本地重排</Button>
-        <Button Variant="@OptionVariant("api")" Size="ButtonSize.Sm" Disabled="Busy" OnClick="@(_ => Select("api"))">在线重排</Button>
+    <div @key="Provider" class="grid grid-cols-3 gap-1 p-1 rounded-lg bg-sidebar shrink-0">
+        <Button Class="@OptionClass("off")" Variant="ButtonVariant.Ghost" Size="ButtonSize.Sm" Disabled="Busy" OnClick="@(_ => Select("off"))">关闭</Button>
+        <Button Class="@OptionClass("onnx")" Variant="ButtonVariant.Ghost" Size="ButtonSize.Sm" Disabled="Busy" OnClick="@(_ => Select("onnx"))">本地重排</Button>
+        <Button Class="@OptionClass("api")" Variant="ButtonVariant.Ghost" Size="ButtonSize.Sm" Disabled="Busy" OnClick="@(_ => Select("api"))">在线重排</Button>
     </div>
     @if (Provider == "onnx")
     {
@@ -39,19 +39,26 @@
         <AwAUI.Shadcn.Input Disabled="@Busy" Placeholder="https://api.cohere.com/v2/rerank" Value="@Endpoint" ValueChanged="ChangeEndpoint" />
         <AwAUI.Shadcn.Input Disabled="@Busy" InputType="@("password")" Placeholder="重排 API Key" Value="@ApiKey" ValueChanged="@(v => ApiKey = v)" />
         <AwAUI.Shadcn.Input Disabled="@Busy" Placeholder="重排模型 ID" Value="@Model" ValueChanged="@(v => Model = v)" />
-        <div class="text-xs text-tag-amber-foreground bg-tool-amber cursor-pointer rounded-lg px-3 py-2" @onclick="@(_ => { if (!Busy) Allowed = !Allowed; })">
-            [@(Allowed ? "✓" : " ")] 同意将所有作品的查询及候选正文、参考书素材发送到上述服务，可能产生费用。
+        <div class="flex gap-2 items-center text-xs text-tag-amber-foreground bg-tool-amber rounded-lg px-3 py-2">
+            <AwAUI.Shadcn.Checkbox Checked="@Allowed" Disabled="@Busy" CheckedChanged="@(v => Allowed = v)" />
+            <span class="flex-1 cursor-pointer" @onclick="@(_ => { if (!Busy) Allowed = !Allowed; })">同意将所有作品的查询及候选正文、参考书素材发送到上述服务，可能产生费用。</span>
         </div>
     }
     @if (Provider != "off")
     {
-        <div class="flex items-center gap-2 text-xs text-foreground">
-            <span>候选数</span>
-            <AwAUI.Shadcn.Input Class="w-16" Disabled="@Busy" Placeholder="候选数" Value="@Candidates" ValueChanged="@(v => Candidates = v)" />
-            <span>返回数</span>
-            <AwAUI.Shadcn.Input Class="w-16" Disabled="@Busy" Placeholder="返回数" Value="@ReturnCount" ValueChanged="@(v => ReturnCount = v)" />
-            <span>超时（秒）</span>
-            <AwAUI.Shadcn.Input Class="w-16" Disabled="@Busy" Placeholder="秒" Value="@Seconds" ValueChanged="@(v => Seconds = v)" />
+        <div class="grid grid-cols-3 gap-3 text-xs text-foreground shrink-0">
+            <div class="flex flex-col gap-1.5">
+                <span>候选数</span>
+                <AwAUI.Shadcn.Input Disabled="@Busy" Placeholder="候选数" Value="@Candidates" ValueChanged="@(v => Candidates = v)" />
+            </div>
+            <div class="flex flex-col gap-1.5">
+                <span>返回数</span>
+                <AwAUI.Shadcn.Input Disabled="@Busy" Placeholder="返回数" Value="@ReturnCount" ValueChanged="@(v => ReturnCount = v)" />
+            </div>
+            <div class="flex flex-col gap-1.5">
+                <span>超时（秒）</span>
+                <AwAUI.Shadcn.Input Disabled="@Busy" Placeholder="秒" Value="@Seconds" ValueChanged="@(v => Seconds = v)" />
+            </div>
         </div>
         <span class="text-xs text-muted-foreground">候选 2–40 条，返回 1–20 条且不超过候选数。超时（1–120 秒）或失败时沿用原始排序。</span>
     }
@@ -59,25 +66,27 @@
     {
         <span class="text-xs text-muted-foreground">保留原始排序。保存关闭状态会清除已存的重排配置，不删除本地模型。</span>
     }
-    @if (Error.Length > 0)
-    {
+</div>
+@if (Error.Length > 0)
+{
+    <div class="px-5 pb-3 shrink-0">
         <ErrorCallout Title="检索重排" Message="@Error" OnClose="@(() => Error = "")" />
-    }
-    <div class="flex items-center justify-end gap-2">
-        @if (Busy)
-        {
-            <span class="text-xs text-muted-foreground">@Status</span>
-            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" OnClick="@(_ => _operation?.Cancel())">取消</Button>
-        }
-        else
-        {
-            @if (Provider != "off")
-            {
-                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="NeedsConsent" OnClick="@(_ => Run("test"))">测试重排</Button>
-            }
-            <Button Size="ButtonSize.Sm" Disabled="NeedsConsent" OnClick="@(_ => Run("save"))">保存重排</Button>
-        }
     </div>
+}
+<div class="settings-footer justify-end">
+    @if (Busy)
+    {
+        <span class="text-xs text-muted-foreground">@Status</span>
+        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" OnClick="@(_ => _operation?.Cancel())">取消</Button>
+    }
+    else
+    {
+        @if (Provider != "off")
+        {
+            <Button Class="w-24" Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="NeedsConsent" OnClick="@(_ => Run("test"))">测试重排</Button>
+        }
+        <Button Class="w-24" Size="ButtonSize.Sm" Disabled="NeedsConsent" OnClick="@(_ => Run("save"))">保存重排</Button>
+    }
 </div>
 
 @code {
@@ -97,7 +106,7 @@
     [State] private string _error = "";
     private CancellationTokenSource? _operation;
     private bool NeedsConsent => Provider == "api" && !Allowed;
-    private ButtonVariant OptionVariant(string value) => Provider == value ? ButtonVariant.Default : ButtonVariant.Ghost;
+    private string OptionClass(string value) => Provider == value ? "novelist-selected" : "novelist-option";
 
     protected override void OnMount()
     {

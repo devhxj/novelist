@@ -7,9 +7,9 @@
 
 <div class="flex flex-col gap-1 text-xs">
     <div class="flex items-center gap-1">
-        <div class="work-tool min-w-0" @onclick="@(_ => ToggleIfReady())">
+        <div class="work-tool min-w-0 flex-1" @onclick="@(_ => ToggleIfReady())">
             <IconView Document="ArcIcons.PenLine" Size="16" Class="text-primary" />
-            <span class="shrink-0">作者包</span>
+            <span class="shrink-0">调整参考</span>
             <span class="truncate text-primary font-medium">@CurrentLabel()</span>
             <IconView Document="@(Expanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="13" />
         </div>
@@ -21,54 +21,80 @@
     @if (Expanded)
     {
         <div class="novelist-scroll rounded-lg border border-border p-2 flex flex-col gap-2 bg-background" style="max-height: 290px;">
-            <div class="flex items-center gap-1">
-                <Button Size="ButtonSize.Xs" Variant="@(Local ? ButtonVariant.Ghost : ButtonVariant.Secondary)" OnClick="@(_ => ChooseScope(false))">作品默认</Button>
-                @if (Chapter.HasValue)
-                {
-                    <Button Size="ButtonSize.Xs" Variant="@(Local ? ButtonVariant.Secondary : ButtonVariant.Ghost)" OnClick="@(_ => ChooseScope(true))">第 @Chapter 章</Button>
-                    @if (Local)
-                    {
-                        <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Outline" Disabled="@(Busy || Saving)" OnClick="@(_ => Save(null))">恢复继承</Button>
-                    }
-                }
+            <div class="flex items-center justify-between gap-1">
+                <span class="text-foreground font-medium">作者包</span>
+                <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Ghost" Disabled="@(Busy || Saving)" OnClick="@(_ => OpenPacks())">管理作者包</Button>
+                <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Ghost" Disabled="@(Busy || Saving)" OnClick="@(_ => OpenRetrieval())">向量检索</Button>
             </div>
-            @if (Packs.Count == 0)
+            @if (Saving)
             {
-                <span class="text-muted-foreground">到「语料 → 作者包」建立或安装写法。</span>
+                <span class="text-muted-foreground">正在同步参考设置…</span>
             }
-            @foreach (var pack in Packs)
+            else if (Packs.Count > 0)
             {
-                <Button @key="pack.Id" Size="ButtonSize.Xs" Disabled="@(!pack.Available)" Variant="@(Picked == pack.Id ? ButtonVariant.Secondary : ButtonVariant.Outline)" OnClick="@(_ => Pick(pack))">@(pack.Available ? $"{pack.Name} · {pack.Author} v{pack.Version}" : $"{pack.Name} · 请更新")</Button>
-            }
-            @if (Packs.FirstOrDefault(p => p.Id == Picked && p.Available) is { } selected)
-            {
-                @if (selected.Sources.Length > 1)
-                {
-                    <div class="flex items-center flex-wrap gap-1">
-                        <Button Size="ButtonSize.Xs" Variant="@(Source == null ? ButtonVariant.Secondary : ButtonVariant.Ghost)" OnClick="@(_ => Source = null)">综合</Button>
-                        @foreach (var book in selected.Sources)
-                        {
-                            <Button @key="book.AnchorId" Size="ButtonSize.Xs" Variant="@(Source == book.AnchorId ? ButtonVariant.Secondary : ButtonVariant.Ghost)" OnClick="@(_ => Source = book.AnchorId)">@book.Title</Button>
-                        }
-                    </div>
-                }
-                <span class="text-muted-foreground">参考强度 · 0 到 100，0 表示关闭该项</span>
-                <div class="flex gap-1 items-center flex-wrap">
-                    @foreach (var key in Keys)
+                <div class="flex items-center gap-1">
+                    <Button Size="ButtonSize.Xs" Variant="@(Local ? ButtonVariant.Ghost : ButtonVariant.Secondary)" OnClick="@(_ => ChooseScope(false))">作品默认</Button>
+                    @if (Chapter.HasValue)
                     {
-                        <div @key="key" class="flex flex-col gap-1">
-                            <span class="text-foreground">@key</span>
-                            <AwAUI.Shadcn.Input Class="w-14" Value="@Levels[key]" ValueChanged="@(v => SetLevel(key, v))" />
-                        </div>
+                        <Button Size="ButtonSize.Xs" Variant="@(Local ? ButtonVariant.Secondary : ButtonVariant.Ghost)" OnClick="@(_ => ChooseScope(true))">第 @Chapter 章</Button>
+                        @if (Local)
+                        {
+                            <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Outline" Disabled="@(Busy || Saving)" OnClick="@(_ => Save(null))">恢复继承</Button>
+                        }
                     }
                 </div>
-                <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Outline" OnClick="@(_ => Review = !Review)">@(Review ? "风格审查 · 已启用" : "风格审查 · 已关闭")</Button>
+                <div class="novelist-scroll shrink-0 flex flex-col gap-1" style="max-height: 80px;">
+                    @foreach (var pack in Packs.OrderByDescending(p => p.Id == Picked))
+                    {
+                        <Button @key="pack.Id" Size="ButtonSize.Xs" Disabled="@(!pack.Available)" Variant="@(Picked == pack.Id ? ButtonVariant.Default : ButtonVariant.Outline)" OnClick="@(_ => Pick(pack))">
+                            <span class="truncate">@(pack.Available ? $"{pack.Name} · {pack.Author} v{pack.Version}" : $"{pack.Name} · 请更新")</span>
+                        </Button>
+                    }
+                </div>
+                @if (Packs.FirstOrDefault(p => p.Id == Picked && p.Available) is { } selected)
+                {
+                    @if (selected.Sources.Length > 1)
+                    {
+                        <div class="flex items-center flex-wrap gap-1">
+                            <Button Size="ButtonSize.Xs" Variant="@(Source == null ? ButtonVariant.Secondary : ButtonVariant.Ghost)" OnClick="@(_ => Source = null)">综合</Button>
+                            @foreach (var book in selected.Sources)
+                            {
+                                <Button @key="book.AnchorId" Size="ButtonSize.Xs" Variant="@(Source == book.AnchorId ? ButtonVariant.Secondary : ButtonVariant.Ghost)" OnClick="@(_ => Source = book.AnchorId)">@book.Title</Button>
+                            }
+                        </div>
+                    }
+                    <div class="flex items-center gap-1">
+                        @foreach (var preset in Presets)
+                        {
+                            <Button @key="preset.Name" Size="ButtonSize.Xs" Class="flex-1" Variant="@(Matches(preset.Value) ? ButtonVariant.Default : ButtonVariant.Outline)" OnClick="@(_ => SetLevels(preset.Value))">@preset.Name</Button>
+                        }
+                        <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Ghost" OnClick="@(_ => FineTune = !FineTune)">@(FineTune ? "收起" : "细调")</Button>
+                    </div>
+                    @if (FineTune)
+                    {
+                        <span class="text-muted-foreground">参考强度 0–100，填 0 关闭该项</span>
+                        <div class="flex gap-1 items-center">
+                            @foreach (var key in Keys)
+                            {
+                                <div @key="key" class="min-w-0 flex-1 flex flex-col gap-1">
+                                    <span class="text-foreground">@key</span>
+                                    <AwAUI.Shadcn.Input Class="w-full min-w-0 px-1 text-xs" Value="@Levels[key]" ValueChanged="@(v => SetLevel(key, v))" />
+                                </div>
+                            }
+                        </div>
+                        <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Outline" OnClick="@(_ => Review = !Review)">@(Review ? "风格审查 · 已启用" : "风格审查 · 已关闭")</Button>
+                    }
+                }
+                <div class="flex items-center gap-2">
+                    <Button Size="ButtonSize.Xs" Disabled="@(Busy || Saving || !Packs.Any(p => p.Available && p.Id == Picked))" OnClick="@(_ => Apply())">保存选择</Button>
+                    <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Ghost" Disabled="@(Busy || Saving)" OnClick="@(_ => Save(Local ? new AuthorPackBinding("", new()) : null))">@(Local ? "本章停用" : "取消默认")</Button>
+                </div>
+                <span class="text-muted-foreground">@(Local ? "只改本章，恢复继承可撤销本章设置。" : "应用到未单独调整的章节。")按作者包创作会多次调用模型，按当前审批设置修改整章。</span>
             }
-            <div class="flex items-center gap-2">
-                <Button Size="ButtonSize.Xs" Disabled="@(Busy || Saving || !Packs.Any(p => p.Available && p.Id == Picked))" OnClick="@(_ => Apply())">保存选择</Button>
-                <Button Size="ButtonSize.Xs" Variant="ButtonVariant.Ghost" Disabled="@(Busy || Saving)" OnClick="@(_ => Save(Local ? new AuthorPackBinding("", new()) : null))">@(Local ? "本章停用" : "取消默认")</Button>
-            </div>
-            <span class="text-muted-foreground">普通对话参考已选写法。专用创作会多次请求模型，按现有审批设置提交整章修改。留空按细纲创作。</span>
+            else
+            {
+                <span class="text-muted-foreground">暂无作者包。点「管理作者包」制作或安装，点「向量检索」调整素材检索和重排。</span>
+            }
         </div>
     }
     @if (Notice.Length != 0)
@@ -86,6 +112,13 @@
     private static readonly string[] Keys = ["笔触", "人物", "剧情", "对白", "节奏"];
     [State] private IReadOnlyList<AuthorPack> _packs = Array.Empty<AuthorPack>();
     [State] private AuthorPackSelection _selection = new(null, null);
+    private static readonly (string Name, AuthorPackStrength Value)[] Presets =
+    [
+        ("轻度", new(40, 30, 20, 35, 30)),
+        ("标准", new()),
+        ("加强", new(100, 80, 60, 90, 80))
+    ];
+    [State] private bool _fineTune;
     [State] private bool _expanded;
     [State] private bool _local;
     [State] private bool _saving;
@@ -123,13 +156,13 @@
 
     private void ToggleIfReady()
     {
-        if (!Busy && !Saving) Toggle();
+        if (!Busy) Toggle();
     }
 
     internal void Toggle()
     {
         Expanded = !Expanded;
-        if (Expanded) Refresh();
+        if (Expanded && !Saving) Refresh();
     }
 
     private void ChooseScope(bool local)
@@ -141,7 +174,29 @@
         Source = binding?.SourceId is long id && Packs.Any(p => p.Id == Picked && p.Sources.Any(s => s.AnchorId == id))
             ? id : null;
         Review = binding?.Review ?? true;
-        var s = binding?.Strength ?? new AuthorPackStrength();
+        SetLevels(binding?.Strength ?? new AuthorPackStrength());
+        FineTune = !Review || !Presets.Any(p => Matches(p.Value));
+    }
+
+    private void OpenPacks()
+    {
+        App.SidebarPanelCell.Value = null;
+        App.NavigationIntentCell.Value = new("reference", 0, "authors");
+        App.ActivePanelCell.Value = "reference";
+    }
+
+    private void OpenRetrieval()
+    {
+        App.SettingsTabCell.Value = "embedding";
+        App.ShowSettingsCell.Value = true;
+    }
+
+    private bool Matches(AuthorPackStrength s) =>
+        Keys.Zip(new[] { s.Voice, s.Character, s.Plot, s.Dialogue, s.Rhythm })
+            .All(pair => Levels.GetValueOrDefault(pair.First) == pair.Second.ToString());
+
+    private void SetLevels(AuthorPackStrength s)
+    {
         Levels = Keys.Zip(new[] { s.Voice, s.Character, s.Plot, s.Dialogue, s.Rhythm })
             .ToDictionary(pair => pair.First, pair => pair.Second.ToString());
     }

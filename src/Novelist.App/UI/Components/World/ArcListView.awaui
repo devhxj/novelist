@@ -7,9 +7,9 @@
 @using Novelist.Contracts.App
 
 <div class="flex-1 min-w-0 flex flex-col overflow-hidden bg-background">
-    <div class="px-5 pt-4 pb-2 border-b border-border flex items-center justify-between shrink-0">
-        <div class="flex items-center gap-1.5">
-            <Button Variant="@(ViewTab == "list" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => ViewTab = "list")">列表 (@Arcs.Count)</Button>
+    <div class="work-bar px-4 justify-between gap-2">
+        <div class="flex items-center gap-1 min-w-0 overflow-x-auto">
+            <Button Variant="@(ViewTab == "list" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => ViewTab = "list")">列表（@Arcs.Count）</Button>
             <Button Variant="@(ViewTab == "graph" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => ViewTab = "graph")">泳道图</Button>
         </div>
         <div class="flex items-center gap-2">
@@ -27,7 +27,7 @@
     }
     else
     {
-        <div class="flex-1 novelist-scroll p-5 flex flex-col gap-4">
+        <div class="flex-1 novelist-scroll p-4 flex flex-col gap-4">
             @if (!string.IsNullOrWhiteSpace(ErrorMessage))
             {
                 <ErrorCallout Title="故事弧操作失败" Message="@ErrorMessage" OnClose="@(() => ErrorMessage = string.Empty)" />
@@ -66,6 +66,10 @@
                 </div>
             }
 
+            @if (Arcs.Count == 0 && EditingArcMode is null && ErrorMessage.Length == 0)
+            {
+                <div class="py-12 text-center text-sm text-muted-foreground">新建故事弧，按章节标记转折点，再到泳道图对照多条线索。</div>
+            }
             @foreach (var arc in Arcs)
             {
                 var arcNodes = Nodes.Where(n => n.StoryArcId == arc.Id).OrderBy(n => n.TargetChapter).ToArray();

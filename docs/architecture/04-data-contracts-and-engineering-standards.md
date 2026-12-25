@@ -95,6 +95,7 @@
 - `INovelExportService.ExportNovelAsync` 写出成功返回 `true`，取消选择目标返回 `false`。桌面只在写出成功后提示，桥接层维持原有空响应。
 - `.awaui` 列表使用稳定 `@key`。用受支持的 `div`、`span` 和 Shadcn 控件。Arc 与 Shadcn 名称冲突时使用别名，别名组件的字符串属性用显式表达式。[主题配置](../../src/Novelist.App/UI/Theme/NovelistTheme.cs) 为窗口、Arc 和 Shadcn 设置语义色，[app.css](../../src/Novelist.App/Styles/app.css) 定义样式与状态色。自绘表面订阅 `PaletteCell`，同一明暗模式下换色也需更新 `PaintVersion`。
 - `ui-theme.json` 在本机设置目录保存当前明暗模式、两套最近选择的配色和正文字号。旧文件只有 `dark` 时保留明暗偏好。Arc Markdown 的 `LineHeight` 使用实际行高，例如 16 像素正文配 28 像素行高。
+- 工作区三栏首行共用 `.work-bar`，目录与正文底栏共用 `.work-footer`，高度均为 52px。分栏拖动区延续相邻横线。多章标签放在首行工具栏下方。模型设置使用 `.settings-footer` 将操作按钮留在滚动区外。用 [Headless 布局测试](../../tests/Novelist.IntegrationTests/AwAuiHeadlessUiTests.cs) 检查 960 × 640 和 1366 × 860 的实际边界。
 - [正文编辑区](../../src/Novelist.App/UI/Components/Content/Manuscript.cs) 使用 AwAUI 多行文本输入，源码与细纲使用 Arc CodeEditor。检索偏移按 Unicode 码点计算，选区需扣除折叠的标题和 CRLF 转换造成的差值。
 - 记录可诊断的错误，并向作者显示中文提示。不得用空异常处理隐藏失败。保护路径沙箱、外部进程权限和 Web 工具的 SSRF 检查。释放文件和 SQLite 连接后再清理测试工作区，必要时清除连接池。
 - 五个产品项目启用 `IsAotCompatible`。新 JSON 类型应在所属层的 `JsonSerializerContext` 注册实际使用的输入、输出和集合。保持原有字段名、数据库快照和哈希计算契约。修改后按[发布说明](../releases/release-process.md)检查裁剪和动态代码告警。

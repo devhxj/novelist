@@ -7,18 +7,18 @@
 @using Novelist.Contracts.App
 
 <div class="flex-1 min-w-0 flex flex-col overflow-hidden bg-background">
-    <div class="px-5 pt-4 pb-2 border-b border-border flex flex-wrap gap-2 items-center justify-between shrink-0">
-        <div class="flex items-center gap-1.5">
-            <Button Variant="@(ViewTab == "list" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => ViewTab = "list")">列表 (@Characters.Count)</Button>
-            <Button Variant="@(ViewTab == "relations" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => ViewTab = "relations")">关系边 (@Relations.Count)</Button>
-            <Button Variant="@(ViewTab == "graph" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Sm" OnClick="@(_ => ViewTab = "graph")">关系图</Button>
+    <div class="work-bar px-4 justify-between gap-2">
+        <div class="flex items-center gap-1 min-w-0 overflow-x-auto">
+            <Button Variant="@(ViewTab == "list" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Xs" OnClick="@(_ => ViewTab = "list")">列表（@Characters.Count）</Button>
+            <Button Variant="@(ViewTab == "relations" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Xs" OnClick="@(_ => ViewTab = "relations")">关系边（@Relations.Count）</Button>
+            <Button Variant="@(ViewTab == "graph" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Xs" OnClick="@(_ => ViewTab = "graph")">关系图</Button>
         </div>
-        <div id="entity-actions" class="flex items-center gap-2">
-            <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Sm" OnClick="@(_ => Refresh())">刷新</Button>
-            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="@(Characters.Count < 2)" OnClick="StartCreateRelation">
+        <div id="entity-actions" class="shrink-0 flex items-center gap-1">
+            <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Xs" OnClick="@(_ => Refresh())">刷新</Button>
+            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="@(Characters.Count < 2)" OnClick="StartCreateRelation">
                 <span>+ 关系</span>
             </Button>
-            <Button Size="ButtonSize.Sm" OnClick="StartCreate">
+            <Button Size="ButtonSize.Xs" OnClick="StartCreate">
                 <IconView Document="ArcIcons.Plus" Size="13" Class="mr-1" />
                 <span>新建角色</span>
             </Button>
@@ -37,7 +37,7 @@
     }
     else
     {
-        <div class="flex-1 novelist-scroll p-5 flex flex-col gap-4">
+        <div class="flex-1 novelist-scroll p-4 flex flex-col gap-4">
             @if (!string.IsNullOrWhiteSpace(ErrorMessage))
             {
                 <ErrorCallout Title="角色操作失败" Message="@ErrorMessage" OnClose="@(() => ErrorMessage = string.Empty)" />
@@ -106,7 +106,7 @@
             {
                 @if (Relations.Count == 0)
                 {
-                    <div class="py-12 text-center text-xs text-muted-foreground">暂无角色关系边，点击右上角「+ 关系」建立。</div>
+                    <div class="py-12 text-center text-sm text-muted-foreground">@(Characters.Count < 2 ? "至少需要两个角色才能建立关系。" : "点击「+ 关系」连接两个角色。")</div>
                 }
                 <div class="flex flex-col gap-2">
                     @foreach (var rel in Relations)
@@ -137,9 +137,9 @@
             }
             else
             {
-                @if (Characters.Count == 0 && !Loading)
+                @if (Characters.Count == 0 && !Loading && EditingMode is null)
                 {
-                    <div class="py-12 text-center text-xs text-muted-foreground">暂无角色，点击右上角「新建角色」添加。</div>
+                    <div class="py-12 text-center text-sm text-muted-foreground">点击「新建角色」记录人物，添加两个角色后就能建立关系。</div>
                 }
 
                 <div class="flex flex-col gap-2">
@@ -197,7 +197,7 @@
     private AppState App => Use<AppState>();
 
     [State] private string _viewTab = "list";
-    [State] private bool _loading;
+    [State] private bool _loading = true;
     [State] private bool _saving;
     [State] private string _errorMessage = string.Empty;
     [State] private IReadOnlyList<CharacterPayload> _characters = Array.Empty<CharacterPayload>();

@@ -11,9 +11,107 @@
 @using Novelist.Core.App
 
 <div class="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-background">
+    @if (App.ActiveTab is not { } headerTab)
+    {
+        <div class="work-bar px-4 justify-between">
+            <span class="text-sm font-semibold text-foreground">写作区</span>
+            <div class="work-tool" @onclick="OpenHistory">
+                <IconView Document="ArcIcons.Clock" Size="15" />
+                <span>查看作品历史</span>
+            </div>
+        </div>
+        <div class="flex-1 flex flex-col items-center justify-center gap-2.5 text-center p-6">
+            <IconView Document="ArcIcons.FileText" Size="42" Class="text-muted-foreground" />
+            <span class="text-sm text-muted-foreground">
+                @(App.EditorTabsCell.Value.Count == 0 ? "从左侧选择或新建章节开始写作" : "选择一个标签页继续")
+            </span>
+        </div>
+    }
+    else if (headerTab.Kind == "diff")
+    {
+        <div class="work-bar px-4 justify-between gap-2 bg-card">
+            <div class="flex flex-col gap-0.5 min-w-0">
+                <span class="text-sm font-medium text-foreground truncate">@headerTab.Title</span>
+                @if (!string.IsNullOrWhiteSpace(headerTab.DiffReason))
+                {
+                    <span class="text-xs text-muted-foreground truncate">@headerTab.DiffReason</span>
+                }
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+                @if (!string.IsNullOrWhiteSpace(headerTab.DiffToolId) && !headerTab.DiffToolId.StartsWith("conflict:", StringComparison.Ordinal))
+                {
+                    <Button Variant="ButtonVariant.Destructive" Size="ButtonSize.Sm" OnClick="@(_ => ResolveDiffApproval(headerTab, false))">拒绝修改</Button>
+                    <Button Size="ButtonSize.Sm" OnClick="@(_ => ResolveDiffApproval(headerTab, true))">批准并写入</Button>
+                }
+            </div>
+        </div>
+    }
+    else
+    {
+        @if (!Focused)
+        {
+            <div class="work-bar px-4 justify-between gap-2">
+                @if (App.ActiveChapterNumber.HasValue)
+                {
+                    <div class="flex h-full gap-5 items-center">
+                        <div class="@ModeClass(headerTab.ViewMode != "outline")" @onclick="@(_ => SetViewMode(headerTab, "content"))">正文</div>
+                        <div id="edit-outline" class="@ModeClass(headerTab.ViewMode == "outline")" @onclick="@(_ => SetViewMode(headerTab, "outline"))">细纲</div>
+                    </div>
+                }
+                else
+                {
+                    <span class="text-sm font-medium truncate">@headerTab.Title</span>
+                }
+                <div class="flex items-center gap-2 shrink-0">
+                    @if (InManuscript)
+                    {
+                        <div id="type-settings" class="work-tool" aria-label="正文字号" @onclick="@(_ => ShowType = !ShowType)">
+                            <span class="book-type text-base">Aa</span>
+                        </div>
+                        <div id="enter-focus" class="work-tool" @onclick="EnterFocus">
+                            <IconView Document="ArcIcons.Expand" Size="15" />
+                            <span>专注</span>
+                        </div>
+                    }
+                    @if (headerTab.ViewMode == "outline")
+                    {
+                        <div class="work-tool" @onclick="@(_ => OutlinePreviewMode = !OutlinePreviewMode)">
+                            @(OutlinePreviewMode ? "编辑细纲" : "预览细纲")
+                        </div>
+                    }
+                    else if (!headerTab.ReadOnly && !InManuscript)
+                    {
+                        <div class="work-tool" @onclick="@(_ => TogglePreview(headerTab))">
+                            @(headerTab.ViewMode == "preview" ? "编辑" : "预览")
+                        </div>
+                    }
+                    <div id="edit-options" class="work-tool" aria-label="编辑选项" @onclick="@(_ => ShowTools = !ShowTools)">
+                        <IconView Document="ArcIcons.Ellipsis" Size="18" />
+                    </div>
+                </div>
+            </div>
+            @if (ShowTools)
+            {
+                <div class="px-4 py-1 shrink-0 flex justify-end gap-2 border-b border-border">
+                    @if (InManuscript)
+                    {
+                        <div class="work-tool" @onclick="@(_ => TogglePreview(headerTab))">预览</div>
+                    }
+                    @if (App.ActiveChapterNumber.HasValue && headerTab.ViewMode != "outline")
+                    {
+                        <div id="toggle-source" class="work-tool" @onclick="@(_ => SetViewMode(headerTab, headerTab.ViewMode == "source" ? "content" : "source"))">
+                            @(headerTab.ViewMode == "source" ? "返回正文" : "Markdown 源码")
+                        </div>
+                    }
+                    <div class="work-tool" @onclick="@(_ => CloseTab(headerTab))">关闭当前页</div>
+                </div>
+            }
+        }
+    }
+
     @if (!Focused && (App.EditorTabsCell.Value.Count > 1 || App.ActiveTab?.Kind == "diff"))
     {
-        <div class="h-9 shrink-0 border-b border-border flex items-center overflow-x-auto px-2 gap-1">
+        <div id="editor-tabs" class="h-10 shrink-0 border-b border-border flex items-center overflow-x-auto px-4 gap-1">
             @foreach (var tab in App.EditorTabsCell.Value)
             {
                 <div @key="@tab.Id" class="@TabItemClass(tab.Id == App.ActiveTabIdCell.Value)">
@@ -32,101 +130,12 @@
         </div>
     }
 
-    @if (App.ActiveTab is not { } activeTab)
+    @if (App.ActiveTab is { Kind: "diff" } review)
     {
-        <div class="flex-1 flex flex-col items-center justify-center gap-2.5 text-center p-6">
-            <IconView Document="ArcIcons.FileText" Size="42" Class="text-muted-foreground" />
-            <span class="text-sm text-muted-foreground">
-                @(App.EditorTabsCell.Value.Count == 0 ? "从左侧选择或新建章节开始写作" : "选择一个标签页继续")
-            </span>
-            <div class="work-tool" @onclick="OpenHistory">
-                <IconView Document="ArcIcons.Clock" Size="15" />
-                <span>查看作品历史</span>
-            </div>
-        </div>
+        <ReviewDiff @key="review.Id" Original="@(review.DiffOriginal ?? string.Empty)" Modified="@(review.DiffModified ?? string.Empty)" />
     }
-    else if (activeTab.Kind == "diff")
+    else if (App.ActiveTab is { } activeTab)
     {
-        <div class="px-4 py-2 border-b border-border flex items-center justify-between gap-2 shrink-0 bg-card">
-            <div class="flex flex-col gap-0.5 min-w-0">
-                <span class="text-sm font-medium text-foreground truncate">@activeTab.Title</span>
-                @if (!string.IsNullOrWhiteSpace(activeTab.DiffReason))
-                {
-                    <span class="text-xs text-muted-foreground truncate">@activeTab.DiffReason</span>
-                }
-            </div>
-            <div class="flex items-center gap-2 shrink-0">
-                @if (!string.IsNullOrWhiteSpace(activeTab.DiffToolId) && !activeTab.DiffToolId.StartsWith("conflict:", StringComparison.Ordinal))
-                {
-                    <Button Variant="ButtonVariant.Destructive" Size="ButtonSize.Sm" OnClick="@(_ => ResolveDiffApproval(activeTab, false))">拒绝修改</Button>
-                    <Button Size="ButtonSize.Sm" OnClick="@(_ => ResolveDiffApproval(activeTab, true))">批准并写入</Button>
-                }
-            </div>
-        </div>
-
-        <ReviewDiff @key="activeTab.Id" Original="@(activeTab.DiffOriginal ?? string.Empty)" Modified="@(activeTab.DiffModified ?? string.Empty)" />
-    }
-    else
-    {
-        @if (!Focused)
-        {
-            <div class="work-bar px-5 justify-between gap-2">
-                @if (App.ActiveChapterNumber.HasValue)
-                {
-                    <div class="flex h-full gap-5 items-center">
-                        <div class="@ModeClass(activeTab.ViewMode != "outline")" @onclick="@(_ => SetViewMode(activeTab, "content"))">正文</div>
-                        <div id="edit-outline" class="@ModeClass(activeTab.ViewMode == "outline")" @onclick="@(_ => SetViewMode(activeTab, "outline"))">细纲</div>
-                    </div>
-                }
-                else
-                {
-                    <span class="text-sm font-medium truncate">@activeTab.Title</span>
-                }
-                <div class="flex items-center gap-2 shrink-0">
-                    @if (InManuscript)
-                    {
-                        <div id="type-settings" class="work-tool" aria-label="正文字号" @onclick="@(_ => ShowType = !ShowType)">
-                            <span class="book-type text-base">Aa</span>
-                        </div>
-                        <div id="enter-focus" class="work-tool" @onclick="EnterFocus">
-                            <IconView Document="ArcIcons.Expand" Size="15" />
-                            <span>专注</span>
-                        </div>
-                    }
-                    @if (activeTab.ViewMode == "outline")
-                    {
-                        <div class="work-tool" @onclick="@(_ => OutlinePreviewMode = !OutlinePreviewMode)">
-                            @(OutlinePreviewMode ? "编辑细纲" : "预览细纲")
-                        </div>
-                    }
-                    else if (!activeTab.ReadOnly && !InManuscript)
-                    {
-                        <div class="work-tool" @onclick="@(_ => TogglePreview(activeTab))">
-                            @(activeTab.ViewMode == "preview" ? "编辑" : "预览")
-                        </div>
-                    }
-                    <div id="edit-options" class="work-tool" aria-label="编辑选项" @onclick="@(_ => ShowTools = !ShowTools)">
-                        <IconView Document="ArcIcons.Ellipsis" Size="18" />
-                    </div>
-                </div>
-            </div>
-            @if (ShowTools)
-            {
-                <div class="px-4 py-1 shrink-0 flex justify-end gap-2 border-b border-border">
-                    @if (InManuscript)
-                    {
-                        <div class="work-tool" @onclick="@(_ => TogglePreview(activeTab))">预览</div>
-                    }
-                    @if (App.ActiveChapterNumber.HasValue && activeTab.ViewMode != "outline")
-                    {
-                        <div id="toggle-source" class="work-tool" @onclick="@(_ => SetViewMode(activeTab, activeTab.ViewMode == "source" ? "content" : "source"))">
-                            @(activeTab.ViewMode == "source" ? "返回正文" : "Markdown 源码")
-                        </div>
-                    }
-                    <div class="work-tool" @onclick="@(_ => CloseTab(activeTab))">关闭当前页</div>
-                </div>
-            }
-        }
         @if (ShowType && InManuscript)
         {
             <div class="flex items-center justify-end px-5 py-1 gap-3 text-sm shrink-0 border-b border-border">
@@ -175,7 +184,7 @@
         <div @key="@("editor-area")" class="flex-1 min-h-0 flex flex-col overflow-hidden">
             @if (InManuscript && App.ActiveChapterNumber is { } number)
             {
-                <div class="flex-1 min-h-0 w-full flex flex-col items-center px-7 overflow-hidden">
+                <div class="flex-1 min-h-0 w-full flex flex-col items-center px-4 overflow-hidden">
                     <div class="flex-1 min-h-0 w-full flex flex-col" style="max-width: 656px;">
                         @if (ChapterHeading.Title(activeTab.Title, number) != $"第{number}章")
                         {
@@ -251,7 +260,7 @@
                     OnTextChanged="@(text => HandleTextChanged(activeTab.Id, text))" />
             }
         </div>
-        <div class="h-13 shrink-0 mx-5 flex items-center gap-3 justify-between text-muted-foreground text-xs border-t border-border">
+        <div class="work-footer px-4 gap-3 text-muted-foreground text-xs">
             <div class="flex items-center gap-2">
                 @if (!activeTab.ReadOnly)
                 {
@@ -447,8 +456,8 @@
 
     private string TabItemClass(bool active)
         => active
-            ? "h-7 px-2.5 rounded-t-md bg-background border border-b-0 border-border text-foreground flex items-center shrink-0"
-            : "h-7 px-2.5 rounded-t-md text-muted-foreground hover:text-foreground hover:bg-sidebar-accent flex items-center shrink-0";
+            ? "h-7 px-2.5 rounded-md bg-accent text-primary font-semibold flex items-center shrink-0"
+            : "h-7 px-2.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-sidebar-accent flex items-center shrink-0";
 
     private void SelectTab(string tabId)
     {

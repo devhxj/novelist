@@ -95,7 +95,7 @@ public static class NovelistDisplayLabels
     public static string MaterializationRunState(string? value) => value switch
     {
         ReferenceMaterializationRunStates.Queued => "排队中",
-        ReferenceMaterializationRunStates.Running => "材料化进行中",
+        ReferenceMaterializationRunStates.Running => "提取中",
         ReferenceMaterializationRunStates.Completed => "已完成",
         ReferenceMaterializationRunStates.Failed => "失败",
         ReferenceMaterializationRunStates.Cancelled => "已取消",

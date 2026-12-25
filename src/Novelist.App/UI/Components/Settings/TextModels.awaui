@@ -10,7 +10,7 @@
     <div class="flex items-center justify-between gap-2">
         <span class="text-base font-semibold text-foreground">文本模型</span>
         <div class="flex items-center gap-1">
-            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="Busy" OnClick="@(_ => Refresh())">
+            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="Busy" OnClick="@(_ => Refresh())">
                 <IconView Document="ArcIcons.RefreshCw" Size="13" />
             </Button>
             <Button Size="ButtonSize.Sm" Disabled="@(Busy || !Loaded)" OnClick="@(_ => AddProvider())">
@@ -79,7 +79,7 @@
                     <span>API 格式</span>
                     <span class="flex-1 text-right text-muted-foreground truncate">@Preview(p)</span>
                 </div>
-                <div class="flex items-center justify-between rounded-md border border-border bg-background px-3 py-2 cursor-pointer gap-2" @onclick="@(_ => FormatsFor = FormatsFor == key ? "" : key)">
+                <div class="flex items-center justify-between rounded-md border border-border bg-background px-3 h-9 cursor-pointer gap-2" @onclick="@(_ => FormatsFor = FormatsFor == key ? "" : key)">
                     <span class="text-sm truncate">@FormatName(p.EndpointType)</span>
                     <IconView Document="ArcIcons.ChevronDown" Size="14" Class="text-muted-foreground" />
                 </div>
@@ -145,9 +145,9 @@
         </div>
     }
 </div>
-<div class="shrink-0 flex items-center justify-between border-t border-border px-5 py-3">
+<div class="settings-footer justify-between">
     <span class="text-xs text-muted-foreground">@(Dirty ? "有未保存的更改" : "停用供应商会保留配置")</span>
-    <Button Size="ButtonSize.Sm" Disabled="@(Busy || !Loaded || !Dirty)" OnClick="@(_ => Save())">保存配置</Button>
+    <Button Class="w-24" Size="ButtonSize.Sm" Disabled="@(Busy || !Loaded || !Dirty)" OnClick="@(_ => Save())">保存配置</Button>
 </div>
 @if (Editing is { } owner)
 {

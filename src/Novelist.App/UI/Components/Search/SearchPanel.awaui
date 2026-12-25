@@ -1,4 +1,5 @@
 @using ArcIcons = AwA.Arc.ArcIcons
+@using AwAUI.Platform
 @using AwAUI.Shadcn
 @using Novelist.App.UI.Components.Common
 @using Novelist.App.UI.Localization
@@ -6,26 +7,25 @@
 @using Novelist.Contracts.App
 
 <div class="flex-1 min-w-0 flex flex-col overflow-hidden bg-background">
-    <div class="px-5 py-3.5 border-b border-border flex flex-col gap-2 shrink-0">
-        <div class="flex items-center justify-between">
-            <div class="flex flex-col gap-0.5">
-                <span class="text-sm font-semibold text-foreground">全局搜索</span>
-                <span class="text-xs text-muted-foreground">搜索人物、地点、时间线、故事弧、读者视角、创作偏好与正文（支持关键词和语义检索）</span>
-            </div>
-        </div>
-        <div class="flex items-center gap-2">
+    <div class="work-bar px-4 gap-3">
+        <span class="text-sm font-semibold text-foreground shrink-0">全局搜索</span>
+        <div class="flex-1 min-w-0 flex items-center gap-2" @onkeydown="HandleSearchKey">
             <AwAUI.Shadcn.Input
                 Class="flex-1"
-                Placeholder="输入关键词或语义描述，点击搜索..."
+                Placeholder="输入关键词或语义描述，回车搜索"
                 Value="@Query"
                 ValueChanged="@(v => { if (Query != v) { ResetSearch(); Query = v; } })" />
-            <Button Size="ButtonSize.Sm" Disabled="@(Searching || string.IsNullOrWhiteSpace(Query))" OnClick="RunSearch">
+            <Button Disabled="@(Searching || string.IsNullOrWhiteSpace(Query))" OnClick="@(_ => RunSearch())">
                 @(Searching ? "搜索中..." : "搜索")
             </Button>
         </div>
     </div>
 
-    <div class="flex-1 novelist-scroll p-5 flex flex-col gap-3">
+    <div class="flex-1 novelist-scroll p-4 flex flex-col gap-3">
+        @if (!HasSearched && !Searching && ErrorMessage.Length == 0)
+        {
+            <span class="text-xs text-muted-foreground">可搜索正文、人物、地点、时间线、故事弧、读者视角和创作偏好。</span>
+        }
         @if (!string.IsNullOrWhiteSpace(ErrorMessage))
         {
             <ErrorCallout Title="搜索失败" Message="@ErrorMessage" OnClose="@(() => ErrorMessage = string.Empty)" />
@@ -114,7 +114,14 @@
         ErrorMessage = "";
     }
 
-    private async void RunSearch(PointerEvent _)
+    private void HandleSearchKey(KeyEvent e)
+    {
+        if (e.PhysicalKey != PhysicalKey.Enter || Root?.Input.TextInputTarget?.IsComposing == true) return;
+        e.PreventDefault();
+        RunSearch();
+    }
+
+    private async void RunSearch()
     {
         var app = App;
         var novelId = app.ActiveNovelIdCell.Value;

@@ -199,7 +199,7 @@ public sealed class AuthorPackWritingTests : IDisposable
             Children =
             {
                 new Div { Style = "width:620px;", Children = { manager } },
-                new Div { Style = "width:400px;", Children = { panel } }
+                new Div { Style = "width:248px;", Children = { panel } }
             }
         };
         using var host = builder.CreateHost(Context.Provide(runtime, Context.Provide(state, layout)));
@@ -235,7 +235,38 @@ public sealed class AuthorPackWritingTests : IDisposable
         var rgba = expanded.ToRgbaUnpremultiplied();
         Assert.False(rgba.SequenceEqual(collapsed.ToRgbaUnpremultiplied()));
         if (Environment.GetEnvironmentVariable("NOVELIST_SNAPSHOT_DIR") is { Length: > 0 } directory)
+        {
+            Directory.CreateDirectory(directory);
             File.WriteAllBytes(Path.Combine(directory, "author-packs.rgba"), rgba);
+        }
+        IEnumerable<Element> Elements() => AwAuiHeadlessUiTests.Descendants(host.Root.RootElement!);
+        void Click(string text)
+        {
+            var button = Elements().First(e => e.TextContent == text && e.HasClass("inline-flex"));
+            host.Root.Input.DispatchClick(button);
+            host.RunFrame();
+        }
+        Click("第 1 章");
+        Click("轻度");
+        Click("细调");
+        var fields = Elements().OfType<InputElement>().Where(e => e.Placeholder != "作者包名称").ToArray();
+        Assert.Equal(["40", "30", "20", "35", "30"], fields.Select(f => f.Value));
+        Assert.Contains(Elements(), e => e.TextContent == "轻度" && e.HasClass("bg-primary"));
+        Assert.All(fields, f => Assert.Equal(fields[0].BoundingRect.Top, f.BoundingRect.Top));
+        Assert.True(fields[^1].BoundingRect.Right <= 16 + 620 + 16 + 248);
+        if (Environment.GetEnvironmentVariable("NOVELIST_SNAPSHOT_DIR") is { Length: > 0 } folder)
+        {
+            // 让按钮的颜色过渡完成，截图反映当前选中的强度。
+            var transition = System.Diagnostics.Stopwatch.StartNew();
+            AwAuiHeadlessUiTests.PumpUntil(host, () => transition.ElapsedMilliseconds >= 260);
+            using var detail = host.CaptureSnapshot(1f);
+            File.WriteAllBytes(Path.Combine(folder, "author-fine.rgba"), detail!.ToRgbaUnpremultiplied());
+        }
+        Click("保存选择");
+        AwAuiHeadlessUiTests.PumpUntil(host, () => panel.SelectedPackId == id);
+        var saved = await runtime.AuthorPacks.GetSelectionAsync(novel, 1, default);
+        Assert.Equal(new AuthorPackStrength(), saved.Default?.Strength);
+        Assert.Equal(new AuthorPackStrength(40, 30, 20, 35, 30), saved.Chapter?.Strength);
     }
 
     private sealed class Writer : IChatCompletionClient

@@ -8,7 +8,7 @@
 <div id="book-sidebar" class="shrink-0 border-r border-sidebar-border bg-sidebar flex flex-col overflow-hidden" style="@($"width: {Width}px;")">
     @if (ActivePanel == "reference")
     {
-        <div class="px-3 py-2.5 border-b border-sidebar-border flex items-center justify-between">
+        <div class="work-bar px-4 justify-between">
             <span class="text-xs font-semibold text-sidebar-foreground">参考书库</span>
             <div class="novelist-btn-ghost p-1" @onclick="@(_ => RefreshAnchors())">
                 <IconView Document="ArcIcons.RefreshCw" Size="13" />
@@ -192,7 +192,7 @@
                 }
             </div>
         }
-        <div class="shrink-0 flex items-center justify-between border-t border-border mx-2 h-13">
+        <div class="work-footer px-2">
             <div class="work-tool" @onclick="@(_ => SwitchBookPanel("novels"))">
                 <IconView Document="ArcIcons.BookOpen" Size="16" /><span>书架</span>
             </div>
@@ -360,7 +360,7 @@
 
     private void SelectReferenceAnchor(long anchorId)
     {
-        App.ActiveReferenceAnchorIdCell.Value = anchorId;
+        App.NavigationIntentCell.Value = new("reference", anchorId, "book");
     }
 
     private void BeginRenameChapter(ChapterPayload ch)

@@ -125,7 +125,13 @@
         {
             <div @key="@("directory")" class="shrink-0 min-h-0 flex" style="@(SideVisible ? "" : "display: none;")">
                 <SidePanel Width="@SideWidth" ActivePanel="@EffectiveSidebarPanel" />
-                <div class="w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-primary" @onpointerdown="StartResizeSidebar" />
+                <div class="w-1 shrink-0 flex flex-col justify-between cursor-col-resize bg-transparent hover:bg-primary" @onpointerdown="StartResizeSidebar">
+                    <div class="work-bar" />
+                    @if (Editing && App.ActiveTab is { Kind: not "diff" })
+                    {
+                        <div class="work-footer" />
+                    }
+                </div>
             </div>
         }
 
@@ -187,7 +193,13 @@
         {
             <!-- 收起助手只改变可见性，避免卸载组件取消生成或丢失草稿。 -->
             <div @key="@("assistant")" class="shrink-0 min-h-0 flex" style="@(ChatVisible ? "" : "display: none;")">
-                <div class="w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-primary" @onpointerdown="StartResizeChat" />
+                <div class="w-1 shrink-0 flex flex-col justify-between cursor-col-resize bg-transparent hover:bg-primary" @onpointerdown="StartResizeChat">
+                    <div class="work-bar" />
+                    @if (Editing && App.ActiveTab is { Kind: not "diff" })
+                    {
+                        <div class="work-footer" />
+                    }
+                </div>
                 <ChatPanel Width="@ChatWidth" />
             </div>
         }
@@ -248,8 +260,11 @@
     // 窄窗暂时压缩两侧，用户拖动保存的宽度在窗口放大后仍然有效。
     [State] private int _windowWidth = 1440;
     private const int EditorMinWidth = 456 + 2 * 4; // 正文区与左右拖动条
-    private int SideWidth => Math.Min(App.SidebarWidthCell.Value,
-        Math.Max(180, WindowWidth - EditorMinWidth - (InBook && ChatVisible ? 280 : 0)));
+    // 语料页还要扣掉 48px 活动栏，给导航和添加参考书操作留出空间。
+    private int MaxSideWidth => Math.Clamp(WindowWidth - (InBook
+        ? EditorMinWidth + (ChatVisible ? 280 : 0)
+        : 48 + 4 + 620), 180, 460);
+    private int SideWidth => Math.Min(App.SidebarWidthCell.Value, MaxSideWidth);
     private int ChatWidth => Math.Min(App.ChatPanelWidthCell.Value,
         Math.Max(280, WindowWidth - EditorMinWidth - (SideVisible ? SideWidth : 0)));
     private int MainWidth => WindowWidth - (SideVisible ? SideWidth + 4 : 0) - (ChatVisible ? ChatWidth + 4 : 0);
@@ -328,8 +343,7 @@
         var dx = (int)Math.Round(e.Position.X - _resizeStartX);
         if (_resizingPane == "sidebar")
         {
-            var max = Math.Clamp(WindowWidth - EditorMinWidth - (InBook && ChatVisible ? 280 : 0), 180, 460);
-            App.SidebarWidthCell.Value = Math.Clamp(_resizeInitialWidth + dx, 180, max);
+            App.SidebarWidthCell.Value = Math.Clamp(_resizeInitialWidth + dx, 180, MaxSideWidth);
         }
         else if (_resizingPane == "chat")
         {

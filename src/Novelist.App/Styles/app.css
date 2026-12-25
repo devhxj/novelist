@@ -179,8 +179,8 @@
 }
 
 .novelist-root .novelist-selected {
-  background-color: var(--card);
-  color: var(--primary);
+  background-color: var(--primary);
+  color: var(--primary-foreground);
   font-weight: 600;
 }
 
@@ -245,12 +245,30 @@
 }
 
 /* 目录、正文与助手共享同一条水平基线。 */
-.work-bar {
+.work-bar,
+.work-footer {
   display: flex;
   align-items: center;
   flex-shrink: 0;
   height: 52px;
+}
+
+.work-bar {
   border-bottom: 1px solid var(--border);
+}
+
+.work-footer {
+  justify-content: space-between;
+  border-top: 1px solid var(--border);
+}
+
+.settings-footer {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
 }
 
 .work-tab {

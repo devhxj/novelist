@@ -287,6 +287,58 @@ public sealed class Wave2CorpusPipelineIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task CompletedMaterialsOpenDirectlyAndChapterProgressStaysOptional()
+    {
+        NovelistAwApplication.EnsureLibrariesRegistered();
+        var options = CreateOptions();
+        await using var runtime = DesktopAppRuntime.Create(options);
+        await runtime.Initialization.InitializeAsync(options.DefaultDataDirectory, default);
+        var path = CreateSourceFile("ready.txt", "第一章 渡口\n雨声压低了整条街的呼吸。\n林岚站在门口，手指紧紧攥着那张船票。");
+        var book = await runtime.ReferenceAnchors.RegisterMaterializationSourceAsync(
+            new(0, "渡口", null, path, ReferenceSourceKinds.Text, "user_provided"), default);
+        var resolver = new ReferenceCorpusDatabasePathResolver(options);
+        var service = new SqliteReferenceMaterializationService(options, resolver,
+            modelPreflight: new StaticPreflight(new(new("offline", "writer"), new("offline", "embedding", 8))),
+            indexAnalyzer: new ChapterIndexFixture(1));
+        var split = await service.AnalyzeBookAsync(ChapterIndexFixture.Request(book), default);
+        await service.ConfirmChapterSplitAsync(new(0, book.AnchorId, split.SplitProfileId), default);
+        await service.EnqueueMaterializationAsync(new(0, book.AnchorId, split.SplitProfileId), default);
+        var worker = new ReferenceMaterializationWorker(resolver, new StubQualifier(), new StubEmbedder(),
+            new ReferenceMaterializationVectorIndexer(resolver, new NoOpSqliteVecProvisioner()));
+        Assert.True(await worker.PumpOnceAsync(default));
+
+        var state = HeadlessAppState.Create(runtime);
+        state.ReferenceAnchorsCell.Value = [book];
+        state.ActiveReferenceAnchorIdCell.Value = book.AnchorId;
+        var corpus = new CorpusAreaView();
+        using var builder = AwAppBuilder.Create().UsePlatform(new HeadlessPlatform())
+            .UseSoftwareRenderer().UseTableLayout().UseInlineFormatting()
+            .UseWindowOptions(new WindowOptions { Title = "浏览素材", Size = new Size(960, 640) });
+        var layout = new Div { Style = "display:flex; flex-direction:column; width:100%; height:100%;", Children = { corpus } };
+        using var host = builder.CreateHost(Context.Provide(runtime, Context.Provide(state, layout)));
+        ArcTheme.Attach(host.Root);
+        NovelistTheme.Apply(host.Root, false);
+        host.RunFrame();
+        corpus.OpenAnchorWorkspace(book.AnchorId);
+        IEnumerable<Element> Elements() => AwAuiHeadlessUiTests.Descendants(host.Root.RootElement!);
+        void Click(string label)
+        {
+            host.Root.Input.DispatchClick(Elements().First(e => e.TextContent == label));
+            host.RunFrame();
+        }
+        AwAuiHeadlessUiTests.PumpUntil(host, () => Elements().Any(e => e.TextContent == "分章明细"));
+        Assert.DoesNotContain(Elements(), e => e.TextContent?.StartsWith("分章提取进度") == true);
+        Assert.DoesNotContain(Elements(), e => e.TextContent == "一键制作");
+        Click("分章明细");
+        AwAuiHeadlessUiTests.PumpUntil(host, () => Elements().Any(e => e.TextContent?.StartsWith("分章提取进度") == true));
+        Click("浏览素材");
+        AwAuiHeadlessUiTests.PumpUntil(host, () => Elements().Any(e => e.TextContent?.Contains("雨声压低") == true));
+        Click("返回制作");
+        AwAuiHeadlessUiTests.PumpUntil(host, () => corpus.PendingLoads.IsCompletedSuccessfully);
+        Assert.Contains(Elements(), e => e.TextContent == "浏览素材");
+    }
+
+    [Fact]
     public async Task CorpusAreaViewAndStatusBarRenderGlobalCorpusAndLiveProgressInHeadlessHost()
     {
         NovelistAwApplication.EnsureLibrariesRegistered();
@@ -408,7 +460,10 @@ public sealed class Wave2CorpusPipelineIntegrationTests : IDisposable
             var rgba = frame.ToRgbaUnpremultiplied();
             Assert.True(checksums.Add(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(rgba))));
             if (Environment.GetEnvironmentVariable("NOVELIST_SNAPSHOT_DIR") is { Length: > 0 } directory)
+            {
+                Directory.CreateDirectory(directory);
                 File.WriteAllBytes(Path.Combine(directory, $"story-{section}.rgba"), rgba);
+            }
         }
     }
 

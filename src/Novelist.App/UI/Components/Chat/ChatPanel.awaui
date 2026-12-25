@@ -155,7 +155,7 @@
     }
 
     <!-- 消息流区域 -->
-    <div class="flex-1 min-h-0 novelist-scroll px-5 py-6 flex flex-col gap-5">
+    <div class="flex-1 min-h-0 novelist-scroll px-4 py-6 flex flex-col gap-5">
         @if (Messages.Count == 0 && !IsStreaming)
         {
             <div class="flex-1 flex flex-col items-center justify-center text-center gap-2 py-12">

@@ -6,17 +6,17 @@
 @using Novelist.Contracts.App
 
 <div class="flex-1 min-w-0 flex flex-col overflow-hidden bg-background">
-    <div class="px-5 py-3.5 border-b border-border flex items-center justify-between shrink-0">
-        <div class="flex items-center gap-1.5">
-            <Button Variant="@(FilterType == "all" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Xs" OnClick="@(_ => FilterType = "all")">全部 (@Items.Count)</Button>
+    <div class="work-bar px-4 justify-between gap-2">
+        <div class="flex items-center gap-1 min-w-0 overflow-x-auto">
+            <Button Variant="@(FilterType == "all" ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Xs" OnClick="@(_ => FilterType = "all")">全部（@Items.Count）</Button>
             <Button Variant="@(FilterType == ReaderPerspectiveTypes.Known ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Xs" OnClick="@(_ => FilterType = ReaderPerspectiveTypes.Known)">已知事实</Button>
             <Button Variant="@(FilterType == ReaderPerspectiveTypes.Suspense ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Xs" OnClick="@(_ => FilterType = ReaderPerspectiveTypes.Suspense)">悬念未知</Button>
             <Button Variant="@(FilterType == ReaderPerspectiveTypes.Misconception ? ButtonVariant.Secondary : ButtonVariant.Ghost)" Size="ButtonSize.Xs" OnClick="@(_ => FilterType = ReaderPerspectiveTypes.Misconception)">读者误知</Button>
         </div>
-        <Button Size="ButtonSize.Sm" OnClick="StartCreate">+ 添加读者认知</Button>
+        <Button Size="ButtonSize.Xs" OnClick="StartCreate">+ 添加读者认知</Button>
     </div>
 
-    <div class="flex-1 novelist-scroll p-5 flex flex-col gap-3">
+    <div class="flex-1 novelist-scroll p-4 flex flex-col gap-3">
         @if (!string.IsNullOrWhiteSpace(ErrorMessage))
         {
             <ErrorCallout Title="读者视角操作失败" Message="@ErrorMessage" OnClose="@(() => ErrorMessage = string.Empty)" />
@@ -63,6 +63,10 @@
             </div>
         }
 
+        @if (EditingMode is null && ErrorMessage.Length == 0 && FilteredItems.Count == 0)
+        {
+            <div class="py-12 text-center text-sm text-muted-foreground">@(FilterType == "all" ? "添加读者认知，记录读者已知的事实、悬念和误解。" : "当前分类没有记录，可切换到「全部」查看其他认知。")</div>
+        }
         @foreach (var item in FilteredItems)
         {
             var isFocused = HighlightedItemId == item.Id;
@@ -165,7 +169,7 @@
     {
         EditingMode = "create";
         EditingId = 0;
-        FormType = ReaderPerspectiveTypes.Suspense;
+        FormType = FilterType == "all" ? ReaderPerspectiveTypes.Suspense : FilterType;
         FormContent = "";
         FormTruth = "";
         FormPlantedChapter = (App.ActiveChapterNumber ?? 1).ToString();
@@ -203,13 +207,14 @@
             : (App.ActiveChapterNumber ?? 1);
         int? revealedChapter = int.TryParse(FormRevealedChapter.Trim(), out var rev) && rev >= 1 ? rev : null;
         var truth = string.IsNullOrWhiteSpace(FormTruth) ? null : FormTruth.Trim();
+        var savedType = FormType;
         try
         {
             if (EditingMode == "create")
             {
                 await App.Runtime.Planning.CreateReaderPerspectiveAsync(
                     novelId,
-                    new CreateReaderPerspectivePayload(FormType, FormContent.Trim(), plantedChapter, truth),
+                    new CreateReaderPerspectivePayload(savedType, FormContent.Trim(), plantedChapter, truth),
                     CancellationToken.None);
             }
             else if (EditingMode == "edit" && EditingId > 0)
@@ -217,10 +222,14 @@
                 await App.Runtime.Planning.UpdateReaderPerspectiveAsync(
                     novelId,
                     EditingId,
-                    new UpdateReaderPerspectivePayload(FormType, FormContent.Trim(), plantedChapter, truth, revealedChapter),
+                    new UpdateReaderPerspectivePayload(savedType, FormContent.Trim(), plantedChapter, truth, revealedChapter),
                     CancellationToken.None);
             }
-            App.PostUi(() => EditingMode = null);
+            App.PostUi(() =>
+            {
+                EditingMode = null;
+                if (FilterType != "all") FilterType = savedType;
+            });
             await LoadAsync(novelId);
         }
         catch (Exception ex) { App.PostUi(() => ErrorMessage = ex.Message); }

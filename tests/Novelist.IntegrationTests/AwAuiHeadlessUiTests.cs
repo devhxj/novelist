@@ -202,6 +202,7 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
         var input = Assert.IsType<InputElement>(Find("manuscript"));
         Assert.DoesNotContain("# 第四章", input.Value);
         Assert.True(input.BoundingRect.Width is > 580 and <= 660);
+        AssertWorkspaceBars(tree, 1366, 860);
         using var lightShot = host.CaptureSnapshot(1.0f);
         Assert.NotNull(lightShot);
         SaveSnapshot(lightShot, "work-light");
@@ -361,6 +362,8 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
         Assert.True(input.BoundingRect.Width >= 390, input.BoundingRect.ToString());
         Assert.True(Find("chat-panel").BoundingRect.X >= input.BoundingRect.X + input.BoundingRect.Width);
         Assert.Equal(680, state.ChatPanelWidthCell.Peek());
+        AssertWorkspaceBars(root, 960, 640);
+        Assert.Equal(100, Find("editor-tabs").BoundingRect.Top);
 
         var draft = Assert.Single(Descendants(Find("chat-panel")).OfType<InputElement>(), e => e.IsMultiline);
         draft.Focus();
@@ -424,6 +427,31 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
         Assert.Equal("第二章", await runtime.Chapters.GetContentAsync(novel.Id, second.FilePath, CancellationToken.None));
     }
 
+    private static void AssertWorkspaceBars(Element root, int width, int height)
+    {
+        var bars = Descendants(root).Where(e => e.HasClass("work-bar") && e.BoundingRect.Width > 0)
+            .Select(e => e.BoundingRect).OrderBy(b => b.Left).ToArray();
+        Assert.Equal(5, bars.Length); // 三栏与两条拖动区
+        Assert.Equal(0, bars[0].Left);
+        Assert.Equal(width, bars[^1].Right);
+        for (var i = 0; i < bars.Length; i++)
+        {
+            Assert.Equal(48, bars[i].Top);
+            Assert.Equal(100, bars[i].Bottom);
+            // 目录右侧和助手左侧各有一条 1px 边框，拖动区紧贴边框。
+            if (i > 0) Assert.Equal(bars[i - 1].Right + (i is 1 or 4 ? 1 : 0), bars[i].Left);
+        }
+        var footers = Descendants(root).Where(e => e.HasClass("work-footer") && e.BoundingRect.Width > 0)
+            .Select(e => e.BoundingRect).OrderBy(b => b.Left).ToArray();
+        Assert.Equal(4, footers.Length);
+        for (var i = 0; i < footers.Length; i++)
+        {
+            Assert.Equal(height - 52, footers[i].Top);
+            Assert.Equal(bars[i].Left, footers[i].Left);
+            Assert.Equal(bars[i].Right, footers[i].Right);
+        }
+    }
+
     [Fact]
     public async Task NarrowPanelsRemainUsableWithBothSidebarsOpen()
     {
@@ -446,12 +474,29 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
         host.RunFrame();
         var root = host.Root.RootElement!;
         Element Find(string id) => Assert.Single(Descendants(root), e => e.Id == id);
+        PumpUntil(host, () => Descendants(root).Any(e => e.HasClass("chapter-label")));
         foreach (var panel in new[] { "characters", "locations", "storyarcs", "reader", "preferences", "timeline", "search", "skills", "reference", "profile", "novels", "git-history" })
         {
             state.ActivePanelCell.Value = panel;
             host.RunFrame();
+            if (panel is "characters" or "locations")
+            {
+                var hint = panel == "characters" ? "点击「新建角色」" : "点击「新建地点」";
+                PumpUntil(host, () => Descendants(root).Any(e => e.TextContent?.StartsWith(hint) == true));
+            }
             if (panel == "git-history")
                 PumpUntil(host, () => Descendants(root).Any(e => e.Id == "review-diff"));
+            if (panel is not ("profile" or "novels"))
+            {
+                var main = Descendants(root).Last(e => e.HasClass("work-bar") && e.BoundingRect.Width >= 450);
+                Assert.Equal(48, main.BoundingRect.Top);
+                Assert.Equal(100, main.BoundingRect.Bottom);
+                Assert.All(main.Children, child =>
+                {
+                    Assert.True(child.BoundingRect.Left >= main.BoundingRect.Left);
+                    Assert.True(child.BoundingRect.Right <= main.BoundingRect.Right, panel);
+                });
+            }
             if (panel is "characters" or "locations")
             {
                 var actions = Find("entity-actions");
@@ -462,10 +507,54 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
             Assert.NotNull(snapshot);
             SaveSnapshot(snapshot, "narrow-" + panel);
             Assert.True(HasNonUniformPixels(snapshot), panel);
+            if (panel == "search")
+            {
+                var search = Assert.Single(Descendants(root).OfType<InputElement>(), e => e.Placeholder?.Contains("回车搜索") == true);
+                search.Focus();
+                host.Root.Input.DispatchTextInput("第二句");
+                host.RunFrame();
+                host.Root.Input.DispatchKey(new RawKeyEvent(RawKeyEventType.Down, PhysicalKey.Enter, default, false, 0, TimeSpan.Zero), "Enter");
+                PumpUntil(host, () => Descendants(root).Any(e => e.TextContent?.Contains("【第二句】") == true));
+            }
         }
         var diff = Find("history-diff");
         Assert.True(diff.BoundingRect.Width >= 360 && diff.BoundingRect.Height >= 180, diff.BoundingRect.ToString());
         Assert.True(diff.BoundingRect.Right <= Find("chat-panel").BoundingRect.Left);
+    }
+
+    [Fact]
+    public async Task ReaderCreationUsesSelectedFilterAndShowsSavedEntry()
+    {
+        NovelistAwApplication.EnsureLibrariesRegistered();
+        var options = CreateOptions();
+        await using var runtime = DesktopAppRuntime.Create(options);
+        await runtime.Initialization.InitializeAsync(options.DefaultDataDirectory, default);
+        var book = await runtime.Novels.CreateNovelAsync(new("潮汐", "", ""), default);
+        var state = HeadlessAppState.Create(runtime);
+        await state.EnterWorkspaceAsync(false);
+        state.ActivePanelCell.Value = "reader";
+        using var builder = CreateHeadlessBuilder(960, 640);
+        using var host = builder.CreateHost(Context.Provide(runtime, Context.Provide(state, new NovelistRootView())));
+        state.AttachHost(new Window(), host);
+        ArcTheme.Attach(host.Root);
+        NovelistTheme.Apply(host.Root, false);
+        host.RunFrame();
+        IEnumerable<Element> Elements() => Descendants(host.Root.RootElement!);
+        void Click(string label)
+        {
+            host.Root.Input.DispatchClick(Elements().First(e => e.TextContent?.Trim() == label && !e.Children.Any()));
+            host.RunFrame();
+        }
+        Click("已知事实");
+        Click("+ 添加读者认知");
+        var field = Elements().OfType<InputElement>().Single(e => e.Placeholder?.StartsWith("读者目前") == true);
+        field.Focus();
+        host.Root.Input.DispatchTextInput("船票已经过期");
+        host.RunFrame();
+        Click("保存");
+        PumpUntil(host, () => Elements().Any(e => e.TextContent == "船票已经过期" && e is not InputElement));
+        var saved = Assert.Single(await runtime.Planning.GetReaderPerspectivesAsync(book.Id, default));
+        Assert.Equal(ReaderPerspectiveTypes.Known, saved.Type);
     }
 
     [Fact]
@@ -512,6 +601,48 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
         var plans = await runtime.Planning.GetChapterPlansAsync(book.Id, default);
         Assert.Equal("旧船票", plans.Single(p => p.Scope == "next").Content);
         Assert.Empty(plans.Single(p => p.Scope == "near").Content);
+    }
+
+    [Fact]
+    public async Task AdjustReferencesReturnsToCurrentChapterAndDraft()
+    {
+        NovelistAwApplication.EnsureLibrariesRegistered();
+        var options = CreateOptions();
+        await using var runtime = DesktopAppRuntime.Create(options);
+        await runtime.Initialization.InitializeAsync(options.DefaultDataDirectory, default);
+        var novel = await runtime.Novels.CreateNovelAsync(new("潮汐", "", ""), default);
+        var chapter = await runtime.Chapters.CreateChapterAsync(new(novel.Id, "旧船票"), default);
+        var state = HeadlessAppState.Create(runtime);
+        await state.EnterWorkspaceAsync(false);
+        await state.OpenFileTabAsync(chapter.FilePath, chapter.Title);
+        state.ChatDraftCell.Value = "检查本章对白";
+        using var builder = CreateHeadlessBuilder(960, 640);
+        using var host = builder.CreateHost(Context.Provide(runtime, Context.Provide(state, new NovelistRootView())));
+        ArcTheme.Attach(host.Root);
+        NovelistTheme.Apply(host.Root, false);
+        host.RunFrame();
+        IEnumerable<Element> Elements() => Descendants(host.Root.RootElement!);
+        void Click(string text)
+        {
+            host.Root.Input.DispatchClick(Elements().First(e => e.TextContent == text));
+            host.RunFrame();
+        }
+        PumpUntil(host, () => Elements().Any(e => e.TextContent == "调整参考"));
+        Click("调整参考");
+        PumpUntil(host, () => Elements().Any(e => e.TextContent == "管理作者包") &&
+            !Elements().Any(e => e.TextContent == "正在同步参考设置…"));
+        Click("向量检索");
+        Assert.True(state.ShowSettingsCell.Value);
+        Assert.Equal("embedding", state.SettingsTabCell.Value);
+        state.ShowSettingsCell.Value = false;
+        host.RunFrame();
+        Click("管理作者包");
+        PumpUntil(host, () => Elements().Any(e => e.TextContent == "作品作者包"));
+        Assert.Equal("reference", state.ActivePanelCell.Value);
+        Click("返回写作");
+        Assert.Equal("chapters", state.ActivePanelCell.Value);
+        Assert.Equal(chapter.FilePath, state.ActiveTab?.Path);
+        Assert.Contains(Elements().OfType<InputElement>(), e => e.Value == "检查本章对白");
     }
 
     [Fact]
@@ -774,24 +905,33 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
             Assert.True(previews.Add(Capture("theme-" + palette.Id)));
             Assert.Equal(palette.Accent, root.GetStyleOverride("--primary"));
         }
-        void AssertEmbeddingActions()
+        void AssertSettingsActions(params string[] labels)
         {
-            var rerank = Descendants(root).First(e => e.TextContent == "设置重排").BoundingRect;
-            var test = Descendants(root).First(e => e.TextContent == "测试模型").BoundingRect;
-            Assert.Equal(test.Y, rerank.Y);
-            Assert.True(rerank.X + rerank.Width <= test.X);
+            var actions = Descendants(root).Last(e => e.HasClass("settings-footer"));
+            var buttons = actions.Children.ToArray();
+            Assert.Equal(labels, buttons.Select(e => e.TextContent));
+            Assert.Equal(615, actions.BoundingRect.Bottom);
+            Assert.Equal(actions.BoundingRect.Right - 20, buttons[^1].BoundingRect.Right);
+            for (var i = 0; i < buttons.Length; i++)
+            {
+                var rect = buttons[i].BoundingRect;
+                Assert.Equal(96, rect.Width);
+                Assert.Equal(32, rect.Height);
+                Assert.Equal(buttons[0].BoundingRect.Top, rect.Top);
+                if (i > 0) Assert.Equal(buttons[i - 1].BoundingRect.Right + 8, rect.Left);
+            }
         }
 
         settings.SelectTab("embedding");
         PumpUntil(host, () => Descendants(root).Any(e => e.TextContent?.Contains("sqlite-vec") == true));
         Capture("embedding");
-        AssertEmbeddingActions();
+        AssertSettingsActions("设置重排", "测试模型", "保存配置");
         Assert.DoesNotContain(Descendants(root), e => e.TextContent?.Contains("1024 维") == true);
         Assert.Contains(Descendants(root), e => e.TextContent == "在线向量服务");
         Assert.Contains(Descendants(root), e => e.TextContent?.Contains("512 维") == true);
         host.Root.Input.DispatchClick(Descendants(root).First(e => e.TextContent == "在线向量服务"));
         Capture("embedding-online");
-        AssertEmbeddingActions();
+        AssertSettingsActions("设置重排", "测试模型", "保存配置");
         Assert.Contains(Descendants(root), e => e.HasClass("novelist-selected") && e.TextContent == "在线向量服务");
         Assert.True(Assert.Single(Descendants(root).OfType<InputElement>(), e => e.Placeholder == "API Key").IsPassword);
 
@@ -799,11 +939,27 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
         PumpUntil(host, () => Descendants(root).Any(e => e.TextContent == "保存重排"));
         host.Root.Input.DispatchClick(Descendants(root).First(e => e.TextContent == "本地重排"));
         Capture("rerank-local");
+        AssertSettingsActions("测试重排", "保存重排");
         Assert.Contains(Descendants(root), e => e.TextContent == "下载模型");
         Assert.Contains(Descendants(root), e => e.TextContent == "候选数");
         Assert.Contains(Descendants(root), e => e.TextContent == "返回数");
         host.Root.Input.DispatchClick(Descendants(root).First(e => e.TextContent == "在线重排"));
         Capture("rerank-online");
+        AssertSettingsActions("测试重排", "保存重排");
+        Assert.Contains(Descendants(root), e => e.HasClass("novelist-selected") && e.TextContent == "在线重排");
+        var fields = Descendants(root).OfType<InputElement>().ToArray();
+        var model = fields.Single(e => e.Placeholder == "重排模型 ID").BoundingRect;
+        var limits = new[] { "候选数", "返回数", "秒" }
+            .Select(hint => fields.Single(e => e.Placeholder == hint).BoundingRect).ToArray();
+        Assert.Equal(model.Left, limits[0].Left);
+        Assert.Equal(model.Right, limits[2].Right);
+        Assert.Equal(limits[1].Left - limits[0].Right, limits[2].Left - limits[1].Right);
+        Assert.All(limits, rect =>
+        {
+            Assert.Equal(limits[0].Top, rect.Top);
+            Assert.Equal(model.Height, rect.Height);
+            Assert.InRange(Math.Abs(rect.Width - limits[0].Width), 0, 1);
+        });
         Assert.Contains(Descendants(root), e => e.TextContent?.Contains("候选正文") == true);
         Assert.True(Assert.Single(Descendants(root).OfType<InputElement>(), e => e.Placeholder == "重排 API Key").IsPassword);
         settings.SelectTab("general");
@@ -974,11 +1130,16 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
         var client = new ChapterClient();
         await using var runtime = DesktopAppRuntime.Create(options, completion: client);
         await runtime.Initialization.InitializeAsync(options.DefaultDataDirectory, default);
+        await runtime.Embedding.SaveConfigAsync(new("", "", "", "", null, ""), default);
         await runtime.Settings.SetReasoningEffortAsync("high", default);
         var source = Path.Combine(_root, "book.txt");
-        await File.WriteAllTextAsync(source, "第一章 渡口\n船来了。\n第二章 回声\n夜深了。");
+        await File.WriteAllTextAsync(source, "第一章 渡口\n一艘木船靠岸了。\n第二章 回声\n渡口的夜色深了。");
         var anchor = await runtime.ReferenceAnchors.RegisterMaterializationSourceAsync(
-            new(0, "渡口来信", null, source, "text", "user_provided"), default);
+            new(0, "渡口来信", "林间", source, "text", "user_provided"), default);
+        var second = Path.Combine(_root, "second.txt");
+        await File.WriteAllTextAsync(second, "第一章 月色\n天色将明。");
+        var other = await runtime.ReferenceAnchors.RegisterMaterializationSourceAsync(
+            new(0, "月色", null, second, "text", "user_provided"), default);
         var request = new ReferenceChapterIndexRequest(0, anchor.AnchorId, Guid.NewGuid(),
             ReferenceChapterSplitModes.Agent, anchor.SourceFileHash);
         var error = await Assert.ThrowsAsync<ReferenceMaterializationException>(() =>
@@ -998,6 +1159,8 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
         state.ViewModeCell.Value = RootViewMode.Workspace;
         using var builder = CreateHeadlessBuilder(1200, 760);
         using var host = builder.CreateHost(Context.Provide(runtime, Context.Provide(state, new NovelistRootView())));
+        // 拆章和画像在后台完成，和桌面端一样由 UI 线程一次应用回调中的状态变化。
+        state.AttachHost(new Window(), host);
         ArcTheme.Attach(host.Root);
         NovelistTheme.Apply(host.Root, isDark: false);
         host.RunFrame();
@@ -1031,17 +1194,68 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
         Capture("model-preview");
         var call = Assert.Single(client.Calls);
         Assert.Equal(("offline", "studio/writer", "high"), (call.ProviderName, call.ModelId, call.ReasoningEffort));
+        Assert.Empty(Text("全书拆章"));
+        Assert.Empty(Text("确认并提取素材"));
+        Click("分开制作");
+        Assert.Single(Text("确认并建立画像"), e => e.HasClass("inline-flex"));
+        Assert.Single(Text("确认并提取素材"), e => e.HasClass("inline-flex"));
+        Click("调整拆章");
+        Assert.Single(Text("外部 agy…"), e => e.HasClass("inline-flex"));
+        Click("收起拆章");
+        Assert.Single(client.Calls);
+        Click("一键制作");
+        PumpUntil(host, () => Text("提取素材").Any() && Text("人物变化").Any() && !Text("停止制作").Any());
+        Assert.DoesNotContain(client.Calls, r => r.Messages.Last().Content == "materialization health check");
+        Assert.NotEmpty(Text("请先配置向量模型，保存后点「提取素材」。"));
+        Assert.Empty(Text("语料操作失败"));
+        Assert.Empty(Text("一键制作"));
+        Assert.Empty(Text("逐句分析…"));
+        Capture("corpus-profile");
+        Click("向量设置");
+        Assert.True(state.ShowSettingsCell.Value);
+        Assert.Equal("embedding", state.SettingsTabCell.Value);
+        state.ShowSettingsCell.Value = false;
+        host.RunFrame();
+        Click("浏览");
+        PumpUntil(host, () => Text("返回制作").Any());
+        var search = Descendants(root).OfType<InputElement>().Single(e => e.Placeholder?.Contains("回车检索素材") == true);
+        search.Focus();
+        host.Root.Input.DispatchTextInput("陌生的地名");
+        host.RunFrame();
+        host.Root.Input.DispatchKey(new RawKeyEvent(RawKeyEventType.Down, PhysicalKey.Enter, default, false, 0, TimeSpan.Zero), "Enter");
+        PumpUntil(host, () => Text("没有匹配的素材，清空关键词后重新检索。").Any());
+        Click("返回制作");
+        PumpUntil(host, () => Text("人物变化").Any());
+        Click("制作作者包");
+        PumpUntil(host, () => Text("已选").Any());
+        Assert.Equal("渡口来信", Descendants(root).OfType<InputElement>().Single(e => e.Placeholder == "作者包名称").Value);
+        Assert.Single(Text("已选"), e => e.HasClass("inline-flex"));
+        Click("总览");
+        Click("月色");
+        Assert.Equal(other.AnchorId, state.ActiveReferenceAnchorIdCell.Value);
+        PumpUntil(host, () => Text("全书拆章").Any());
+        Assert.Empty(Text("人物变化"));
+        Assert.Empty(Text("提取素材"));
+        Assert.Single(Text("全书拆章"), e => e.HasClass("inline-flex"));
 
         // 配置更新时重新读取已保存选择。移除所选模型后不能静默改用列表首项。
+        async Task ChangeModelsAsync(LlmConfigViewPayload config)
+        {
+            // 持续在创建 host 的线程上处理消息，等写入结束再触发桌面端的配置刷新。
+            var saved = runtime.Llm.SaveConfigAsync(config, default).AsTask();
+            PumpUntil(host, () => saved.IsCompleted);
+            await saved;
+            state.NotifyLlmModelsChanged();
+            PumpUntil(host, () => !state.Models.Busy);
+        }
+
         state.NotifyLlmModelsChanged();
         PumpUntil(host, () => !state.Models.Busy);
         Assert.Equal("offline/studio/writer", state.Models.Current?.Key);
-        await runtime.Llm.SaveConfigAsync(new([provider with { CustomModels = [provider.CustomModels[0]] }]), default);
-        await state.Models.ReloadAsync();
+        await ChangeModelsAsync(new([provider with { CustomModels = [provider.CustomModels[0]] }]));
         Assert.Null(state.Models.Current);
         Assert.Equal("选择模型", state.Models.Label);
-        await runtime.Llm.SaveConfigAsync(new([]), default);
-        await state.Models.ReloadAsync();
+        await ChangeModelsAsync(new([]));
         Assert.Equal("配置模型", state.Models.Label);
         state.Models.Open();
         Assert.True(state.ShowSettingsCell.Value);
@@ -1051,6 +1265,7 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
     private sealed class ChapterClient : IChatCompletionClient
     {
         public List<ChatCompletionRequest> Calls { get; } = [];
+        private int _chapter;
 
         public async IAsyncEnumerable<ChatCompletionStreamEvent> StreamChatAsync(ChatCompletionRequest request,
             [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
@@ -1058,6 +1273,25 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
             Calls.Add(request);
             await Task.Yield();
             cancellationToken.ThrowIfCancellationRequested();
+            if (request.Messages.Last().Content == "materialization health check")
+            {
+                yield return new(ChatCompletionStreamEventKind.Content, """{"ok":true}""");
+                yield break;
+            }
+            if (request.Tools?.Any(t => t.Name == "submit_story_notes") == true)
+            {
+                var quote = ++_chapter == 1 ? "一艘木船靠岸了。" : "渡口的夜色深了。";
+                yield return new(ChatCompletionStreamEventKind.ToolCall, ToolCall: new("story", "submit_story_notes", $$$"""
+                    {"notes":{"characters":[],"events":[{"cause":"","action":"观察","consequence":"","quote":"{{{quote}}}","priorEventStart":-1}],"craft":[]}}
+                    """));
+                yield break;
+            }
+            if (request.Tools?.Any(t => t.Name == "submit_story_review") == true)
+            {
+                yield return new(ChatCompletionStreamEventKind.ToolCall, ToolCall: new("review", "submit_story_review",
+                    """{"verdicts":[{"id":"e0","status":"supported"}]}"""));
+                yield break;
+            }
             yield return new(ChatCompletionStreamEventKind.ToolCall,
                 ToolCall: new("submit", "submit_headings", """{"lines":[1,3]}"""));
         }
@@ -1066,7 +1300,7 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
             => throw new NotSupportedException();
     }
 
-    private static IEnumerable<Element> Descendants(Element element)
+    internal static IEnumerable<Element> Descendants(Element element)
     {
         foreach (var child in element.Children)
         {
@@ -1075,7 +1309,7 @@ public sealed class AwAuiHeadlessUiTests : IDisposable
         }
     }
 
-    private static void PumpUntil(UIHost host, Func<bool> ready)
+    internal static void PumpUntil(UIHost host, Func<bool> ready)
     {
         var dispatcher = host.Dispatcher!;
         var drain = dispatcher.GetType().GetMethod("Drain")!.CreateDelegate<Action>(dispatcher);
