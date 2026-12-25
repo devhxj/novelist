@@ -32,11 +32,13 @@ Sample chapter and assistant feedback from *Fog Harbor at Night* · [Light](asse
 
 ## Write with a reference book
 
-1. Register a UTF-8 `.txt` or `.md` file under **语料 → 添加参考书**. In **制作**, select **全书拆章**, check the chapter boundaries and choose **确认并建立画像**.
-2. Save the author credit under **作者画像**. In **语料 → 作者包**, select works by the same author and build a pack, or install an existing `.authorpack` file.
-3. Open **作者包** in the assistant and save a default for the book or an override for a chapter. Save the chapter, enter a request and choose **按作者包创作**. The assistant plans, drafts, reviews and revises before submitting one full-chapter edit under your approval settings.
+1. Register a UTF-8 `.txt` or `.md` file under **语料 → 添加参考书**. Select **全书拆章**, check the chapter boundaries and choose **一键制作**. This builds profiles and then extracts searchable material if an embedding model is configured. Use **分开制作** to run a single task.
+2. Save the author credit under **作者画像**. Choose **制作作者包** to prefill the source and pack name, or use **语料 → 作者包** to combine works by the same author or install an existing `.authorpack` file.
+3. Open **调整参考** in the assistant, choose a pack and strength, and save a book default or chapter override. Save the chapter, enter a request and choose **按作者包创作**. The assistant plans, drafts, reviews and revises before submitting one full-chapter edit under your approval settings.
 
-In the [author profile](docs/screenshots-en.md#reference-books-and-author-packs), “A-Qi put the letter away without answering” illustrates how a gesture can replace a line of dialogue. To borrow that technique, raise the dialogue setting in the author pack.
+Profiling brings relevant earlier events back into view alongside recent ones. Extracted dialogue keeps its original line breaks and quotation marks across paragraphs.
+
+In the [author profile](docs/screenshots-en.md#reference-books-and-author-packs), “A-Qi put the letter away without answering” illustrates how a gesture can replace a line of dialogue. To borrow that technique, raise the dialogue setting in the author pack. When local embeddings are unavailable, the assistant matches techniques to keywords in your request and outline on your device.
 
 <p align="center">
   <a href="assets/screenshots/author-profile.png"><img src="assets/screenshots/author-profile.png" width="58%" alt="An observation about dialogue with a citation from chapter one" /></a>
@@ -59,6 +61,8 @@ dotnet run --project src/Novelist.App/Novelist.App.csproj -- --desktop
 ## Latest updates
 
 ### Unreleased
+
+Chapter tabs now sit below the editor toolbar, keeping the outline, editor and assistant headers aligned. Press Enter to run a global search. Test and save buttons stay at the bottom of the embedding and reranking settings.
 
 Under **设置 → [检索重排](docs/architecture/03-ux-information-architecture-and-workflows.md#检索重排)** (Settings → Reranking), choose a local model or online service and set the candidate and result limits independently. Reranking is off by default. When enabled, it returns up to 5 of 30 candidates by default and requires no index rebuild.
 
